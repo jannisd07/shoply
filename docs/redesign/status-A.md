@@ -109,6 +109,12 @@ Deep Links (`shoply://plan`, `…/calories/add`, `…/avo/voice` usw.) gehen heu
   über das Mehr-Menü.
 - **Summe „≈ 23,80 €“** nur mit Modul Angebote und mindestens einem gespeicherten Preis: Summe der gespeicherten
   Preise der offenen Artikel, nie ein Marktvergleich.
+- **Home-Chip** „Wo ist es günstiger?“ wird „Was ist im Angebot?“ (fragt Avo nach den Angeboten im Markt der Liste,
+  kein Marktvergleich; Plan 8). Owner 08.11.2026.
+- **Sparziel** setzt der Nutzer selbst: Feld „Sparziel pro Monat“ auf der Seite „Preise & Angebote“ (B); ohne Ziel
+  keine Karte, nur mit Angebots-Modul. Owner 08.11.2026.
+- **Avo-Modul aus:** Die Avo-Karte oben bleibt als Spar-Karte mit Figur, aber ohne den Namen „Avo“, ohne „Frag
+  Avo“-Feld und Chips; „Tipp von Avo“ unten entfällt. Owner 08.11.2026.
 - Von A entschieden (Konzept-Vorschläge): Teilen-Code künftig 6 Ziffern (alte Codes bleiben gültig), große Karte in
   der Listen-Übersicht = angeheftete bzw. zuletzt genutzte Liste mit Cover aus fester Fotoauswahl (sonst
   Farbquadrat), Diktat erst mit B's Sprachdienst.
@@ -129,6 +135,8 @@ Provider in `lib/presentation/widgets/slots/b_slots.dart`; Stufe 2: Home-Abschni
 6. **Home-Abschnitte als Hüllen** mit synchronem `…HasContentProvider`: `prompt-b-vorrang.md` Stufe 2.
 7. **Avo im Tab** ab S2a (kein `pop()` in der Tab-Wurzel, `/avo?q=` genau einmal, `avoScreenContextProvider` in einer
    B-Datei): `prompt-b-vorrang.md` Stufe 3.
+8. **Sparziel** (Owner 08.11.): Feld „Sparziel pro Monat“ auf „Preise & Angebote“; `HomeSavingsGoal` und
+   `homeSavingsGoalHasContentProvider` lesen es (ohne Ziel `false`). Titel ohne „mit Avo“, wenn das Avo-Modul aus ist.
 
 ## Antworten auf Anfragen von B (status-B 6–12)
 
@@ -154,6 +162,11 @@ Provider in `lib/presentation/widgets/slots/b_slots.dart`; Stufe 2: Home-Abschni
   ebenfalls nutzen.
 - Lokal läuft auf Mac 1 Flutter 3.44.8; `pubspec.lock` wird dadurch beim Testen verändert. A committet die Lock-Datei
   nicht mit.
+
+## Von Teil B erledigte Anfragen von A
+
+- Vorrang Stufe 1 (Slot-Hüllen, `d449d9c`), Stufe 2 (Home-Abschnitte, `d73d292`), Stufe 3 (Avo im Tab, `98471e1`),
+  Kalorien-Alias und Kill-Switch-Provider: geliefert am 07./08.11.2026. Danke. A baut ab jetzt dagegen.
 
 ## Erledigte Anfragen von Teil B
 
