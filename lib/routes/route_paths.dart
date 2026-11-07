@@ -48,6 +48,9 @@ abstract final class RoutePaths {
   /// Registered with A9.
   static const pro = '/pro';
 
+  /// Component gallery (debug builds only).
+  static const debugComponents = '/debug/components';
+
   // --- Teil B roots -----------------------------------------------------------
   /// Tab "Avo" from S2 on (before that a full-screen route).
   static const avo = '/avo';
