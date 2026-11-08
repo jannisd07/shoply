@@ -22,6 +22,9 @@ void main() {
   test('recipes: saved and search', () {
     expect(m('shoply://recipes/saved'), '/recipes/saved');
     expect(m('shoply://recipes/search?q=pasta'), '/recipes?q=pasta');
+    // The search term is encoded again, so "&" and spaces survive.
+    final mapped = Uri.parse(m('shoply://recipes/search?q=Mac%20%26%20Cheese'));
+    expect(mapped.queryParameters['q'], 'Mac & Cheese');
   });
 
   test('Teil B targets are no longer swallowed by Home', () {

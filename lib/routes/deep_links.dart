@@ -34,7 +34,10 @@ String mapCustomSchemeLink(Uri uri) {
     case 'recipes':
       if (segments.isNotEmpty && segments.first == 'search') {
         final q = uri.queryParameters['q'];
-        return q == null ? RoutePaths.recipes : '${RoutePaths.recipes}?q=$q';
+        return q == null
+            ? RoutePaths.recipes
+            : Uri(path: RoutePaths.recipes, queryParameters: {'q': q})
+                .toString();
       }
       return withQuery('${RoutePaths.recipes}${rest()}');
 
