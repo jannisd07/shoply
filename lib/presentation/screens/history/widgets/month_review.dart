@@ -1,6 +1,3 @@
-import 'dart:async';
-import 'dart:math' as math;
-
 import 'package:flutter/widgets.dart';
 
 import 'package:shoply/core/design/design.dart';
@@ -17,198 +14,92 @@ const double _kCardPad = AvoSpacing.l; // D2
 const double _kPartGap = AvoSpacing.l; // D2
 const double _kStatDivider = AvoSizes.hairline; // D2 0.5
 const double _kTagIcon = 20; // D2
-// The bar geometry of AvoBarChart (48 wide, gaps at least 8), to find the
-// month under the finger.
-const double _kBarWidth = 48; // D2
-const double _kMinBarGap = AvoSpacing.s;
 
 /// What the chart shows (K12-05).
 enum MonthSeries { spending, trips }
 
-/// The six bars of V4 and V10 on A's [AvoBarChart], with a selected month.
-/// Tapping or dragging across the bars picks a month (selection haptic per
-/// new month); VoiceOver adjusts it with swipes up and down (an adjustable
-/// element, never a slider). Months without a value have no bar and cannot
-/// be picked.
-class SpendingBars extends StatelessWidget {
-  const SpendingBars({
-    super.key,
-    required this.months,
-    required this.series,
-    required this.selected,
-    this.onSelected,
-    this.wholeEuros = false,
-  });
-
-  final List<MonthSummary> months;
-  final MonthSeries series;
-  final int selected;
-
-  /// Null: no selection (Home V10 highlights the current month).
-  final ValueChanged<int>? onSelected;
-
-  /// "212 €" instead of "212,40 €" (Home, D2).
-  final bool wholeEuros;
-
-  double? _value(MonthSummary m) => switch (series) {
+/// The six bars of V4 and V10 on A's [AvoBarChart]: the running month gets
+/// "bisher" as a second axis line (honesty rule §5 row 4). With
+/// [onSelected] the chart is a picker (V4): tapping or dragging across the
+/// bars picks a month with a selection haptic per new month, VoiceOver
+/// adjusts it with swipes up and down (adjustable, never a slider); months
+/// without a value have no bar and cannot be picked. Without it (V10) the
+/// current month is highlighted only. [wholeEuros]: "212 €" instead of
+/// "212,40 €" (Home, D2).
+AvoBarChart monthBarChart(
+  BuildContext context, {
+  required List<MonthSummary> months,
+  required MonthSeries series,
+  required int selected,
+  ValueChanged<int>? onSelected,
+  bool wholeEuros = false,
+}) {
+  final lang = Localizations.localeOf(context).languageCode;
+  double? valueOf(MonthSummary m) => switch (series) {
     MonthSeries.spending => m.hasAmounts ? m.spendCents / 100 : null,
     MonthSeries.trips => m.trips > 0 ? m.trips.toDouble() : null,
   };
-
-  @override
-  Widget build(BuildContext context) {
-    final lang = Localizations.localeOf(context).languageCode;
-    String format(double v) => switch (series) {
-      MonthSeries.spending =>
-        wholeEuros
-            ? formatEuroCents((v.round()) * 100, lang).replaceAll(
-                RegExp(r'[,.]00'),
-                '',
-              )
-            : formatEuroCents((v * 100).round(), lang),
-      MonthSeries.trips => '${v.round()}',
+  String format(double v) => switch (series) {
+    MonthSeries.spending =>
+      wholeEuros
+          ? formatEuroCents(
+              v.round() * 100,
+              lang,
+            ).replaceAll(RegExp(r'[,.]00'), '')
+          : formatEuroCents((v * 100).round(), lang),
+    MonthSeries.trips => '${v.round()}',
+  };
+  String spokenValue(MonthSummary m) {
+    final v = valueOf(m);
+    if (v == null) return context.tr('hist_bar_no_amount');
+    return switch (series) {
+      MonthSeries.spending => spokenEuroCents(
+        wholeEuros ? v.round() * 100 : (v * 100).round(),
+        lang,
+      ),
+      MonthSeries.trips => context.tr(
+        'hist_bar_trips',
+        params: {'n': '${v.round()}'},
+      ),
     };
-    String spokenValue(MonthSummary m) {
-      final v = _value(m);
-      if (v == null) return context.tr('hist_bar_no_amount');
-      return switch (series) {
-        MonthSeries.spending => spokenEuroCents(
-          wholeEuros ? v.round() * 100 : (v * 100).round(),
-          lang,
-        ),
-        MonthSeries.trips => context.tr(
-          'hist_bar_trips',
-          params: {'n': '${v.round()}'},
-        ),
-      };
-    }
-
-    String spokenMonth(int i) {
-      final m = months[i];
-      final name = monthName(m.month, lang);
-      return i == months.length - 1
-          ? context.tr('hist_month_running', params: {'month': name})
-          : name;
-    }
-
-    final entries = [
-      for (var i = 0; i < months.length; i++)
-        AvoBarEntry(
-          label: monthAxis(months[i].month, lang),
-          value: _value(months[i]),
-          semanticLabel: spokenMonth(i),
-          semanticValue: spokenValue(months[i]),
-        ),
-    ];
-    final summary = [
-      context.tr(
-        series == MonthSeries.spending
-            ? 'hist_month_spend_label'
-            : 'hist_month_trips_label',
-      ),
-      for (var i = 0; i < months.length; i++)
-        '${spokenMonth(i)} ${spokenValue(months[i])}',
-    ].join('. ');
-    final bars = AvoBarChart(
-      entries: entries,
-      formatValue: format,
-      semanticSummary: summary,
-      highlightIndex: selected,
-      missingText: '',
-    );
-    // The running month gets a second axis line "bisher" (V4 4, V10 3,
-    // honesty rule §5 row 4); VoiceOver already says it with the month.
-    final chart = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        bars,
-        ExcludeSemantics(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final n = months.length;
-              final bar = math.max(
-                0.0,
-                math.min(_kBarWidth, (constraints.maxWidth - (n - 1) * _kMinBarGap) / n),
-              );
-              // Centred under the last bar while it fits, else flush end.
-              return Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: bar),
-                  child: Text(
-                    context.tr('hist_bar_running'),
-                    textAlign: TextAlign.center,
-                    style: context.text(
-                      AvoTextStyle.caption2,
-                      color: context.colors.secondaryLabel,
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-    final pick = onSelected;
-    if (pick == null) return chart;
-
-    void choose(int i) {
-      if (i == selected || i < 0 || i >= months.length) return;
-      if (_value(months[i]) == null) return;
-      unawaited(AvoHaptics.selection());
-      pick(i);
-    }
-
-    int next(int step) {
-      var i = selected + step;
-      while (i >= 0 && i < months.length && _value(months[i]) == null) {
-        i += step;
-      }
-      return i;
-    }
-
-    final up = next(1);
-    final down = next(-1);
-    return Semantics(
-      container: true,
-      label: summary,
-      value: '${spokenMonth(selected)}, ${spokenValue(months[selected])}',
-      increasedValue: up < months.length
-          ? '${spokenMonth(up)}, ${spokenValue(months[up])}'
-          : null,
-      decreasedValue: down >= 0
-          ? '${spokenMonth(down)}, ${spokenValue(months[down])}'
-          : null,
-      onIncrease: up < months.length ? () => choose(up) : null,
-      onDecrease: down >= 0 ? () => choose(down) : null,
-      child: ExcludeSemantics(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.maxWidth;
-            final n = months.length;
-            final bar = math.max(
-              0.0,
-              math.min(_kBarWidth, (width - (n - 1) * _kMinBarGap) / n),
-            );
-            final gap = n > 1 ? (width - n * bar) / (n - 1) : 0.0;
-            int indexAt(double x) =>
-                ((x + gap / 2) / (bar + gap)).floor().clamp(0, n - 1);
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapUp: (d) => choose(indexAt(d.localPosition.dx)),
-              onHorizontalDragUpdate: (d) => choose(indexAt(d.localPosition.dx)),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
-                child: chart,
-              ),
-            );
-          },
-        ),
-      ),
-    );
   }
+
+  String spokenMonth(int i) {
+    final name = monthName(months[i].month, lang);
+    return i == months.length - 1
+        ? context.tr('hist_month_running', params: {'month': name})
+        : name;
+  }
+
+  final last = months.length - 1;
+  final entries = [
+    for (var i = 0; i < months.length; i++)
+      AvoBarEntry(
+        label: monthAxis(months[i].month, lang),
+        secondaryLabel: i == last ? context.tr('hist_bar_running') : null,
+        value: valueOf(months[i]),
+        semanticLabel: spokenMonth(i),
+        semanticValue: spokenValue(months[i]),
+      ),
+  ];
+  final summary = [
+    context.tr(
+      series == MonthSeries.spending
+          ? 'hist_month_spend_label'
+          : 'hist_month_trips_label',
+    ),
+    for (var i = 0; i < months.length; i++)
+      '${spokenMonth(i)} ${spokenValue(months[i])}',
+  ].join('. ');
+  return AvoBarChart(
+    entries: entries,
+    formatValue: format,
+    semanticSummary: summary,
+    highlightIndex: selected,
+    selectedIndex: onSelected == null ? null : selected,
+    onSelected: onSelected,
+    missingText: '',
+  );
 }
 
 /// Two or three numbers side by side (D2-FuerDich §3 `StatStrip`), as rows
@@ -505,7 +396,8 @@ class MonthReview extends StatelessWidget {
                 ),
               const SizedBox(height: _kPartGap),
               if (twoMonths)
-                SpendingBars(
+                monthBarChart(
+                  context,
                   months: months,
                   series: series,
                   selected: selected,
@@ -576,14 +468,7 @@ class _BigNumber extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lang = Localizations.localeOf(context).languageCode;
-    final style = context.text(
-      AvoTextStyle.largeTitle,
-      weight: FontWeight.w700,
-      tabular: true,
-    );
-    final capped = style.copyWith(
-      fontSize: math.min(style.fontSize ?? 34, 51), // D2 numberXL cap
-    );
+    final capped = context.text(AvoTextStyle.numberXL);
     final c = cents;
     if (c == null) {
       return RollingNumber(value: count ?? 0, style: capped);

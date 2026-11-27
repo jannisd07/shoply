@@ -76,8 +76,11 @@ List<ShoppingHistoryItem> itemsToReadd(
 
 /// "Alle wieder auf die Liste" (V5): adds what is not already open on
 /// [listId] with its quantity and without old prices, then "9 Artikel auf
-/// Wocheneinkauf · Widerrufen". Items already open are skipped (not merged)
-/// until A-V19 gives `addItems` a skip option.
+/// Wocheneinkauf · Widerrufen". Items already open are skipped, not merged:
+/// the list is read here once for the pre-check and again by
+/// `ItemRepository.addItemsSkippingOpen` on the server, so an item added
+/// meanwhile (another member) is not added twice either. The toast counts
+/// what was really added; Widerrufen takes back only that batch.
 Future<void> readdTrip(
   BuildContext context,
   WidgetRef ref, {
@@ -92,19 +95,8 @@ Future<void> readdTrip(
   final items = only ?? itemsToReadd(trip, open);
   if (items.isEmpty) return;
   final repo = ref.read(itemRepositoryProvider);
-  final message = only != null && only.length == 1
-      ? context.tr(
-          'hist_item_readd_done',
-          params: {'name': only.first.name, 'list': listName},
-        )
-      : (items.length == 1
-            ? context.tr('hist_readd_done_one', params: {'list': listName})
-            : context.tr(
-                'hist_readd_done',
-                params: {'n': '${items.length}', 'list': listName},
-              ));
   try {
-    final result = await repo.addItems(listId, [
+    final result = await repo.addItemsSkippingOpen(listId, [
       for (final i in items)
         NewItem(
           name: i.name,
@@ -115,6 +107,27 @@ Future<void> readdTrip(
     ]);
     unawaited(ref.read(itemsNotifierProvider(listId).notifier).loadItems());
     if (!context.mounted) return;
+    final added = items.length - result.skipped.length;
+    if (added <= 0) {
+      // Everything was open already (late, from another member): nothing to
+      // take back.
+      AvoToast.show(
+        context,
+        message: context.tr('hist_readd_all_open', params: {'list': listName}),
+      );
+      return;
+    }
+    final message = only != null && only.length == 1
+        ? context.tr(
+            'hist_item_readd_done',
+            params: {'name': only.first.name, 'list': listName},
+          )
+        : (added == 1
+              ? context.tr('hist_readd_done_one', params: {'list': listName})
+              : context.tr(
+                  'hist_readd_done',
+                  params: {'n': '$added', 'list': listName},
+                ));
     AvoToast.show(
       context,
       message: message,

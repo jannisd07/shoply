@@ -142,18 +142,37 @@ class FakeLists extends StateNotifier<AsyncValue<List<ShoppingListModel>>>
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// Records `addItems` (V5 "Alle wieder auf die Liste").
+/// Records `addItemsSkippingOpen` (V5 "Alle wieder auf die Liste"). Names in
+/// [openOnServer] stand open on the server and are skipped, as the real
+/// repository does; [undone] holds the tokens taken back.
 class FakeItemRepo implements ItemRepository {
   final added = <(String, List<NewItem>)>[];
+  final undone = <String>[];
+  Set<String> openOnServer = {};
 
   @override
-  Future<AddItemsResult> addItems(String listId, List<NewItem> items) async {
-    added.add((listId, items));
-    return const AddItemsResult(token: 'tok', items: []);
+  Future<AddItemsResult> addItemsSkippingOpen(
+    String listId,
+    List<NewItem> items,
+  ) async {
+    final skipped = [
+      for (final i in items)
+        if (openOnServer.contains(i.name.toLowerCase())) i,
+    ];
+    final inserted = [
+      for (final i in items)
+        if (!skipped.contains(i)) i,
+    ];
+    added.add((listId, inserted));
+    return AddItemsResult(
+      token: 'tok${added.length}',
+      items: const [],
+      skipped: skipped,
+    );
   }
 
   @override
-  Future<void> undoAddItems(String token) async {}
+  Future<void> undoAddItems(String token) async => undone.add(token);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

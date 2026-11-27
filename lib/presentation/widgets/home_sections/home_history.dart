@@ -124,20 +124,9 @@ class HomeMonthCard extends ConsumerWidget {
         onTap: () => _openHistory(context),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            // D2 gradient #EEF7EF → #FFFFFF (A-V4 asks for a token); the
-            // tinted surface stands in, opaque with Reduce Transparency.
+            // D2 gradient #EEF7EF to surface, a design token.
             color: colors.surface,
-            gradient: context.reduceTransparency
-                ? null
-                : LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    stops: const [0, 0.7],
-                    colors: [
-                      Color.alphaBlend(colors.tintSoft.withValues(alpha: 0.6), colors.surface),
-                      colors.surface,
-                    ],
-                  ),
+            gradient: colors.monthCardGradient,
             borderRadius: BorderRadius.circular(AvoRadii.group),
             boxShadow: [
               BoxShadow(
@@ -251,7 +240,8 @@ class HomeSpendingComparison extends ConsumerWidget {
                 ],
               ),
             const SizedBox(height: AvoSpacing.l),
-            SpendingBars(
+            monthBarChart(
+              context,
               months: months,
               series: MonthSeries.spending,
               selected: months.length - 1,

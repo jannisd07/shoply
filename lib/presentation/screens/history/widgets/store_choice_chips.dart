@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/data/services/store_chain_directory.dart';
+import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/filter_chip.dart';
 
 // D2 V1 "Wo warst du?": 8-pt brand dot; light brands get a 0.5-pt outline,
@@ -11,6 +12,8 @@ import 'package:shoply/presentation/widgets/design/filter_chip.dart';
 const double _kDot = 8; // D2
 const double _kOutline = 0.5; // D2
 const double _kSelectedRing = 1; // D2
+// The chevron after "Anderer Markt …": a chip that opens a screen (D2, 11 pt).
+const double _kOtherChevron = 11; // D2
 
 /// One market chip of [StoreChoiceChips].
 @immutable
@@ -82,6 +85,7 @@ class StoreChoiceChips extends StatelessWidget {
           key: const ValueKey('other'),
           label: context.tr('hist_checkout_other_store'),
           selected: false,
+          trailing: const AvoIcon(AvoIcons.chevronRight, size: _kOtherChevron),
           onSelected: (_) => onOther(),
         ),
       ),

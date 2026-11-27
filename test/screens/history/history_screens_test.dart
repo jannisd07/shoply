@@ -9,8 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/data/models/shopping_history.dart';
 import 'package:shoply/presentation/screens/history/history_format.dart';
 import 'package:shoply/presentation/screens/history/history_paths.dart';
-import 'package:shoply/presentation/screens/history/widgets/month_review.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart' show SplitMember;
+import 'package:shoply/presentation/widgets/design/bar_chart.dart';
 import 'package:shoply/presentation/widgets/design/pro_badge.dart';
 import 'package:shoply/routes/areas/history_routes.dart';
 
@@ -271,7 +271,7 @@ void main() {
 
   group('A9 statistics are Pro', () {
     Future<void> tapOctober(WidgetTester tester) async {
-      final bars = tester.getRect(find.byType(SpendingBars));
+      final bars = tester.getRect(find.byType(AvoBarChart));
       // Six months, Oktober is the fifth.
       await tester.tapAt(Offset(bars.left + bars.width * 4.5 / 6, bars.center.dy));
       await tester.pumpAndSettle();
@@ -328,7 +328,7 @@ void main() {
       expect(find.text('1 Artikel auf Wocheneinkauf'), findsOneWidget);
     });
 
-    testWidgets('split section: rows, "Bezahlt" and the footer', (tester) async {
+    testWidgets('split section: rows, "Bezahlt" and the payer row', (tester) async {
       final world = HistoryWorld(
         prefs: prefs,
         trips: trips,
@@ -343,7 +343,10 @@ void main() {
       expect(find.text('KOSTEN TEILEN'), findsOneWidget);
       expect(find.text('Lena'), findsOneWidget);
       expect(find.text('offen'), findsOneWidget);
-      expect(find.text('Bezahlt von dir · 42,80\u00a0€ · gleich aufgeteilt'), findsOneWidget);
+      // B8c: "Bezahlt von · Du" is a row, the summary its second line.
+      expect(find.text('Bezahlt von'), findsOneWidget);
+      expect(find.text('Du'), findsOneWidget);
+      expect(find.text('42,80\u00a0€ · gleich aufgeteilt'), findsOneWidget);
       await tester.tap(find.text('Bezahlt'));
       await tester.pumpAndSettle();
       expect(find.text('Lena: bezahlt'), findsOneWidget);
