@@ -28,6 +28,9 @@ class LiquidGlassViewFactory: NSObject, FlutterPlatformViewFactory {
     init(messenger: FlutterBinaryMessenger) {
         self.messenger = messenger
         super.init()
+        // AppDelegate creates this factory once at launch; the Avo system
+        // channels piggyback on that so AppDelegate needs no change.
+        AvoSystemChannels.setUp(messenger: messenger)
     }
 
     func create(
@@ -63,6 +66,69 @@ class LiquidGlassGroupViewFactory: NSObject, FlutterPlatformViewFactory {
 
     func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
         return FlutterStandardMessageCodec.sharedInstance()
+    }
+}
+
+// MARK: - Avo system channels (Teil A)
+
+/// Native helpers for the Avo design system that Flutter does not expose:
+///
+/// - `shoply/accessibility`: `isReduceTransparencyEnabled` → Bool, and a
+///   `reduceTransparencyChanged(Bool)` call to Dart whenever the setting
+///   changes (Settings > Accessibility > Display & Text Size).
+/// - `shoply/haptics`: `notification` with `success` | `warning` | `error`
+///   → `UINotificationFeedbackGenerator`, which Flutter's HapticFeedback lacks.
+///
+/// Dart side: lib/core/design/avo_design_scope.dart, avo_haptics.dart.
+enum AvoSystemChannels {
+    private static var accessibility: FlutterMethodChannel?
+    private static var haptics: FlutterMethodChannel?
+    private static var observer: NSObjectProtocol?
+
+    static func setUp(messenger: FlutterBinaryMessenger) {
+        guard accessibility == nil else { return }
+
+        let a11y = FlutterMethodChannel(
+            name: "shoply/accessibility", binaryMessenger: messenger)
+        a11y.setMethodCallHandler { call, result in
+            switch call.method {
+            case "isReduceTransparencyEnabled":
+                result(UIAccessibility.isReduceTransparencyEnabled)
+            default:
+                result(FlutterMethodNotImplemented)
+            }
+        }
+        observer = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            a11y.invokeMethod(
+                "reduceTransparencyChanged",
+                arguments: UIAccessibility.isReduceTransparencyEnabled)
+        }
+        accessibility = a11y
+
+        let haptic = FlutterMethodChannel(
+            name: "shoply/haptics", binaryMessenger: messenger)
+        haptic.setMethodCallHandler { call, result in
+            guard call.method == "notification",
+                  let type = call.arguments as? String else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            let generator = UINotificationFeedbackGenerator()
+            switch type {
+            case "success": generator.notificationOccurred(.success)
+            case "warning": generator.notificationOccurred(.warning)
+            case "error": generator.notificationOccurred(.error)
+            default:
+                result(FlutterError(code: "bad_type", message: type, details: nil))
+                return
+            }
+            result(nil)
+        }
+        haptics = haptic
     }
 }
 

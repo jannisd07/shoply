@@ -304,15 +304,29 @@ without being asked:
 
 ## Design System
 
-**The current state is mixed (Paper + Liquid Glass + old Material) — see [docs/DESIGN-STATUS.md](docs/DESIGN-STATUS.md) before any UI work; a redesign is planned.** On iOS `AppTheme` is ignored (CupertinoApp), so colors/fonts come from tokens used directly in widgets. Target values:
-- 90% monochrome with 10% accent color
-- Cards: 16-20px border radius, soft layered shadows, 24px internal padding
-- Sections: minimum 24-32px spacing between sections
-- Touch targets: minimum 64px height
-- Animations: 250ms default with `Curves.easeInOutCubic`, 400ms for emphasis
-- No heavy borders — use shadows or subtle backgrounds (`alpha: 0.08-0.12`)
+**D2 "Glas"** (owner, 2026-11-07): iOS 26 Liquid Glass, light-first, SF Pro, green accent `#1F7A3A`, real photos.
+Source of truth for the look: the D2 artboards (`docs/redesign/design-quelle.md`); functions and states come from
+`docs/redesign/konzept/`. The Paper look (cream, Georgia, terracotta) is gone: `AppColors`/`PaperColors` only keep
+their names for screens not rebuilt yet and hold D2 values.
 
-Color constants in `AppColors`, spacing in `AppDimensions`, text styles in `AppTextStyles` (all in `lib/core/constants/`).
+- **Tokens:** `import 'package:shoply/core/design/design.dart';` then `context.colors.<token>` (light, dark and Increase
+  Contrast resolved automatically), `context.text(AvoTextStyle.body, color:, weight:, tabular:)` (iOS Dynamic Type
+  tables), `AvoSpacing`, `AvoRadii`, `AvoSizes`, `ShellInsets` (space for the floating tab bar), `AvoMotion` (springs),
+  `AvoHaptics` (the only way to trigger haptics). No hex colours, font sizes or durations in screens; a D2 measure
+  without a token is a private `const` marked `// D2` inside a component.
+- **Components:** `lib/presentation/widgets/design/` (one file each, e.g. `AppButton`, `GlassSurface`, `GlassToolbar`,
+  `InsetSection`, `ItemRow`, `ListCard`, `RecipeCard`, `CheckCircle`, `ValueStepper`, `AppSegmentedControl`,
+  `EmptyState`, `StatusRow`, `AvoToast`, `FullScreenEditor`, `AvoMenuButton`, `AddItemAccessory`, `AvoFigure`,
+  `AppTabBar`). Debug gallery: `/debug/components`.
+- **Rules:** no bottom sheets, half-height modals, drawers or sliders (edit = full-screen screen; centred dialogs and
+  menus are fine). Text never sits in a fixed height (only minimums); from AX1 rows stack. Touch targets >= 44 pt.
+  Glass only on the floating layer (tab bar, toolbar, accessory); content uses opaque surfaces or `ContentGlass`.
+  Springs instead of fixed durations; Reduce Motion fades. Avo appears only as the 3D figure (`AvoFigure`), at most one
+  per screen height.
+- **Shell:** five tabs Home, Listen, Avo, Rezepte, Profil (`AppBranch`, `MainScaffold`). Screens built before S2 get
+  extra `MediaQuery.padding.bottom` so their bottom bars clear the tab bar; new screens use `ShellInsets`.
+- **Check every screen** with `test/layout/layout_matrix.dart` (`layoutMatrix('Name', (context) => ...)`): widths
+  320–440 pt, text 1.0–3.1x, bold, dark, contrast; fails on overflow and clipped text.
 
 ## Deployment
 
