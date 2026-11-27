@@ -54,10 +54,11 @@ Stand: 2026-11-08.
      `clear_trip_split` aus Schritt 1.
   Bis Schritt 1 speichert die App mit den alten Einzel-Inserts (ohne „schon abgeschlossen“). Danach einmal einen
   Einkauf abschließen, teilen und widerrufen.
-- **Offene Einkäufe dauerhaft auf dem Gerät (B8, Folgeaufgabe, A-V22).** Ein offline abgeschlossener Einkauf wartet
-  nur im Speicher der App: beim Wieder-online und bei „Aktualisieren“ wird er neu gesendet, eine späte Ablehnung zeigt
-  einen Toast. Beendet man die App vorher, ist er weg (die Artikel bleiben abgehakt auf der Liste). Dauerhafte
-  Warteschlange wie `TripPushQueue` (SharedPreferences) oder A's `WriteQueue` nachziehen; in `status-B.md` geführt.
+  Zwei Dinge vor Schritt 1: (a) `complete_shopping_trip` kennt keine Einkaufs-ID. Vorher den Parameter `p_trip_id uuid`
+  ergänzen (Einkauf mit dieser ID anlegen, bei Konflikt „schon gespeichert“ melden), damit ein erneutes Senden nach
+  verlorener Antwort nicht ein falsches spätes „Nichts abgehakt“ zeigt; danach übergibt die App `tripId` auch an die
+  Funktion. (b) Bis zur Migration gilt „Markt ändern“ im Einkauf-Detail nur auf diesem Gerät, andere Mitglieder sehen
+  die Änderung nicht.
 - **Mitteilungen nach dem Einkauf serverseitig (B8).** Die App hält „{name} hat bei {store} eingekauft“ bis zum Ende
   des Widerrufen-Fensters auf dem Gerät zurück (höchstens 2 Minuten, nach App-Ende beim nächsten Start) und schreibt
   sie in der Sprache des Absenders. Für die Sprache des Empfängers und Bündelung (Kap. 19) braucht es eine Edge
@@ -122,7 +123,7 @@ Stand: 2026-11-08.
 | Angebots-Einstellungen pro Konto | Die fünf Schalter aus „Preise & Angebote“, Lieblingsmärkte, „Markt automatisch erkennen“, „Diese Woche ausblenden“, „Nicht dieses Angebot“, „Nicht interessiert“ und ausgeblendete Listen liegen pro Konto, aber nur auf diesem Gerät (ein zweites Gerät kennt sie nicht). Migration `user_offer_prefs` (angebote.md Owner-Frage 14) freigeben? |
 | Region pro Gerät statt pro Konto | Postleitzahl, Ort, „Standort verwenden“ und „Region entfernen“ gelten für das Gerät (`offers_zip_manual`, `offers_zip_code_v2`, `offers_region_removed_v1`), nicht für das Konto: Ein zweites Konto auf dem Gerät nutzt die Region des ersten, und „Region entfernen“ wirkt für beide. Die Spec sieht das Konto vor (angebote.md S11, „Speicherort Konto (L4)“). Mit `user_offer_prefs` ins Konto verschieben? |
 | PLZ-Tabelle (Ort zur Postleitzahl) | Ohne Tabelle zeigt „Region“ für eine getippte PLZ nur „PLZ 79098“ (den Ort gibt es nur über den Standort), und „Diese Postleitzahl kennen wir nicht.“ prüft nur Zone 00 und 99999. Quelle und Lizenz einer offenen PLZ-Liste wählen (angebote.md Owner-Frage 11, Lücke L10)? |
-| Angebote für Listen ohne Markt | Laut Spec zeigen Listen ohne festen Markt die Angebote der Lieblingsmärkte in deren Reihenfolge (K12-03, Owner-Frage 7). Die Daten dafür (Abgleich über mehrere Märkte pro Artikel) sind noch nicht gebaut: solche Listen zeigen keine Angebote, und „Lieblingsmärkte“ sagt deshalb nur „Diese Märkte stehen oben, wenn du für eine Liste einen Markt wählst.“ Als Nächstes bauen? |
+| Angebote für Listen ohne Markt | Laut Spec zeigen Listen ohne festen Markt die Angebote der Lieblingsmärkte in deren Reihenfolge (K12-03, Owner-Frage 7). Die Daten dafür (Abgleich über mehrere Märkte pro Artikel) sind noch nicht gebaut: solche Listen zeigen keine Angebote (die Wochenseite nennt dann Zeilen „Markt für {Liste} wählen, um Angebote zu sehen“ statt „nichts im Angebot“; die Lieblingsmärkte-Regel selbst bleibt offen), und „Lieblingsmärkte“ sagt deshalb nur „Diese Märkte stehen oben, wenn du für eine Liste einen Markt wählst.“ Als Nächstes bauen? |
 | Standort-Abfrage | Text in `Info.plist` (`NSLocationWhenInUseUsageDescription`) wie in angebote.md Owner-Frage 10 setzen: „Avo nutzt deinen Standort, um deine Postleitzahl für Angebote zu finden und den Markt vorzuschlagen, in dem du gerade bist.“ |
 | Essensfotos und Anthropic | S3/S4/S5 sagen „Das Foto wird nur für die Schätzung verwendet und privat gespeichert.“ Passt das zur Aufbewahrung bei der Claude-API (kalorien.md §7.3)? Sonst den Satz anpassen lassen. |
 | „Alle Essensfotos löschen“ | Fotos eines gelöschten Eintrags werden jetzt gelöscht. Ein Knopf für alle Essensfotos kommt erst mit S23 (Einstellungen „Kalorien & Gesundheit“); bis dahin verspricht kein Text diese Einstellung. |

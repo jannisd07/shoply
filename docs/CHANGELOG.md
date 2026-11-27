@@ -2,6 +2,18 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-11-27: F3 Angebote, Einkauf abschließen, Verlauf
+
+- Einkauf abschließen geht nicht mehr verloren: Ein Abschluss ohne Netz wartet dauerhaft auf dem Gerät, wird mit
+  Wartezeit neu gesendet und nach einem Neustart als „Nicht gespeichert“ wieder angezeigt. Erneutes Senden legt keinen
+  zweiten Einkauf an. Die App läuft mit und ohne die Server-Migrationen `b_trip_checkout*`.
+- „Markt ändern“ funktioniert auch ohne die Migration (dann nur auf diesem Gerät).
+- Angebote: Listen ohne Markt zeigen „Markt für {Liste} wählen, um Angebote zu sehen“ statt „nichts im Angebot“.
+- Verlauf-Bildschirme nutzen die Bausteine aus B8c: `AmountField` (Betrag, groß im Betrags- und Aufteilen-Bildschirm),
+  `MenuValueRow` für „Bezahlt von“, `RowActions` statt Wischen und Langdruck einzeln; im Einkauf-Detail ist „Bezahlt
+  von“ eine Zeile mit Unterzeile. „Andere Liste wählen“ öffnet bei großer Schrift wieder.
+- Monatskarte und Home auf `AvoBarChart` und `numberXL`; „Wieder auf die Liste“ über `addItemsSkippingOpen`.
+
 ## 2026-11-09: Avo-Fehlersuche, Funde aus S6, Pro nach Variante B (Teil B, BS6)
 
 - Ursache „Avo ist nicht erreichbar“: das Supabase-Secret `ANTHROPIC_API_KEY` fehlt (OPEN-ISSUES 1.); `ai` meldet das

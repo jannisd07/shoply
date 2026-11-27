@@ -80,8 +80,18 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
 `tripHistoryProvider` (`presentation/state/trip_history_provider.dart`: lokaler Verlauf pro Konto, optimistisch,
 Widerrufen) und `ShoppingHistoryService.completeTrip` (Server-Funktion `complete_shopping_trip`, Rückfall auf
 Einzel-Inserts, solange die Migration fehlt oder die Funktion zur Laufzeit scheitert). Den Erfolgsmoment V3 zeigt nur
-B's Ablauf, Listen und Einkaufsmodus schließen danach nur. Ein nicht gespeicherter Einkauf wird beim Wieder-online und
-bei „Aktualisieren“ neu gesendet (nur im Speicher, nicht über einen Neustart); eine späte Ablehnung zeigt einen Toast.
+B's Ablauf, Listen und Einkaufsmodus schließen danach nur. Offline bleibt der Abschluss sicher: eine dauerhafte
+Warteschlange pro Konto (`data/services/trip_outbox.dart`, SharedPreferences `trip_outbox_v1_<uid>`) bekommt den
+Einkauf vor dem ersten Senden, sendet bei Fehlern mit Wartezeit neu (2, 4, 8, 16, 30, dann 60 s) und stellt ihn beim
+Start als „Nicht gespeichert“ wieder her. Gestrichen wird er nur bei einer Serverantwort (gespeichert oder abgelehnt),
+bei „Widerrufen“ oder beim Löschen. Das erneute Senden ist idempotent: die App vergibt die Einkaufs-ID selbst
+(`shopping_history.id`, die Artikelzeilen bekommen feste IDs daraus), ein Duplikat (`23505`) findet den schon
+gespeicherten Einkauf und ergänzt nur fehlende Artikel. Die App läuft gegen den Server ohne die Migrationen
+`b_trip_checkout*` (Einzel-Inserts nur mit vorhandenen Spalten) und mit ihnen (erst die Funktion, bei fehlender Funktion
+oder Spalte der Rückfall). „Markt ändern“ im Einkauf-Detail speichert ohne `set_trip_store` nur auf diesem Gerät
+(`data/services/trip_store_overrides.dart`, pro Konto); die Lesewege legen die Wahl über die Einkäufe, andere Mitglieder
+sehen sie nicht. Das Widerrufen-Toast gibt die 2-minütige Zurückhaltung der Mitteilungen über
+`AvoToast.show(onDismissed:)` frei (nach Ablauf, beim Ersetzen durch ein neues Toast), nicht über einen eigenen Timer.
 Der gelernte Markt einer Liste kommt aus `shopping_history.store_chain` (Rückfall: Händler der Artikel). Ohne
 Migration können zwei gleichzeitige Abschlüsse zwei Einträge ergeben (bekannte Grenze der Einzel-Inserts). Der Verlauf (`screens/history/`, W11) liest nur aus diesen
 lokalen Providern: `/history` (V4, Monatsrückblick), `/history/:tripId` (V5), `/history/:tripId/amount` und

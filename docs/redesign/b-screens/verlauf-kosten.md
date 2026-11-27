@@ -873,7 +873,9 @@ die Warteschlange mit `ShoppingHistoryService.deleteHistory`, das künftig bei e
      Unterzeile 15/20 `secondaryLabel` „offen“ bzw. „bezahlt am 8. Nov.“, bei Namens-Personen zusätzlich „ohne Konto“;
      rechts Betrag 17/22 tabellarisch und dahinter Text-Knopf „Bezahlt“ (wenn du gezahlt hast) bzw. „Zurückgezahlt“
      (wenn du schuldest). Bezahlte Zeilen haben keinen Knopf.
-   - Fußnote: „Bezahlt von dir · 42,80 € · gleich aufgeteilt“ (bzw. „individuell aufgeteilt“).
+   - Als letzte Zeile der Gruppe ein schreibgeschütztes `ValueRow` „Bezahlt von“ mit Wert „Du“, dem Namen oder „Ein
+     Mitglied“ und Unterzeile „42,80 € · gleich aufgeteilt“ (bzw. „individuell aufgeteilt“). Der Zahler ändert sich
+     nur in V7 („Ändern“).
    - Ohne Aufteilung statt der Gruppe eine Zeile `eurosign.circle` in `tint`, „Kosten teilen“ 17/22 in `tint`, Unterzeile
      „Mit Lena“ (bei Listen ohne Mitglieder „Mit Personen ohne Konto“); öffnet V7.
 5. Nur mit Angebote, echter Region und echtem Wert: Abschnitt „GESPART“, `SavingsLine` „Ca. 3,20 € durch Angebote
@@ -932,9 +934,8 @@ die Warteschlange mit `ShoppingHistoryService.deleteHistory`, das künftig bei e
 | `hist_split_mark_paid` | Bezahlt | Paid |
 | `hist_split_mark_repaid` | Zurückgezahlt | Paid back |
 | `hist_split_reopen` | Wieder als offen markieren | Mark as open again |
-| `hist_split_footer_equal` | Bezahlt von {payer} · {amount} · gleich aufgeteilt | Paid by {payer} · {amount} · split equally |
-| `hist_split_footer_custom` | Bezahlt von {payer} · {amount} · individuell aufgeteilt | Paid by {payer} · {amount} · split individually |
-| `hist_payer_you` | dir | you |
+| `hist_split_summary_equal` | {amount} · gleich aufgeteilt | {amount} · split equally |
+| `hist_split_summary_custom` | {amount} · individuell aufgeteilt | {amount} · split individually |
 | `hist_split_start_with` | Mit {names} | With {names} |
 | `hist_split_start_names_only` | Mit Personen ohne Konto | With people without an account |
 | `hist_split_paid_toast` | {name}: bezahlt | {name}: paid |
