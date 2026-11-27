@@ -92,11 +92,20 @@ class SpringCollapse extends StatefulWidget {
 
 class _SpringCollapseState extends State<SpringCollapse>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController.unbounded(
-    vsync: this,
-    value: widget.visible ? 1 : 0,
-  );
+  // Created in initState, not lazily: a collapse that starts hidden never
+  // reads it in build, and creating it first in dispose would look up the
+  // ticker mode of an already deactivated element.
+  late final AnimationController _controller;
   Widget? _last;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController.unbounded(
+      vsync: this,
+      value: widget.visible ? 1 : 0,
+    );
+  }
 
   @override
   void didUpdateWidget(covariant SpringCollapse oldWidget) {
