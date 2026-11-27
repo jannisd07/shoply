@@ -30,9 +30,10 @@ import 'package:shoply/presentation/widgets/design/avatar.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
+import 'package:shoply/presentation/widgets/design/row_actions.dart';
+import 'package:shoply/presentation/widgets/design/settings_rows.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
-import 'package:shoply/presentation/widgets/design/swipe_actions.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 
 // D2 detail head: white card radius 26, padding 20 × 16.
@@ -544,44 +545,50 @@ class _ReaddAction extends StatelessWidget {
     final picker = lists.length < 2
         ? null
         : Builder(
-            builder: (anchor) => Semantics(
-              button: true,
-              label: context.tr('hist_readd_pick'),
-              value: context.tr('hist_readd_target_a11y', params: {'list': listName}),
-              excludeSemantics: true,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => unawaited(
-                  showAvoMenu(
-                    anchor,
-                    items: [
-                      for (final l in lists)
-                        AvoMenuItem(
-                          label: l.name,
-                          checked: l.id == targetId,
-                          onSelected: () => onPick(l.id),
-                        ),
-                    ],
-                  ),
+            builder: (anchor) {
+              void open() => unawaited(
+                showAvoMenu(
+                  anchor,
+                  items: [
+                    for (final l in lists)
+                      AvoMenuItem(
+                        label: l.name,
+                        checked: l.id == targetId,
+                        onSelected: () => onPick(l.id),
+                      ),
+                  ],
                 ),
+              );
+              return Semantics(
+                button: true,
+                label: context.tr('hist_readd_pick'),
+                value: context.tr('hist_readd_target_a11y', params: {'list': listName}),
+                onTap: open,
+                excludeSemantics: true,
+                // The wide button opens the menu itself: a tap on it never
+                // reaches a detector around it.
                 child: wide
                     ? AppButton.secondary(
                         label: context.tr('hist_readd_pick'),
                         expand: true,
-                        onPressed: () {},
+                        onPressed: open,
                       )
-                    : SizedBox.square(
-                        dimension: AvoSizes.hitTarget,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: colors.fill,
-                            shape: BoxShape.circle,
+                    : GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: open,
+                        child: SizedBox.square(
+                          dimension: AvoSizes.hitTarget,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: colors.fill,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Center(child: AvoIcon(AvoIcons.chevronDown)),
                           ),
-                          child: Center(child: AvoIcon(AvoIcons.chevronDown)),
                         ),
                       ),
-              ),
-            ),
+              );
+            },
           );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
@@ -739,7 +746,7 @@ class _SplitSection extends ConsumerWidget {
       ];
       final total = trip.totalCostCents ?? value.fold<int>(0, (a, s) => a + s.amountCents);
       final payer = iPaid
-          ? context.tr('hist_payer_you')
+          ? context.tr('hist_split_you')
           : ((trip.paidByName ?? '').trim().isEmpty
                 ? context.tr('hist_member_unknown')
                 : trip.paidByName!);
@@ -755,10 +762,6 @@ class _SplitSection extends ConsumerWidget {
               onPressed: openEditor,
             ),
             separatorIndent: context.isAccessibilityText ? AvoSpacing.l : 60,
-            footer: context.tr(
-              equal ? 'hist_split_footer_equal' : 'hist_split_footer_custom',
-              params: {'payer': payer, 'amount': formatEuroCents(total, lang)},
-            ),
             children: [
               for (final s in rows)
                 _ShareRow(
@@ -779,6 +782,16 @@ class _SplitSection extends ConsumerWidget {
                   now: now,
                   onPaid: (p) => onPaid(s, p),
                 ),
+              // Last, so every hairline sits under an avatar row. Read-only:
+              // the payer changes in V7 ("Ändern").
+              ValueRow(
+                title: context.tr('hist_split_paid_by'),
+                value: payer,
+                subtitle: context.tr(
+                  equal ? 'hist_split_summary_equal' : 'hist_split_summary_custom',
+                  params: {'amount': formatEuroCents(total, lang)},
+                ),
+              ),
             ],
           ),
         ],
@@ -854,13 +867,27 @@ class _ShareRow extends StatelessWidget {
     ].join(' · ');
     final amount = formatEuroCents(split.amountCents, lang);
     final remind = remindText;
-    final actions = <CustomSemanticsActionEntry>[
-      if (action != null) (label: action!, run: () => onPaid(true)),
+    // Swipe "Erinnern" on open shares owed to you, long press "Wieder als
+    // offen markieren" on paid ones; VoiceOver gets them with "Bezahlt".
+    final swipe = [
       if (remind != null)
-        (label: context.tr('hist_remind'), run: () => unawaited(Share.share(remind))),
-      if (isPaid)
-        (label: context.tr('hist_split_reopen'), run: () => onPaid(false)),
+        SwipeAction(
+          label: context.tr('hist_remind'),
+          icon: AvoIcons.share,
+          onPressed: () => unawaited(Share.share(remind)),
+        ),
     ];
+    final menu = <AvoMenuEntry>[
+      if (isPaid)
+        AvoMenuItem(
+          label: context.tr('hist_split_reopen'),
+          onSelected: () => onPaid(false),
+        ),
+    ];
+    final actions = <CustomSemanticsAction, VoidCallback>{
+      if (action != null) CustomSemanticsAction(label: action!): () => onPaid(true),
+      ...RowActions.semanticActionsOf(trailingActions: swipe, menuItems: menu),
+    };
     final stacked = context.isAccessibilityText;
     final trailing = Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -871,7 +898,7 @@ class _ShareRow extends StatelessWidget {
           AppButton.plain(label: action!, onPressed: () => onPaid(true)),
       ],
     );
-    Widget row = ConstrainedBox(
+    final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: _kShareRowMin),
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -894,10 +921,7 @@ class _ShareRow extends StatelessWidget {
                   child: Semantics(
                     container: true,
                     label: '$name, ${spokenEuroCents(split.amountCents, lang)}, $sub',
-                    customSemanticsActions: {
-                      for (final a in actions)
-                        CustomSemanticsAction(label: a.label): a.run,
-                    },
+                    customSemanticsActions: actions,
                     excludeSemantics: true,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -933,41 +957,14 @@ class _ShareRow extends StatelessWidget {
         ),
       ),
     );
-    row = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onLongPress: isPaid
-          ? () => unawaited(
-              showAvoMenu(
-                context,
-                items: [
-                  AvoMenuItem(
-                    label: context.tr('hist_split_reopen'),
-                    onSelected: () => onPaid(false),
-                  ),
-                ],
-              ),
-            )
-          : null,
+    return RowActions(
+      exposeSemantics: false,
+      trailingActions: swipe,
+      menuItems: menu,
       child: row,
     );
-    if (remind != null) {
-      row = SwipeActions(
-        exposeSemantics: false,
-        trailingActions: [
-          SwipeAction(
-            label: context.tr('hist_remind'),
-            icon: AvoIcons.share,
-            onPressed: () => unawaited(Share.share(remind)),
-          ),
-        ],
-        child: row,
-      );
-    }
-    return row;
   }
 }
-
-typedef CustomSemanticsActionEntry = ({String label, VoidCallback run});
 
 /// An article of the trip (D2 article row without a check circle).
 class _HistoryItemRow extends StatelessWidget {
@@ -1037,7 +1034,15 @@ class _HistoryItemRow extends StatelessWidget {
           onSelected: () => onReaddTo(l.id, l.name),
         ),
     ];
-    Widget row = ConstrainedBox(
+    final readd = [
+      if (onReadd != null)
+        SwipeAction(
+          label: context.tr('hist_item_readd'),
+          icon: AvoIcons.cartBadgePlus,
+          onPressed: onReadd!,
+        ),
+    ];
+    final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: _kItemRowMin),
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -1087,33 +1092,22 @@ class _HistoryItemRow extends StatelessWidget {
         ),
       ),
     );
-    row = Semantics(
-      container: true,
-      label: spoken,
-      customSemanticsActions: {
-        for (final m in menu.whereType<AvoMenuItem>())
-          CustomSemanticsAction(label: m.label): m.onSelected,
-      },
-      excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onLongPress: menu.isEmpty
-            ? null
-            : () => unawaited(showAvoMenu(context, items: menu)),
+    // Swipe right "Auf die Liste", long press: this list or another one.
+    final actions = RowActions.semanticActionsOf(
+      leadingActions: readd,
+      menuItems: menu,
+    );
+    return RowActions(
+      exposeSemantics: false,
+      leadingActions: readd,
+      menuItems: menu,
+      child: Semantics(
+        container: true,
+        label: spoken,
+        customSemanticsActions: actions.isEmpty ? null : actions,
+        excludeSemantics: true,
         child: row,
       ),
-    );
-    if (onReadd == null) return row;
-    return SwipeActions(
-      exposeSemantics: false,
-      leadingActions: [
-        SwipeAction(
-          label: context.tr('hist_item_readd'),
-          icon: AvoIcons.cartBadgePlus,
-          onPressed: onReadd!,
-        ),
-      ],
-      child: row,
     );
   }
 }

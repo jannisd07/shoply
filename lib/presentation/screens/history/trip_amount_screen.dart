@@ -12,10 +12,12 @@ import 'package:shoply/data/services/trip_money_format.dart';
 import 'package:shoply/data/services/trip_split_math.dart';
 import 'package:shoply/presentation/screens/history/history_actions.dart';
 import 'package:shoply/presentation/screens/history/history_format.dart';
-import 'package:shoply/presentation/screens/history/widgets/amount_field.dart';
+import 'package:shoply/presentation/screens/offers/widgets/offers_page.dart'
+    show OffersFootnote;
 import 'package:shoply/presentation/state/expense_split_provider.dart';
 import 'package:shoply/presentation/state/shopping_history_provider.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart';
+import 'package:shoply/presentation/widgets/design/amount_field.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/full_screen_editor.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
@@ -37,6 +39,97 @@ String tripContextLine(BuildContext context, ShoppingHistory trip, DateTime now)
           params: {'list': trip.listName, 'store': store, 'date': date},
         );
 }
+
+/// The white group of V6 and V7: "Gesamtbetrag" 15/20 in `secondaryLabel`,
+/// under it the large [AmountField] (`numberXL`, left aligned), the trip as
+/// the footnote. An invalid amount shows its sentence under the field.
+class TripTotalGroup extends StatelessWidget {
+  const TripTotalGroup({
+    super.key,
+    required this.label,
+    required this.footer,
+    required this.onInputChanged,
+    this.initialCents,
+    this.placeholder,
+    this.errorText,
+    this.focusNode,
+  });
+
+  /// "Gesamtbetrag"; also what VoiceOver calls the field.
+  final String label;
+
+  /// "Wocheneinkauf · Lidl · Sa., 7. Nov."
+  final String footer;
+  final ValueChanged<AmountInput> onInputChanged;
+  final int? initialCents;
+  final String? placeholder;
+  final String? errorText;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    return InsetSection(
+      footer: footer,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(AvoSpacing.l),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(
+                child: Text(
+                  label,
+                  style: context.text(
+                    AvoTextStyle.subhead,
+                    color: context.colors.secondaryLabel,
+                  ),
+                ),
+              ),
+              AmountField(
+                size: AmountFieldSize.large,
+                initialCents: initialCents,
+                placeholder: placeholder,
+                semanticLabel: label,
+                errorText: errorText,
+                focusNode: focusNode,
+                onChanged: (_) {},
+                onInputChanged: onInputChanged,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// "Stimmt der Betrag? 1.428,00 €" under an amount group (V1, V6): a quiet
+/// check that never blocks, read by VoiceOver when it appears.
+class AmountCheckNote extends StatelessWidget {
+  const AmountCheckNote({super.key, required this.cents});
+
+  final int cents;
+
+  @override
+  Widget build(BuildContext context) {
+    final lang = Localizations.localeOf(context).languageCode;
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: OffersFootnote(
+        context.tr(
+          'hist_amount_check',
+          params: {'amount': formatEuroCents(cents, lang)},
+        ),
+        top: AvoSpacing.s,
+      ),
+    );
+  }
+}
+
+/// Whether [cents] is high enough for [AmountCheckNote] (above 1.000 €).
+bool amountNeedsCheck(int? cents) => cents != null && cents > _kAmountCheckCents;
 
 /// Saves the amount of [trip] (V6): optimistic, with "Betrag gespeichert ·
 /// Widerrufen"; on the fallback without L6 an equal split is recomputed
@@ -180,7 +273,6 @@ class _TripAmountScreenState extends ConsumerState<TripAmountScreen> {
       _bounce(trip);
       return FullScreenEditor(title: title, child: const SizedBox.shrink());
     }
-    final lang = Localizations.localeOf(context).languageCode;
     final now = ref.watch(historyClockProvider)();
     final initial = trip.totalCostCents;
     final input = _input;
@@ -205,29 +297,16 @@ class _TripAmountScreenState extends ConsumerState<TripAmountScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          InsetSection(
+          TripTotalGroup(
+            label: context.tr('hist_amount_label'),
             footer: tripContextLine(context, trip, now),
-            children: [
-              HistoryAmountField(
-                title: context.tr('hist_amount_label'),
-                placeholder: context.tr('hist_checkout_amount_placeholder'),
-                languageCode: lang,
-                initialCents: initial,
-                focusNode: _focus,
-                semanticHint: invalid ? context.tr('hist_amount_invalid') : null,
-                onChanged: (v) => setState(() => _input = v),
-              ),
-            ],
+            placeholder: context.tr('hist_checkout_amount_placeholder'),
+            initialCents: initial,
+            focusNode: _focus,
+            errorText: invalid ? context.tr('hist_amount_invalid') : null,
+            onInputChanged: (v) => setState(() => _input = v),
           ),
-          if (invalid)
-            AmountNote(text: context.tr('hist_amount_invalid'), error: true)
-          else if (cents != null && cents > _kAmountCheckCents)
-            AmountNote(
-              text: context.tr(
-                'hist_amount_check',
-                params: {'amount': formatEuroCents(cents, lang)},
-              ),
-            ),
+          if (!invalid && amountNeedsCheck(cents)) AmountCheckNote(cents: cents!),
           if (splits.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(

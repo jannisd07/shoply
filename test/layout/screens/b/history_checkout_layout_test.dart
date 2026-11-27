@@ -10,10 +10,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:shoply/presentation/screens/history/checkout/checkout_data.dart';
 import 'package:shoply/presentation/screens/history/checkout/checkout_screen.dart';
-import 'package:shoply/presentation/screens/history/widgets/amount_field.dart';
+import 'package:shoply/presentation/screens/history/trip_amount_screen.dart'
+    show AmountCheckNote, TripTotalGroup;
 import 'package:shoply/presentation/screens/history/widgets/savings_line.dart';
 import 'package:shoply/presentation/screens/history/widgets/store_choice_chips.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart' show SplitMember;
+import 'package:shoply/presentation/widgets/design/amount_field.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
 
 import '../../../data/services/shopping_history_service_test.dart'
@@ -128,26 +130,30 @@ void main() {
   );
 
   layoutMatrix(
-    'HistoryAmountField and notes',
+    'AmountField rows, the check and the savings',
     (context) => _de(
       Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           InsetSection(
             children: [
-              HistoryAmountField(
-                title: 'Betrag',
+              AmountField(
+                label: 'Betrag',
                 placeholder: 'optional',
                 languageCode: 'de',
                 initialCents: 142800,
                 onChanged: (_) {},
               ),
+              AmountField(
+                label: 'Betrag',
+                placeholder: 'optional',
+                languageCode: 'de',
+                errorText: 'Gib den Betrag als Zahl ein, zum Beispiel 42,80.',
+                onChanged: (_) {},
+              ),
             ],
           ),
-          const AmountNote(
-            text: 'Gib den Betrag als Zahl ein, zum Beispiel 42,80.',
-            error: true,
-          ),
+          const AmountCheckNote(cents: 142800),
           const SizedBox(height: 16),
           const SavingsLine(cents: 1860),
         ],
@@ -157,5 +163,23 @@ void main() {
     scrollable: true,
     checkTapTargets: true,
     afterPump: _shows('durch Angebote gespart'),
+  );
+
+  layoutMatrix(
+    'TripTotalGroup (V6, V7) with an error',
+    (context) => _de(
+      TripTotalGroup(
+        label: 'Gesamtbetrag',
+        footer: 'Wocheneinkauf für die ganze Familie · Netto Marken-Discount · Mo., 9. Nov.',
+        placeholder: 'optional',
+        initialCents: 123456,
+        errorText: 'Gib den Betrag als Zahl ein, zum Beispiel 42,80.',
+        onInputChanged: (_) {},
+      ),
+      const [],
+    ),
+    scrollable: true,
+    checkTapTargets: true,
+    afterPump: _shows('Gesamtbetrag'),
   );
 }

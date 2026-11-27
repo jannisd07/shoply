@@ -1,4 +1,3 @@
-import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,8 +11,7 @@ import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/history_view_provider.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
-import 'package:shoply/presentation/widgets/design/avo_menu.dart';
-import 'package:shoply/presentation/widgets/design/swipe_actions.dart';
+import 'package:shoply/presentation/widgets/design/row_actions.dart';
 
 // D2-FuerDich `.row`: min 64, padding 10 × 16, gap 12, chevron 8 × 14.
 const double _kRowMin = 64; // D2
@@ -77,9 +75,11 @@ class TripRow extends ConsumerWidget {
 
   /// Compact rows name the list only when trips come from several lists.
   final bool showList;
+
+  /// Swipe towards the start ("Löschen"); also VoiceOver actions.
   final List<SwipeAction> swipeActions;
 
-  /// Long press menu (and VoiceOver actions).
+  /// Long press context menu (and VoiceOver actions).
   final List<AvoMenuEntry> menuItems;
 
   /// Tap on a "Nicht gespeichert" row.
@@ -298,25 +298,21 @@ class TripRow extends ConsumerWidget {
     );
 
     final tap = failed && onRetry != null ? onRetry! : onTap;
-    final actions = <CustomSemanticsAction, VoidCallback>{
-      for (final item in menuItems.whereType<AvoMenuItem>())
-        CustomSemanticsAction(label: item.label): item.onSelected,
-    };
-    Widget row = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: tap,
-      onLongPress: menuItems.isEmpty
-          ? null
-          : () => showAvoMenu(context, items: menuItems),
-      child: ExcludeSemantics(child: body),
+    // "Löschen" is in the menu too: VoiceOver lists it once.
+    final actions = RowActions.semanticActionsOf(
+      trailingActions: swipeActions,
+      menuItems: menuItems,
     );
-    if (swipeActions.isNotEmpty) {
-      row = SwipeActions(
-        trailingActions: swipeActions,
-        exposeSemantics: false,
-        child: row,
-      );
-    }
+    final row = RowActions(
+      exposeSemantics: false,
+      trailingActions: swipeActions,
+      menuItems: menuItems,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: tap,
+        child: ExcludeSemantics(child: body),
+      ),
+    );
     return Semantics(
       container: true,
       button: true,

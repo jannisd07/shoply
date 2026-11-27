@@ -23,12 +23,11 @@ import 'package:shoply/presentation/state/trip_history_provider.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avatar.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
-import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
+import 'package:shoply/presentation/widgets/design/row_actions.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
-import 'package:shoply/presentation/widgets/design/swipe_actions.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 
 const double _kRowMin = 64; // D2
@@ -371,7 +370,7 @@ class _BalanceRow extends ConsumerWidget {
         Text(sub, style: context.text(AvoTextStyle.subhead, color: colors.secondaryLabel)),
       ],
     );
-    Widget row = ConstrainedBox(
+    final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: _kRowMin),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.l, vertical: _kPadV),
@@ -392,10 +391,11 @@ class _BalanceRow extends ConsumerWidget {
                     button: true,
                     label: spoken,
                     onTap: view,
-                    customSemanticsActions: {
-                      for (final m in menu.whereType<AvoMenuItem>())
-                        CustomSemanticsAction(label: m.label): m.onSelected,
-                    },
+                    // The menu holds the swipe action too ("Als bezahlt
+                    // markieren"), so VoiceOver gets the menu only.
+                    customSemanticsActions: RowActions.semanticActionsOf(
+                      menuItems: menu,
+                    ),
                     excludeSemantics: true,
                     child: stacked
                         ? Column(
@@ -423,19 +423,20 @@ class _BalanceRow extends ConsumerWidget {
         ),
       ),
     );
-    row = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: view,
-      onLongPress: () => unawaited(showAvoMenu(context, items: menu)),
-      child: row,
-    );
-    if (action != null) {
-      row = SwipeActions(
-        exposeSemantics: false,
-        trailingActions: [SwipeAction(label: action, icon: AvoIcons.check, onPressed: () => onPaid(true))],
+    // Open shares swipe "Bezahlt" / "Zurückgezahlt" (a translated label);
+    // every row long-presses its menu.
+    return RowActions(
+      exposeSemantics: false,
+      trailingActions: [
+        if (action != null)
+          SwipeAction(label: action, icon: AvoIcons.check, onPressed: () => onPaid(true)),
+      ],
+      menuItems: menu,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: view,
         child: row,
-      );
-    }
-    return row;
+      ),
+    );
   }
 }

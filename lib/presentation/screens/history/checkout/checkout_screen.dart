@@ -13,18 +13,18 @@ import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/trip_checkout.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/data/services/store_chain_directory.dart';
-import 'package:shoply/data/services/trip_money_format.dart';
-import 'package:shoply/data/services/trip_split_math.dart';
 import 'package:shoply/presentation/providers/offer_display_prefs_provider.dart';
 import 'package:shoply/presentation/providers/store_choice_provider.dart';
 import 'package:shoply/presentation/screens/history/checkout/checkout_data.dart';
 import 'package:shoply/presentation/screens/history/history_paths.dart';
-import 'package:shoply/presentation/screens/history/widgets/amount_field.dart';
+import 'package:shoply/presentation/screens/history/trip_amount_screen.dart'
+    show AmountCheckNote, amountNeedsCheck;
 import 'package:shoply/presentation/screens/history/widgets/savings_line.dart';
 import 'package:shoply/presentation/screens/history/widgets/store_choice_chips.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart';
+import 'package:shoply/presentation/widgets/design/amount_field.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/confirm_dialog.dart';
@@ -38,7 +38,6 @@ import 'package:shoply/routes/route_paths.dart';
 // V1 layout (verlauf-kosten.md V1, D2 X-Einkaufsmodus).
 const int _kMaxChipsBeforeHere = 4; // D2: at most four market chips
 const int _kMaxNames = 3; // "Brokkoli, Gouda und 4 weitere"
-const int _kAmountCheckCents = 100000; // "Stimmt der Betrag?" above 1.000 €
 
 /// What V1 hands back to `openCheckoutFlow` when a trip was saved (or is on
 /// its way): everything V3 and the split step need.
@@ -476,31 +475,29 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     : 'hist_checkout_amount_note',
               ),
         children: [
-          HistoryAmountField(
-            title: context.tr('hist_checkout_amount'),
+          AmountField(
+            label: context.tr('hist_checkout_amount'),
             placeholder: context.tr('hist_checkout_amount_placeholder'),
             languageCode: _lang,
-            // VoiceOver hears the error on the field itself (WCAG 3.3.1).
-            semanticHint: _amount.isInvalid
+            // VoiceOver hears the error on the field itself (WCAG 3.3.1);
+            // the error line adds it to the hint, so the note goes then.
+            errorText: _amount.isInvalid
                 ? context.tr('hist_amount_invalid')
+                : null,
+            semanticHint: _amount.isInvalid
+                ? null
                 : context.tr(
                     splitShown
                         ? 'hist_checkout_amount_note_split'
                         : 'hist_checkout_amount_note',
                   ),
-            onChanged: (input) => setState(() => _amount = input),
+            onChanged: (_) {},
+            onInputChanged: (input) => setState(() => _amount = input),
           ),
         ],
       ),
-      if (_amount.isInvalid)
-        AmountNote(text: context.tr('hist_amount_invalid'), error: true)
-      else if (amountCents != null && amountCents > _kAmountCheckCents)
-        AmountNote(
-          text: context.tr(
-            'hist_amount_check',
-            params: {'amount': formatEuroCents(amountCents, _lang)},
-          ),
-        ),
+      if (!_amount.isInvalid && amountNeedsCheck(amountCents))
+        AmountCheckNote(cents: amountCents!),
       if (splitShown)
         Padding(
           padding: const EdgeInsets.only(top: AvoSpacing.section),

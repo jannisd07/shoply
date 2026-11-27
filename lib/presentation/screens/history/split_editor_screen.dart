@@ -14,21 +14,21 @@ import 'package:shoply/data/services/trip_split_math.dart';
 import 'package:shoply/presentation/screens/history/history_actions.dart'
     show leaveGoneTrip, tripLookupProvider;
 import 'package:shoply/presentation/screens/history/trip_amount_screen.dart'
-    show tripContextLine;
-import 'package:shoply/presentation/screens/history/widgets/amount_field.dart';
+    show TripTotalGroup, tripContextLine;
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/expense_split_provider.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart';
+import 'package:shoply/presentation/widgets/design/amount_field.dart';
 import 'package:shoply/presentation/widgets/design/avatar.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
-import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/full_screen_editor.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
+import 'package:shoply/presentation/widgets/design/row_actions.dart';
 import 'package:shoply/presentation/widgets/design/segmented_control.dart';
 import 'package:shoply/presentation/widgets/design/select_circle.dart';
+import 'package:shoply/presentation/widgets/design/settings_rows.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
-import 'package:shoply/presentation/widgets/design/swipe_actions.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 import 'package:shoply/routes/app_branch.dart';
 
@@ -540,42 +540,30 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          InsetSection(
+          TripTotalGroup(
+            label: context.tr('hist_split_total'),
             footer: tripContextLine(context, trip, now),
-            children: [
-              HistoryAmountField(
-                title: context.tr('hist_split_total'),
-                placeholder: '',
-                languageCode: _lang,
-                initialCents: _total.cents,
-                focusNode: _totalFocus,
-                onChanged: (v) => _change(() => _total = v),
-              ),
-            ],
+            initialCents: _total.cents,
+            focusNode: _totalFocus,
+            errorText: _total.isInvalid ? context.tr('hist_amount_invalid') : null,
+            onInputChanged: (v) => _change(() => _total = v),
           ),
-          if (_total.isInvalid)
-            AmountNote(text: context.tr('hist_amount_invalid'), error: true),
           const SizedBox(height: AvoSpacing.section),
           if (payer != null)
             InsetSection(
               children: [
-                Builder(
-                  builder: (anchor) => _PaidByRow(
-                    value: _display(payer),
-                    onTap: () => unawaited(
-                      showAvoMenu(
-                        anchor,
-                        items: [
-                          for (var i = 0; i < people.length; i++)
-                            AvoMenuItem(
-                              label: _display(people[i]),
-                              checked: i == _payer,
-                              onSelected: () => _change(() => _payer = i),
-                            ),
-                        ],
+                // "Bezahlt von · Du ⌃⌄" (A-V6): the pull-down names everyone.
+                MenuValueRow(
+                  title: context.tr('hist_split_paid_by'),
+                  value: _display(payer),
+                  items: [
+                    for (var i = 0; i < people.length; i++)
+                      AvoMenuItem(
+                        label: _display(people[i]),
+                        checked: i == _payer,
+                        onSelected: () => _change(() => _payer = i),
                       ),
-                    ),
-                  ),
+                  ],
                 ),
               ],
             ),
@@ -787,53 +775,6 @@ Future<void> _restore(
   }
 }
 
-/// "Bezahlt von · Du ⌃⌄" (A-V6 until A ships the row with a pull-down).
-class _PaidByRow extends StatelessWidget {
-  const _PaidByRow({required this.value, required this.onTap});
-
-  final String value;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final title = context.tr('hist_split_paid_by');
-    return Semantics(
-      button: true,
-      label: title,
-      value: value,
-      hint: context.tr('hist_opens_menu'),
-      excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.l, vertical: AvoSpacing.s),
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: AvoSpacing.s,
-              children: [
-                Text(title, style: context.text(AvoTextStyle.body)),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(value, style: context.text(AvoTextStyle.body, color: colors.secondaryLabel)),
-                    const SizedBox(width: AvoSpacing.xs),
-                    AvoIcon(AvoIcons.chevronUpChevronDown, size: 13, color: colors.secondaryLabel), // D2
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// A person in "Wer teilt?": the selection circle, avatar, name, and the
 /// share (equal) or a compact amount field (custom).
 class _ParticipantRow extends StatelessWidget {
@@ -878,14 +819,17 @@ class _ParticipantRow extends StatelessWidget {
             child: DecoratedBox(
               decoration: BoxDecoration(color: colors.fill, borderRadius: BorderRadius.circular(AvoSizes.hitTarget / 2)),
               child: IntrinsicWidth(
-                child: HistoryAmountField(
-                  key: ValueKey('share-$name'),
-                  title: '',
-                  placeholder: '0',
-                  languageCode: lang,
-                  initialCents: customInitial,
-                  semanticLabel: context.tr('hist_split_share_of_a11y', params: {'name': name}),
-                  onChanged: onCustom,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.m),
+                  child: AmountField(
+                    key: ValueKey('share-$name'),
+                    placeholder: '0',
+                    languageCode: lang,
+                    initialCents: customInitial,
+                    semanticLabel: context.tr('hist_split_share_of_a11y', params: {'name': name}),
+                    onChanged: (_) {},
+                    onInputChanged: onCustom,
+                  ),
                 ),
               ),
             ),
@@ -896,14 +840,22 @@ class _ParticipantRow extends StatelessWidget {
                   formatEuroCents(shareCents!, lang),
                   style: context.text(AvoTextStyle.body, tabular: true),
                 ));
+    final remove = [
+      if (onRemove != null)
+        SwipeAction(
+          label: context.tr('hist_split_remove'),
+          icon: AvoIcons.trash,
+          destructive: true,
+          onPressed: onRemove!,
+        ),
+    ];
+    final actions = RowActions.semanticActionsOf(trailingActions: remove);
     final head = Semantics(
       button: true,
       toggled: selected,
       label: spoken,
       onTap: onToggle,
-      customSemanticsActions: onRemove == null
-          ? null
-          : {CustomSemanticsAction(label: context.tr('hist_split_remove')): onRemove!},
+      customSemanticsActions: actions.isEmpty ? null : actions,
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -934,7 +886,7 @@ class _ParticipantRow extends StatelessWidget {
         ),
       ),
     );
-    Widget row = ConstrainedBox(
+    final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: _kRowMin),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(AvoSpacing.s, AvoSpacing.xs, AvoSpacing.l, AvoSpacing.xs),
@@ -952,15 +904,11 @@ class _ParticipantRow extends StatelessWidget {
               ),
       ),
     );
-    if (onRemove != null) {
-      row = SwipeActions(
-        exposeSemantics: false,
-        trailingActions: [
-          SwipeAction(label: context.tr('hist_split_remove'), icon: AvoIcons.trash, destructive: true, onPressed: onRemove!),
-        ],
-        child: row,
-      );
-    }
-    return row;
+    // Name-only people swipe "Entfernen"; the row reads it as its own action.
+    return RowActions(
+      exposeSemantics: false,
+      trailingActions: remove,
+      child: row,
+    );
   }
 }
