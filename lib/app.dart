@@ -55,6 +55,10 @@ class _AvoAppState extends ConsumerState<AvoApp> with WidgetsBindingObserver {
       if (prefs != null) ref.read(tipServiceProvider).attach(prefs);
     }, fireImmediately: true);
 
+    // List changes made offline in an earlier session go out once someone
+    // is signed in (nothing happens while signed out).
+    ref.listenManual(itemWriteQueueStarterProvider, (_, _) {});
+
     // Initialize deep link service after first frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initializeDeepLinks();

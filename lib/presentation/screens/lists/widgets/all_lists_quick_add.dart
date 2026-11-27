@@ -4,6 +4,7 @@ import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/presentation/screens/lists/widgets/all_lists_data.dart';
+import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/home_card.dart';
 import 'package:shoply/presentation/widgets/design/quick_add_tile.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
@@ -62,6 +63,7 @@ class AllListsQuickAdd extends StatelessWidget {
         ),
         size: AvoSizes.thumbSmall,
         radius: AvoRadii.imageSmall,
+        neutralIcon: AvoIcons.bag,
       ),
       onTap: () => onAdd(s),
     );

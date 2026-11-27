@@ -100,6 +100,34 @@ bool articleImagesShown(BuildContext context, WidgetRef ref) =>
     ref.watch(showArticleImagesProvider) == true &&
     !context.isAccessibilityText;
 
+/// Whether [item] can have a picture at all: an illustration, a barcode
+/// (Open Food Facts photo) or a category symbol that exists. When false,
+/// [ArticleImage] renders nothing (unless it has a `neutralIcon`), so hosts
+/// use this to start hairlines at the text edge.
+bool articleImagePossible(WidgetRef ref, ShoppingItemModel item) {
+  final symbols = ref.watch(articleCategorySymbolsProvider);
+  return ref
+      .watch(articleImageResolverProvider)
+      .candidatesFor(item)
+      .any(
+        (c) => switch (c) {
+          IllustrationImage() || OffPhotoImage() => true,
+          CategorySymbolImage(:final categoryId) => symbols[categoryId] != null,
+          NeutralImage() => false,
+        },
+      );
+}
+
+/// Whether the rows of [items] show pictures: [articleImagesShown] and at
+/// least one item can have one.
+bool articleImagesInRows(
+  BuildContext context,
+  WidgetRef ref,
+  Iterable<ShoppingItemModel> items,
+) =>
+    articleImagesShown(context, ref) &&
+    items.any((item) => articleImagePossible(ref, item));
+
 /// Picture of an item, [size] points square with corner [radius] (contract
 /// `b_slots.dart`; D2: 44/10 row, 52/12 tile, 88/20 article detail).
 ///
@@ -107,8 +135,17 @@ bool articleImagesShown(BuildContext context, WidgetRef ref) =>
 /// (`assets/illustrations/<key>.webp`), the Open Food Facts photo of the
 /// item's barcode (white background, not cut out; place
 /// [ArticleImageCredit] near it, at least in the article detail), the
-/// category symbol, a neutral square in `fill`. While a photo loads the
-/// square stays neutral, so hosts lay out with the final size.
+/// category symbol. While a photo loads, and when a photo does not exist,
+/// a calm symbol tile of the final size stands in (never an empty square),
+/// so hosts lay out once.
+///
+/// When none of those can exist for [item] (no illustration, no barcode, no
+/// symbol for its category) there is no picture to show: it renders
+/// `SizedBox.shrink()` instead of an empty grey square, and [ItemRow] and
+/// [CollapsingPadding] then leave no gap. With [neutralIcon] it shows that
+/// glyph on a quiet `fill` tile instead (the article detail); so does a
+/// row in an [ArticleImageSlotScope] with `reserve` (others in its section
+/// have a picture, this one keeps the text edge).
 ///
 /// From AX1 on and with "Artikelbilder anzeigen" off it renders
 /// `SizedBox.shrink()` (see [articleImagesShown]). Decorative: hidden from
@@ -119,11 +156,22 @@ class ArticleImage extends ConsumerWidget {
     required this.item,
     this.size = 44,
     this.radius = 10,
+    this.neutralIcon,
+    this.reserveSlot,
   });
 
   final ShoppingItemModel item;
   final double size;
   final double radius;
+
+  /// Glyph on a `fill` tile when [item] has no picture at all; null leaves
+  /// the image out.
+  final AvoIconData? neutralIcon;
+
+  /// Keep the slot (calm symbol tile) even when [item] has no picture, so
+  /// rows of a section where others have one stay aligned. Null: follow the
+  /// enclosing [ArticleImageSlotScope] (false without one).
+  final bool? reserveSlot;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -131,12 +179,78 @@ class ArticleImage extends ConsumerWidget {
     final candidates = ref
         .watch(articleImageResolverProvider)
         .candidatesFor(item);
+    final hasPicture = articleImagePossible(ref, item);
+    final icon = neutralIcon ?? AvoIcons.bag;
+    if (!hasPicture) {
+      // Nothing for this item. Rows of a section where other items have a
+      // picture keep the slot (calm symbol tile) so text and hairlines stay
+      // aligned; otherwise the image is left out.
+      final reserve = reserveSlot ?? ArticleImageSlotScope.of(context);
+      if (neutralIcon == null && !reserve) return const SizedBox.shrink();
+      return ExcludeSemantics(
+        child: SizedBox.square(
+          dimension: size,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
+            child: _SymbolTile(icon: icon, size: size),
+          ),
+        ),
+      );
+    }
     return ExcludeSemantics(
       child: SizedBox.square(
         dimension: size,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(radius),
-          child: _ArticlePicture(candidates: candidates, size: size),
+          child: _ArticlePicture(
+            candidates: candidates,
+            size: size,
+            icon: icon,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tells the [ArticleImage]s below that the section they sit in shows
+/// pictures ([articleImagesInRows]), so those without one keep their slot.
+class ArticleImageSlotScope extends InheritedWidget {
+  const ArticleImageSlotScope({
+    super.key,
+    required this.reserve,
+    required super.child,
+  });
+
+  final bool reserve;
+
+  /// Whether images without a picture keep their slot here.
+  static bool of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<ArticleImageSlotScope>()
+          ?.reserve ??
+      false;
+
+  @override
+  bool updateShouldNotify(ArticleImageSlotScope old) => reserve != old.reserve;
+}
+
+/// A quiet `fill` tile with a glyph: the stand-in where there is no picture.
+class _SymbolTile extends StatelessWidget {
+  const _SymbolTile({required this.icon, required this.size});
+
+  final AvoIconData icon;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return ColoredBox(
+      color: colors.fill,
+      child: SizedBox.square(
+        dimension: size,
+        child: Center(
+          child: AvoIcon(icon, size: size * 0.5, color: colors.secondaryLabel),
         ),
       ),
     );
@@ -146,21 +260,28 @@ class ArticleImage extends ConsumerWidget {
 /// Shows `candidates.first`, or the rest of the list when it is not
 /// available (asset missing, no photo, no symbol, load error).
 class _ArticlePicture extends ConsumerWidget {
-  const _ArticlePicture({required this.candidates, required this.size});
+  const _ArticlePicture({
+    required this.candidates,
+    required this.size,
+    required this.icon,
+  });
 
   final List<ArticleImageSource> candidates;
   final double size;
+  final AvoIconData icon;
 
-  Widget get _next =>
-      _ArticlePicture(candidates: candidates.sublist(1), size: size);
+  Widget get _next => _ArticlePicture(
+    candidates: candidates.sublist(1),
+    size: size,
+    icon: icon,
+  );
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.colors;
-    final neutral = ColoredBox(
-      color: colors.fill,
-      child: SizedBox.square(dimension: size),
-    );
+    // While a photo loads and when nothing is left: a calm symbol, never an
+    // empty square; the size is the final one, so nothing jumps.
+    final neutral = _SymbolTile(icon: icon, size: size);
     switch (candidates.first) {
       case IllustrationImage(:final assetPath):
         return ColoredBox(
@@ -200,21 +321,9 @@ class _ArticlePicture extends ConsumerWidget {
               },
             );
       case CategorySymbolImage(:final categoryId):
-        final icon = ref.watch(articleCategorySymbolsProvider)[categoryId];
-        if (icon == null) return _next;
-        return ColoredBox(
-          color: colors.fill,
-          child: SizedBox.square(
-            dimension: size,
-            child: Center(
-              child: AvoIcon(
-                icon,
-                size: size * 0.5,
-                color: colors.secondaryLabel,
-              ),
-            ),
-          ),
-        );
+        final symbol = ref.watch(articleCategorySymbolsProvider)[categoryId];
+        if (symbol == null) return _next;
+        return _SymbolTile(icon: symbol, size: size);
       case NeutralImage():
         return neutral;
     }

@@ -38,6 +38,30 @@ Vollbild, Komponenten-Blatt mit Tokens). Die Komponenten-Seite ist die Vorlage f
   Nachricht/Ersparnis, nachdenken = Tipp, feiern = Ziel erreicht. Ausnahme: Avo-Tab-Icon (Funkeln).
   **Höchstens eine Avo-Figur pro Bildschirmhöhe**, nie zwei Karten mit Avo direkt untereinander.
 
+## Hinweis-Toast (`AvoToast`)
+
+Stand 27.11.2026 (F1), `lib/presentation/widgets/design/undo_toast.dart`:
+
+- **Lage:** 12 pt über der Tab-Bar, oder 8 pt über einem schwebenden Element, das der Screen mit
+  `AvoToastClearance(top: …, child: …)` markiert (Eingabeleiste, Bodenleiste des Einkaufsmodus); immer über der
+  Tastatur. `top` ist die Oberkante als Abstand vom unteren Rand, berechnet, nie gemessen. Sie zählt nur, solange
+  der Screen sichtbar ist (`TickerMode`, also nicht unter einer deckenden Route oder in einem anderen Tab).
+- **Späte Aktion:** Läuft ein Hinweis mit Aktion („Widerrufen“) von selbst ab, bleibt die frühere Fläche der Aktion
+  (mit 8 pt Rand) noch 0,8 s lang aktiv. Ein Tipp dort führt die Aktion noch genau einmal aus, statt die Zeile
+  darunter abzuhaken; danach ist die Fläche weg. Neben der Aktion (Text, Leisten unter dem Hinweis), beim Scrollen
+  und Ziehen erreicht jeder Tipp sofort den Screen. Nach Tippen auf die Aktion, Wischen oder bei Hinweisen ohne
+  Aktion bleibt nichts zurück. `onDismissed` kommt vorher; die späte Aktion muss also auch Festgeschriebenes
+  zurücknehmen (Löschen: `undoDelete`).
+
+## Schwebende Flächen nehmen jeden Tipp (F1, 27.11.2026)
+
+- **`GlassSurface`:** Das native Liquid Glass ist eine Platform View, die Berührungen durchlässt. Deshalb liegt
+  unter dem Glas eine eigene Trefferform in der Form der Fläche (Kapsel, Kreis, Rechteck mit Radius). Ein Tipp auf
+  eine schwebende Fläche erreicht nie den Inhalt dahinter, auch wo kein Text oder Symbol liegt.
+- **`AppButton` deaktiviert:** Im Inhalt bleibt es bei 40 % Deckkraft. Schwebend (`floating`) ist er ungetöntes Glas
+  mit Beschriftung und Symbol in `tertiaryLabel`, ohne halbe Deckkraft (Konzept 00 §12.20); 40 % würden den Inhalt
+  durchscheinen lassen. `AppButton.heightOf` berechnet die Höhe für schwebende Elemente darüber (Hinweis-Toast).
+
 ## Die drei Stile im Code
 
 > **Stand 09.11.2026 (A12):** In A-Dateien ist Paper bis auf die Paywall (`subscription_screen.dart`, kommt mit A9)

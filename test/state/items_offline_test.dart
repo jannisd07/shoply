@@ -1,0 +1,1021 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shoply/data/models/shopping_item_model.dart';
+import 'package:shoply/data/repositories/item_repository.dart';
+import 'package:shoply/data/services/item_write_queue.dart';
+import 'package:shoply/data/services/offline_cache_service.dart';
+import 'package:shoply/presentation/state/auth_provider.dart';
+import 'package:shoply/presentation/state/items_provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+final _at = DateTime.utc(2026, 11, 27, 9);
+
+ShoppingItemModel _item(
+  String id,
+  String listId,
+  String name, {
+  bool checked = false,
+  double quantity = 1,
+  String? unit,
+  String? notes,
+  int? order,
+  String addedBy = 'u2',
+}) => ShoppingItemModel(
+  id: id,
+  listId: listId,
+  name: name,
+  quantity: quantity,
+  unit: unit,
+  category: 'dairy',
+  categoryId: 'dairy',
+  notes: notes,
+  isChecked: checked,
+  orderIndex: order,
+  addedBy: addedBy,
+  createdAt: _at,
+  updatedAt: _at,
+);
+
+const _noSignal = SocketException('Failed host lookup');
+const _refused = PostgrestException(message: 'denied', code: '42501');
+
+/// A server with rows in memory. [offline] makes every call fail like a
+/// phone without signal; [refuse] (or [refuseIds]) makes writes fail like
+/// an RLS refusal. Its [addItem] merges like the real one, so a test sees
+/// when anything still goes that way.
+class _Server extends Fake implements ItemRepository {
+  _Server(this.rows);
+
+  final Map<String, ShoppingItemModel> rows;
+  bool offline = false;
+  bool refuse = false;
+  final Set<String> refuseIds = {};
+  bool refuseRestore = false;
+  bool refuseOwnIds = false;
+
+  /// The next insert is stored, but its answer is lost on the way back.
+  bool loseNextInsertAnswer = false;
+
+  /// The next update is stored, but its answer is lost on the way back.
+  bool loseNextUpdateAnswer = false;
+
+  /// The next call fails like an expired session.
+  Object? nextAuthError;
+  String? user = 'u1';
+  final calls = <String>[];
+  final pushes = <String>[];
+  int _ids = 0;
+
+  /// The next update or insert waits for this (a slow answer).
+  Future<void>? slow;
+
+  Future<void> _gate(String call, {String? id}) async {
+    calls.add(call);
+    final wait = slow;
+    slow = null;
+    if (wait != null) await wait;
+    if (offline) throw _noSignal;
+    final auth = nextAuthError;
+    if (auth != null) {
+      nextAuthError = null;
+      throw auth;
+    }
+    if (refuse || (id != null && refuseIds.contains(id))) throw _refused;
+  }
+
+  @override
+  String? get currentUserId => user;
+
+  @override
+  Future<String?> getListName(String listId) async => 'Wocheneinkauf';
+
+  @override
+  Future<List<ShoppingItemModel>> getListItems(String listId) async {
+    if (offline) throw _noSignal;
+    return [
+      for (final r in rows.values)
+        if (r.listId == listId) r,
+    ];
+  }
+
+  @override
+  Future<ShoppingItemModel?> getItem(String id) async {
+    if (offline) throw _noSignal;
+    return rows[id];
+  }
+
+  @override
+  Future<ShoppingItemModel> updateItem(
+    String itemId,
+    Map<String, dynamic> updates,
+  ) async {
+    await _gate('update $itemId $updates', id: itemId);
+    final row = rows[itemId];
+    if (row == null) {
+      throw const PostgrestException(message: 'no row', code: 'PGRST116');
+    }
+    final saved = rows[itemId] = ShoppingItemModel.fromJson({
+      ...row.toJson(),
+      ...updates,
+    });
+    if (loseNextUpdateAnswer) {
+      loseNextUpdateAnswer = false;
+      throw _noSignal;
+    }
+    return saved;
+  }
+
+  @override
+  Future<void> deleteItem(String itemId) async {
+    await _gate('delete $itemId', id: itemId);
+    rows.remove(itemId);
+  }
+
+  @override
+  Future<ShoppingItemModel> restoreItem(ShoppingItemModel item) async {
+    await _gate('restore ${item.id}');
+    if (refuseRestore) throw _refused;
+    return rows[item.id] = item;
+  }
+
+  @override
+  Future<ShoppingItemModel> insertItem({
+    String? id,
+    required String listId,
+    required String name,
+    double quantity = 1.0,
+    String? unit,
+    String? category,
+    String? notes,
+    bool isDietWarning = false,
+    String? barcode,
+    double? price,
+    String? priceCurrency,
+    String? priceRetailer,
+    String? priceUnit,
+    double? priceOldValue,
+    bool autoParse = true,
+  }) async {
+    await _gate('insert $name');
+    if (id != null && refuseOwnIds) throw _refused;
+    if (id != null && rows.containsKey(id)) {
+      throw const PostgrestException(message: 'duplicate', code: '23505');
+    }
+    final rowId = id ?? 'srv-${++_ids}';
+    final row = rows[rowId] = _item(
+      rowId,
+      listId,
+      name,
+      quantity: quantity,
+      unit: unit,
+      notes: notes,
+      addedBy: user ?? 'u1',
+    );
+    if (loseNextInsertAnswer) {
+      loseNextInsertAnswer = false;
+      throw _noSignal;
+    }
+    return row;
+  }
+
+  @override
+  Future<ShoppingItemModel> addItem({
+    required String listId,
+    required String name,
+    double quantity = 1.0,
+    String? unit,
+    String? category,
+    String? notes,
+    bool isDietWarning = false,
+    String? barcode,
+    double? price,
+    String? priceCurrency,
+    String? priceRetailer,
+    String? priceUnit,
+    double? priceOldValue,
+    bool autoParse = true,
+  }) async {
+    calls.add('merge-add $name');
+    final same = rows.values.where(
+      (r) => r.listId == listId && !r.isChecked && r.name == name,
+    );
+    if (same.isNotEmpty) {
+      final r = same.first;
+      return rows[r.id] = r.copyWith(quantity: r.quantity + quantity);
+    }
+    final id = 'srv-${++_ids}';
+    return rows[id] = _item(id, listId, name, quantity: quantity);
+  }
+
+  @override
+  void sendItemAddedNotification({
+    required String listId,
+    required String itemName,
+  }) => pushes.add('added $itemName');
+
+  @override
+  void sendItemToggledNotification(ShoppingItemModel item) =>
+      pushes.add('toggled ${item.name}');
+
+  @override
+  void subscribeToItemChanges(String listId, void Function() onUpdate) {}
+
+  @override
+  void unsubscribeFromItemChanges(String listId) {}
+}
+
+var _lists = 0;
+
+void main() {
+  late String listId;
+  late _Server server;
+  late bool online;
+  late ItemWriteQueue queue;
+
+  ItemWriteQueue makeQueue({
+    Duration sendTimeout = const Duration(seconds: 15),
+  }) => ItemWriteQueue(
+    send: (write) => sendItemWrite(server, write),
+    onSent: (write, saved) => sendItemPush(server, write, saved),
+    prefs: SharedPreferences.getInstance,
+    currentUserId: () => server.user,
+    isOnline: () => online,
+    storageKey: 'items_offline_test',
+    sendTimeout: sendTimeout,
+  );
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    // The offline cache is a singleton: a new list per test keeps them apart.
+    listId = 'offline-${++_lists}';
+    server = _Server({
+      'm': _item('m', listId, 'Milch', order: 0),
+      'b': _item('b', listId, 'Brot', order: 1),
+      'e': _item('e', listId, 'Eier', quantity: 6, notes: 'Bio', order: 2),
+    });
+    online = true;
+    queue = makeQueue();
+  });
+
+  tearDown(() => queue.dispose());
+
+  Future<ItemsNotifier> notifier() async {
+    final n = ItemsNotifier(server, listId, queue: queue);
+    addTearDown(() {
+      if (n.mounted) n.dispose();
+    });
+    await pumpEventQueue();
+    return n;
+  }
+
+  ShoppingItemModel row(ItemsNotifier n, String id) =>
+      n.state.value!.firstWhere((i) => i.id == id);
+
+  List<String> ids(ItemsNotifier n) => [for (final i in n.state.value!) i.id];
+
+  Iterable<ShoppingItemModel> named(ItemsNotifier n, String name) =>
+      n.state.value!.where((i) => i.name == name);
+
+  group('without a connection', () {
+    test('a check-off stays, is not rolled back and goes out later', () async {
+      final n = await notifier();
+      server.offline = true;
+
+      await n.toggleItemChecked('m', true);
+      expect(row(n, 'm').isChecked, isTrue, reason: 'no rollback');
+      expect(queue.pendingFor(listId), hasLength(1));
+
+      server.offline = false;
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(queue.isEmpty, isTrue);
+      expect(server.rows['m']!.isChecked, isTrue);
+      expect(row(n, 'm').isChecked, isTrue);
+    });
+
+    test(
+      'a reload or realtime snapshot does not undo a waiting change',
+      () async {
+        final n = await notifier();
+        online = false;
+        await n.toggleItemChecked('m', true);
+        await n.toggleItemChecked('b', true);
+        await n.toggleItemChecked('b', false);
+        await n.updateItem('e', {'quantity': 12});
+        expect(
+          server.calls,
+          isEmpty,
+          reason: 'known offline: nothing is tried',
+        );
+
+        // The server still has the old rows; the snapshot gets them.
+        await n.loadItems();
+        expect(row(n, 'm').isChecked, isTrue);
+        expect(row(n, 'b').isChecked, isFalse);
+        expect(row(n, 'e').quantity, 12);
+
+        online = true;
+        await queue.retryAll();
+        await pumpEventQueue();
+        expect(server.rows['m']!.isChecked, isTrue);
+        expect(server.rows['e']!.quantity, 12);
+        expect(
+          server.calls.where((c) => c.startsWith('update b')),
+          hasLength(1),
+          reason: 'on and off again is one write',
+        );
+      },
+    );
+
+    test(
+      'an added item keeps its id from the first frame to the server',
+      () async {
+        final n = await notifier();
+        online = false;
+        await n.addItem(name: 'Hafermilch', quantity: 2, autoParse: false);
+        final placeholder = named(n, 'Hafermilch').single;
+        expect(placeholder.id, isNot(startsWith('pending-')));
+
+        await n.loadItems();
+        expect(named(n, 'Hafermilch').single.id, placeholder.id);
+
+        online = true;
+        await queue.retryAll();
+        await pumpEventQueue();
+        expect(named(n, 'Hafermilch').single.id, placeholder.id);
+        expect(server.rows[placeholder.id]!.quantity, 2);
+        expect(server.pushes, ['added Hafermilch']);
+      },
+    );
+
+    test('checking off an item that is still waiting to be added', () async {
+      final n = await notifier();
+      online = false;
+      await n.addItem(name: 'Tofu', autoParse: false);
+      final id = named(n, 'Tofu').single.id;
+      await n.toggleItemChecked(id, true);
+      expect(row(n, id).isChecked, isTrue);
+
+      online = true;
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows[id]!.isChecked, isTrue);
+    });
+
+    test('a delete stays gone after a reload and goes out later', () async {
+      final n = await notifier();
+      server.offline = true;
+      await n.deleteItem('b');
+      server.offline = false;
+      online = false;
+      await n.loadItems();
+      expect(ids(n), isNot(contains('b')));
+
+      online = true;
+      await queue.retryAll();
+      expect(server.rows.containsKey('b'), isFalse);
+    });
+
+    test(
+      'a waiting change the server refuses later comes back and is reported',
+      () async {
+        final n = await notifier();
+        final rejected = <ItemWriteRejected>[];
+        n.rejectedWrites.listen(rejected.add);
+        online = false;
+        await n.toggleItemChecked('m', true);
+
+        online = true;
+        server.refuse = true;
+        await queue.retryAll();
+        await pumpEventQueue();
+        expect(rejected.single.write.itemId, 'm');
+        expect(row(n, 'm').isChecked, isFalse, reason: "the server's state");
+        expect(queue.isEmpty, isTrue);
+      },
+    );
+
+    test('waiting changes are stored and sent after a restart', () async {
+      final n = await notifier();
+      online = false;
+      await n.toggleItemChecked('m', true);
+      n.dispose();
+      queue.dispose();
+      final stored = (await SharedPreferences.getInstance()).getString(
+        'items_offline_test_u1',
+      );
+      expect(stored, contains('"m"'));
+
+      online = true;
+      queue = makeQueue();
+      await queue.processDue();
+      expect(server.rows['m']!.isChecked, isTrue);
+    });
+  });
+
+  group('C2 / I1: adds', () {
+    test('an add never merges into a row the person did not see', () async {
+      final n = await notifier();
+      // Meanwhile a partner put "Milch" on the list too (not shown here yet).
+      server.rows['partner'] = _item('partner', listId, 'Hafermilch');
+      server.offline = true;
+      await n.addItem(name: 'Hafermilch', autoParse: false);
+      final mine = named(n, 'Hafermilch').single;
+      expect(mine.id, isNot('partner'));
+      // Swiped away, the toast ran out.
+      final token = n.deleteItemLater(mine.id)!;
+      await n.releaseDelete(token);
+
+      server.offline = false;
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows['partner']!.quantity, 1, reason: 'untouched');
+      expect(server.rows.containsKey(mine.id), isFalse);
+      expect(server.calls.where((c) => c.startsWith('merge-add')), isEmpty);
+      expect(server.calls.where((c) => c.startsWith('delete')), [
+        'delete ${mine.id}',
+      ]);
+    });
+
+    test('an add that never left the device goes with its delete', () async {
+      final n = await notifier();
+      online = false;
+      await n.addItem(name: 'Tofu', autoParse: false);
+      final token = n.deleteItemLater(named(n, 'Tofu').single.id)!;
+      await n.releaseDelete(token);
+      online = true;
+      await queue.retryAll();
+      expect(server.calls, isEmpty);
+      expect(named(n, 'Tofu'), isEmpty);
+    });
+
+    test('a name already open on the list joins that row, as shown', () async {
+      final n = await notifier();
+      await n.addItem(name: 'milch ', autoParse: false);
+      expect(named(n, 'Milch').single.quantity, 2);
+      expect(n.state.value, hasLength(3), reason: 'no second row');
+      expect(server.rows['m']!.quantity, 2);
+      expect(server.pushes, ['added Milch']);
+    });
+
+    test('an add whose answer got lost is not added twice (I1)', () async {
+      final n = await notifier();
+      server.loseNextInsertAnswer = true;
+      await n.addItem(name: 'Tofu', autoParse: false);
+      expect(named(n, 'Tofu'), hasLength(1), reason: 'waits, shown once');
+
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows.values.where((r) => r.name == 'Tofu'), hasLength(1));
+      expect(named(n, 'Tofu'), hasLength(1));
+      expect(queue.isEmpty, isTrue);
+      expect(server.pushes, ['added Tofu'], reason: 'one push');
+    });
+
+    test(
+      'a server that will not take an id of the app picks its own',
+      () async {
+        final n = await notifier();
+        server.refuseOwnIds = true;
+        await n.addItem(name: 'Tofu', autoParse: false);
+        final tofu = named(n, 'Tofu').single;
+        expect(tofu.id, startsWith('srv-'));
+        expect(server.rows.values.where((r) => r.name == 'Tofu'), hasLength(1));
+      },
+    );
+  });
+
+  group('N2: joining an open row', () {
+    test("a partner's change to the amount in between is kept", () async {
+      final n = await notifier();
+      server.offline = true;
+      await n.addItem(name: 'Milch', autoParse: false);
+      expect(row(n, 'm').quantity, 2, reason: 'shown at once');
+      // Meanwhile the partner raised it to 3 on the server; a reload gets
+      // that while the raise still waits.
+      online = false;
+      server.offline = false;
+      server.rows['m'] = server.rows['m']!.copyWith(quantity: 3);
+      await n.loadItems();
+      expect(row(n, 'm').quantity, 4, reason: "the server's 3 plus mine");
+      await n.loadItems();
+      expect(row(n, 'm').quantity, 4, reason: 'shown twice, counted once');
+      expect(named(n, 'Milch'), hasLength(1));
+
+      online = true;
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows['m']!.quantity, 4);
+      expect(row(n, 'm').quantity, 4);
+    });
+
+    test(
+      'the row is gone on the server: the item is added as its own row',
+      () async {
+        final n = await notifier();
+        server.offline = true;
+        await n.addItem(name: 'Milch', autoParse: false);
+        // The partner bought and removed it meanwhile.
+        server.rows.remove('m');
+
+        server.offline = false;
+        await queue.retryAll();
+        await pumpEventQueue();
+        final milk = server.rows.values.where((r) => r.name == 'Milch');
+        expect(milk, hasLength(1), reason: 'not lost');
+        expect(milk.single.quantity, 1);
+        expect(milk.single.id, isNot('m'));
+        await n.loadItems();
+        expect(named(n, 'Milch').single.id, milk.single.id);
+      },
+    );
+
+    test('the row was checked off meanwhile: a new open row', () async {
+      final n = await notifier();
+      server.offline = true;
+      await n.addItem(name: 'Milch', autoParse: false);
+      server.rows['m'] = server.rows['m']!.copyWith(isChecked: true);
+      server.offline = false;
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows['m']!.quantity, 1, reason: 'the bought one stays');
+      expect(
+        server.rows.values.where((r) => r.name == 'Milch' && !r.isChecked),
+        hasLength(1),
+      );
+    });
+
+    test('a raise whose answer got lost is not counted twice', () async {
+      final n = await notifier();
+      server.loseNextUpdateAnswer = true;
+      await n.addItem(name: 'Milch', autoParse: false);
+      expect(server.rows['m']!.quantity, 2, reason: 'landed, answer lost');
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows['m']!.quantity, 2);
+      expect(row(n, 'm').quantity, 2);
+      expect(queue.isEmpty, isTrue);
+    });
+  });
+
+  group('round 2', () {
+    test('an answer after the time limit does not push twice', () async {
+      queue.dispose();
+      queue = makeQueue(sendTimeout: const Duration(milliseconds: 50));
+      final n = await notifier();
+      final answer = Completer<void>();
+      server.slow = answer.future;
+      await n.addItem(name: 'Tofu', autoParse: false);
+      expect(server.pushes, isEmpty, reason: 'the try gave up');
+      answer.complete(); // The first try lands after all.
+      await pumpEventQueue();
+      expect(server.pushes, isEmpty);
+
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows.values.where((r) => r.name == 'Tofu'), hasLength(1));
+      expect(server.pushes, ['added Tofu']);
+    });
+
+    test(
+      'cache and widget follow a burst of taps once, a moment later',
+      () async {
+        final n = await notifier();
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        for (final id in ['m', 'b', 'e']) {
+          await n.toggleItemChecked(id, true);
+        }
+        final cachedNow = OfflineCacheService.instance.getCachedListItemsSync(
+          listId,
+        )!;
+        expect(cachedNow.where((i) => i.isChecked), isEmpty, reason: 'not yet');
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        final cachedLater = OfflineCacheService.instance.getCachedListItemsSync(
+          listId,
+        )!;
+        expect(cachedLater.where((i) => i.isChecked), hasLength(3));
+      },
+    );
+
+    test(
+      'check off, delete with undo, restart, undo: all without signal',
+      () async {
+        final n = await notifier();
+        online = false;
+        await n.toggleItemChecked('m', true);
+        final token = n.deleteItemLater('m')!;
+        await pumpEventQueue();
+        n.dispose();
+        queue.dispose();
+
+        queue = makeQueue();
+        final again = await notifier();
+        expect(ids(again), isNot(contains('m')), reason: 'still deleted');
+        expect(await again.undoDelete(token), isTrue);
+        expect(row(again, 'm').isChecked, isTrue, reason: 'the same row');
+
+        online = true;
+        await queue.retryAll();
+        await pumpEventQueue();
+        expect(server.rows['m']!.isChecked, isTrue);
+        expect(server.calls.where((c) => c.startsWith('delete')), isEmpty);
+      },
+    );
+  });
+
+  group('final I3: adding the name of a row just swiped away', () {
+    test('a single add is a row of its own and survives the delete', () async {
+      final n = await notifier();
+      final token = n.deleteItemLater('m')!;
+      await n.addItem(name: 'Milch', autoParse: false);
+      final fresh = named(n, 'Milch').single;
+      expect(fresh.id, isNot('m'), reason: 'never joins the hidden row');
+      await n.releaseDelete(token);
+      await pumpEventQueue();
+      expect(server.rows.containsKey('m'), isFalse);
+      expect(server.rows[fresh.id]!.name, 'Milch');
+      expect(named(n, 'Milch').single.id, fresh.id);
+    });
+
+    test('releaseHeldDeletes sends the named held deletes and waits', () async {
+      final n = await notifier();
+      n.deleteItemLater('m');
+      n.deleteItemLater('b');
+      await pumpEventQueue();
+      await n.releaseHeldDeletes(names: [' milch']);
+      expect(server.rows.containsKey('m'), isFalse, reason: 'sent, awaited');
+      expect(server.rows.containsKey('b'), isTrue, reason: 'still held');
+      expect(ids(n), ['e']);
+      await n.releaseHeldDeletes();
+      expect(server.rows.containsKey('b'), isFalse);
+    });
+  });
+
+  group('I2: delete while the add is on its way', () {
+    test('the delete goes after the add, to the same row', () async {
+      final n = await notifier();
+      final answer = Completer<void>();
+      server.slow = answer.future;
+      final adding = n.addItem(name: 'Tofu', autoParse: false);
+      await pumpEventQueue();
+      final id = named(n, 'Tofu').single.id;
+      final token = n.deleteItemLater(id)!;
+      expect(named(n, 'Tofu'), isEmpty);
+      answer.complete();
+      await adding;
+      await pumpEventQueue();
+      expect(named(n, 'Tofu'), isEmpty, reason: 'stays deleted');
+
+      await n.releaseDelete(token);
+      await pumpEventQueue();
+      expect(server.rows.containsKey(id), isFalse);
+      expect(server.calls.any((c) => c.contains('pending-')), isFalse);
+    });
+
+    test('undo then brings back that very row', () async {
+      final n = await notifier();
+      final answer = Completer<void>();
+      server.slow = answer.future;
+      final adding = n.addItem(name: 'Tofu', autoParse: false);
+      await pumpEventQueue();
+      final id = named(n, 'Tofu').single.id;
+      final token = n.deleteItemLater(id)!;
+      answer.complete();
+      await adding;
+      expect(await n.undoDelete(token), isTrue);
+      await pumpEventQueue();
+      expect(named(n, 'Tofu').single.id, id);
+      expect(server.rows[id]!.name, 'Tofu');
+    });
+  });
+
+  group('I3: sign-in', () {
+    test('signed out: nothing is sent, nothing is lost', () async {
+      final n = await notifier();
+      server.user = null;
+      await n.toggleItemChecked('m', true);
+      await queue.retryAll();
+      expect(server.calls, isEmpty);
+
+      server.user = 'u1';
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows['m']!.isChecked, isTrue);
+    });
+
+    test(
+      'an expired session keeps the change instead of rolling back',
+      () async {
+        final n = await notifier();
+        server.nextAuthError = const PostgrestException(
+          message: 'JWT expired',
+          code: 'PGRST301',
+        );
+        await n.toggleItemChecked('m', true);
+        expect(row(n, 'm').isChecked, isTrue);
+        expect(queue.pendingFor(listId), hasLength(1));
+        await queue.retryAll();
+        expect(server.rows['m']!.isChecked, isTrue);
+      },
+    );
+
+    test('"not signed in" on an add keeps it too', () async {
+      final n = await notifier();
+      server.nextAuthError = const AuthException('User not authenticated');
+      await n.addItem(name: 'Tofu', autoParse: false);
+      expect(named(n, 'Tofu'), hasLength(1));
+      await queue.retryAll();
+      expect(server.rows.values.where((r) => r.name == 'Tofu'), hasLength(1));
+    });
+  });
+
+  group('I4: the way to the server', () {
+    test('a write is stored before its answer', () async {
+      final n = await notifier();
+      final answer = Completer<void>();
+      server.slow = answer.future;
+      final checking = n.toggleItemChecked('m', true);
+      await pumpEventQueue();
+      final stored = (await SharedPreferences.getInstance()).getString(
+        'items_offline_test_u1',
+      );
+      expect(stored, contains('"m"'), reason: 'survives closing the app');
+      answer.complete();
+      await checking;
+    });
+
+    test('a hanging write holds neither the caller nor other rows', () async {
+      queue.dispose();
+      queue = makeQueue(sendTimeout: const Duration(milliseconds: 50));
+      final n = await notifier();
+      server.slow = Completer<void>().future; // Never answers.
+      await n.toggleItemChecked('m', true);
+      expect(row(n, 'm').isChecked, isTrue);
+      await n.toggleItemChecked('b', true);
+      expect(server.rows['b']!.isChecked, isTrue, reason: 'b went past m');
+      expect(queue.pendingFor(listId).single.itemId, 'm');
+    });
+  });
+
+  group('I5: before reading the server state', () {
+    test(
+      'flushWrites sends what waits and says whether it is through',
+      () async {
+        final n = await notifier();
+        online = false;
+        await n.toggleItemChecked('m', true);
+        expect(await n.flushWrites(), isFalse, reason: 'no connection');
+        online = true;
+        expect(await n.flushWrites(), isTrue);
+        expect(server.rows['m']!.isChecked, isTrue);
+      },
+    );
+  });
+
+  group('quick taps on one row', () {
+    test(
+      'go out in the order of the taps when the first answer is slow',
+      () async {
+        final n = await notifier();
+        final answer = Completer<void>();
+        server.slow = answer.future;
+        final first = n.toggleItemChecked('m', true);
+        // The first is on its way (slow) when the second tap comes.
+        await pumpEventQueue();
+        final second = n.toggleItemChecked('m', false);
+        expect(row(n, 'm').isChecked, isFalse, reason: 'shows the last tap');
+        answer.complete();
+        await first;
+        await second;
+        await pumpEventQueue();
+        final updates = server.calls.where((c) => c.startsWith('update m'));
+        expect(updates.first, contains('is_checked: true'));
+        expect(updates.last, contains('is_checked: false'));
+        expect(server.rows['m']!.isChecked, isFalse);
+        expect(row(n, 'm').isChecked, isFalse);
+      },
+    );
+
+    test(
+      'keep their order when the slow first one fails without signal',
+      () async {
+        final n = await notifier();
+        final answer = Completer<void>();
+        server.slow = answer.future;
+        final first = n.toggleItemChecked('m', true);
+        // The first is on its way (slow) when the second tap comes.
+        await pumpEventQueue();
+        final second = n.toggleItemChecked('m', false);
+        server.offline = true;
+        answer.complete();
+        await first;
+        await second;
+        expect(row(n, 'm').isChecked, isFalse);
+
+        server.offline = false;
+        await queue.retryAll();
+        await pumpEventQueue();
+        expect(server.rows['m']!.isChecked, isFalse);
+        expect(row(n, 'm').isChecked, isFalse);
+      },
+    );
+
+    test('a refused check-off rolls back only its own row', () async {
+      final n = await notifier();
+      server.refuseIds.add('m');
+      final refused = n.toggleItemChecked('m', true);
+      final other = n.updateItem('e', {'quantity': 12});
+      await expectLater(refused, throwsA(_refused));
+      await other;
+      expect(row(n, 'm').isChecked, isFalse);
+      expect(row(n, 'e').quantity, 12, reason: 'not part of the rollback');
+    });
+  });
+
+  group('with a connection', () {
+    test('a refusal still rolls back and rethrows', () async {
+      final n = await notifier();
+      server.refuse = true;
+      await expectLater(n.toggleItemChecked('m', true), throwsA(_refused));
+      expect(row(n, 'm').isChecked, isFalse);
+      expect(queue.isEmpty, isTrue);
+    });
+
+    test('a check-off goes out at once, with its push', () async {
+      final n = await notifier();
+      await n.toggleItemChecked('m', true);
+      expect(server.calls.single, startsWith('update m'));
+      expect(server.pushes, ['toggled Milch']);
+      expect(queue.isEmpty, isTrue);
+      expect(row(n, 'm').isChecked, isTrue);
+    });
+  });
+
+  group('delete with "Widerrufen"', () {
+    test(
+      'hidden at once, nothing sent, undo brings back the same row',
+      () async {
+        final n = await notifier();
+        final before = row(n, 'e');
+        final token = n.deleteItemLater('e')!;
+        expect(ids(n), ['m', 'b']);
+
+        // A realtime reload meanwhile does not bring it back.
+        await n.loadItems();
+        expect(ids(n), ['m', 'b']);
+        expect(server.calls, isEmpty);
+
+        expect(await n.undoDelete(token), isTrue);
+        expect(ids(n), ['m', 'b', 'e']);
+        final back = row(n, 'e');
+        expect(back.id, before.id);
+        expect(back.toJson(), before.toJson(), reason: 'every field unchanged');
+        expect(server.calls, isEmpty);
+        expect(queue.isEmpty, isTrue);
+      },
+    );
+
+    test('undo puts the row back at its place', () async {
+      final n = await notifier();
+      final token = n.deleteItemLater('m')!;
+      await n.undoDelete(token);
+      expect(ids(n), ['m', 'b', 'e']);
+    });
+
+    test('release sends the delete', () async {
+      final n = await notifier();
+      final token = n.deleteItemLater('b')!;
+      await n.releaseDelete(token);
+      expect(server.calls, ['delete b']);
+      expect(server.rows.containsKey('b'), isFalse);
+      expect(await n.undoDelete(token), isFalse, reason: 'nothing kept');
+    });
+
+    test(
+      'an undo after the delete went out writes the same row back',
+      () async {
+        final n = await notifier();
+        final before = row(n, 'e');
+        final token = n.deleteItemLater('e')!;
+        await queue.release(token);
+        expect(server.rows.containsKey('e'), isFalse);
+
+        expect(await n.undoDelete(token), isTrue);
+        expect(server.calls.last, 'restore e');
+        expect(server.rows['e']!.toJson(), before.toJson());
+        expect(row(n, 'e').id, 'e');
+      },
+    );
+
+    test('a refused restore adds the item again, without a push', () async {
+      final n = await notifier();
+      final token = n.deleteItemLater('e')!;
+      await queue.release(token);
+      server.refuseRestore = true;
+      expect(await n.undoDelete(token), isTrue);
+      await pumpEventQueue();
+      expect(server.calls.last, 'insert Eier');
+      expect(named(n, 'Eier'), hasLength(1));
+      expect(server.pushes, isEmpty);
+    });
+
+    test('a refused delete comes back, and undo then adds no copy', () async {
+      final n = await notifier();
+      final token = n.deleteItemLater('e')!;
+      server.refuse = true;
+      await queue.release(token);
+      await pumpEventQueue();
+      server.refuse = false;
+      expect(ids(n), contains('e'), reason: "the server's state");
+      expect(await n.undoDelete(token), isFalse);
+      await pumpEventQueue();
+      expect(named(n, 'Eier'), hasLength(1));
+      expect(server.calls.where((c) => c.startsWith('insert')), isEmpty);
+    });
+
+    test('a held delete survives the notifier (leaving the list)', () async {
+      final n = await notifier();
+      final token = n.deleteItemLater('b')!;
+      n.dispose();
+      final again = await notifier();
+      expect(ids(again), isNot(contains('b')));
+      expect(await again.undoDelete(token), isTrue);
+      expect(ids(again), contains('b'));
+    });
+
+    test('undo on one view shows the row on another view too (M5)', () async {
+      final first = await notifier();
+      final token = first.deleteItemLater('b')!;
+      final second = await notifier();
+      expect(ids(second), isNot(contains('b')));
+      expect(await first.undoDelete(token), isTrue);
+      expect(ids(second), contains('b'));
+      expect(ids(first), ['m', 'b', 'e']);
+    });
+  });
+
+  group('start', () {
+    /// A check-off an earlier start could not send, stored for u1.
+    Future<void> leaveOneWaiting() async {
+      final prefs = await SharedPreferences.getInstance();
+      final waiting = ItemWrite.update(
+        listId: listId,
+        itemId: 'm',
+        columns: {'is_checked': true},
+        userId: 'u1',
+      );
+      await prefs.setString(
+        '${ItemWriteQueue.defaultStorageKey}_u1',
+        '[${jsonEncode(waiting.toJson())}]',
+      );
+    }
+
+    test('signed out: the queue is not even created', () async {
+      await leaveOneWaiting();
+      final container = ProviderContainer(
+        overrides: [
+          itemRepositoryProvider.overrideWithValue(server),
+          authUserIdProvider.overrideWithValue(null),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(itemWriteQueueStarterProvider, (_, _) {});
+      await pumpEventQueue();
+      expect(container.exists(itemWriteQueueProvider), isFalse);
+      expect(server.calls, isEmpty);
+    });
+
+    test('signed in: what an earlier start left goes out at once', () async {
+      await leaveOneWaiting();
+      final container = ProviderContainer(
+        overrides: [
+          itemRepositoryProvider.overrideWithValue(server),
+          authUserIdProvider.overrideWithValue('u1'),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.listen(itemWriteQueueStarterProvider, (_, _) {});
+      await pumpEventQueue();
+      expect(server.rows['m']!.isChecked, isTrue);
+      expect(container.read(itemWriteQueueProvider).isEmpty, isTrue);
+    });
+  });
+
+  test('the provider hands the shared queue to every list', () async {
+    final container = ProviderContainer(
+      overrides: [itemRepositoryProvider.overrideWithValue(server)],
+    );
+    addTearDown(container.dispose);
+    final shared = container.read(itemWriteQueueProvider);
+    final n = container.read(itemsNotifierProvider(listId).notifier);
+    await pumpEventQueue();
+    server.offline = true;
+    await n.toggleItemChecked('m', true);
+    expect(shared.pendingFor(listId), hasLength(1));
+  });
+}

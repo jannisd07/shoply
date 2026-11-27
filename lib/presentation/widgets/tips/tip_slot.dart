@@ -147,11 +147,10 @@ class _TipSlotState extends ConsumerState<TipSlot>
   TipVisit? _own;
   TipService? _service;
 
-  /// 1 = open, 0 = collapsed.
-  late final AnimationController _open = AnimationController(
-    vsync: this,
-    value: 1,
-  );
+  /// 1 = open, 0 = collapsed. Created in [initState]: a slot that never
+  /// shows a tip never touches it, and dispose must not be the first access
+  /// (it would create a ticker on a deactivated element).
+  late final AnimationController _open;
 
   /// The tip whose row is on screen; kept while it collapses.
   TipId? _shown;
@@ -159,6 +158,12 @@ class _TipSlotState extends ConsumerState<TipSlot>
 
   TipVisit get _visit =>
       widget.visit ?? (_own ??= TipVisit(widget.place, only: widget.only));
+
+  @override
+  void initState() {
+    super.initState();
+    _open = AnimationController(vsync: this, value: 1);
+  }
 
   @override
   void dispose() {

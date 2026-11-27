@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 
@@ -12,6 +14,19 @@ const Duration _kVisible = Duration(seconds: 4);
 
 /// How long it stays while VoiceOver is on (Konzept 00 §12.28, §14.11).
 const Duration _kVisibleVoiceOver = Duration(seconds: 10);
+
+/// After a toast with an action ran out of time, the place of its action
+/// stays live for this long: a finger already on its way to "Widerrufen"
+/// still undoes instead of checking off or opening the row underneath (F1
+/// P1). Not an animation duration.
+const Duration _kTapGuard = Duration(milliseconds: 800);
+
+/// The late action's area reaches this far beyond the action's 44 pt target.
+const double _kTapGuardMargin = AvoSpacing.s;
+
+/// Gap between a floating element ([AvoToastClearance]) and the toast
+/// (Konzept 00 §12.28, Konzept 11 §5.2 item 10: 8 pt above the bottom layer).
+const double _kClearanceGap = AvoSpacing.s;
 
 /// Inner padding of the capsule at the start (D2 glass buttons: 14–18).
 const double _kStartPadding = AvoSpacing.l;
@@ -46,6 +61,18 @@ const double _kEnterDistance = AvoSizes.tabBarHeight;
 /// opens the result ("Auf Liste Wochenende" opens the list) while the action
 /// stays "Widerrufen". While VoiceOver focus rests on the toast its timer is
 /// paused (Konzept 13 E-16). `onDismissed` reports once when it is gone.
+///
+/// Late action (F1): when a toast with an action runs out of time, the place
+/// where its action stood (plus 8 pt) stays live for 0.8 s: a tap there
+/// still runs the action, once, so a finger already on its way to
+/// "Widerrufen" undoes instead of reaching the row below. Taps beside it,
+/// scrolls and drags reach the screen at once. The host is global, so after
+/// a screen change that spot may rest over the new screen for the moment.
+/// None after the action was used, after a swipe, or for a toast without an
+/// action.
+///
+/// Where it rests: [ShellInsets.aboveTabBar], or 8 pt above a floating
+/// element marked with [AvoToastClearance], always above the keyboard.
 abstract final class AvoToast {
   /// Shows [message] in the nearest [AvoToastHost]. Without a host (tests,
   /// isolated screens) it falls back to the root [Overlay].
@@ -60,7 +87,9 @@ abstract final class AvoToast {
   /// [onDismissed] runs exactly once when this toast is gone: its time ran
   /// out (also after a VoiceOver pause), it was swiped away, its action or
   /// target was used, a newer toast replaced it, or its host left the tree.
-  /// It runs after [onAction] / [onTarget]. Use it to commit what the toast
+  /// It runs after [onAction] / [onTarget], except for a late action (see
+  /// above): that one comes up to 0.8 s after [onDismissed], so [onAction]
+  /// must also undo what was committed. Use it to commit what the toast
   /// could still undo; when the host is disposed it runs during that
   /// teardown, so do not call `setState` on a widget that may be gone.
   static void show(
@@ -99,8 +128,10 @@ abstract final class AvoToast {
 /// builder: (context, child) => AvoToastHost(child: child!),
 /// ```
 ///
-/// The toast rests [ShellInsets.aboveTabBar] above the bottom edge, or above
-/// the keyboard while it is open. Areas outside the toast stay touchable.
+/// The toast rests [ShellInsets.aboveTabBar] above the bottom edge, or 8 pt
+/// above a floating element a screen marks with [AvoToastClearance] (the
+/// add-item field, the shopping mode's bar), and always above the keyboard
+/// while it is open. Areas outside the toast stay touchable.
 class AvoToastHost extends StatefulWidget {
   /// Creates the host around [child].
   const AvoToastHost({super.key, required this.child});
@@ -114,16 +145,26 @@ class AvoToastHost extends StatefulWidget {
 
 class _AvoToastHostState extends State<AvoToastHost> {
   final GlobalKey<_ToastLayerState> _layerKey = GlobalKey<_ToastLayerState>();
+  final _Clearances _clearances = _Clearances();
+
+  @override
+  void dispose() {
+    _clearances.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return _AvoToastScope(
       layerKey: _layerKey,
+      clearances: _clearances,
       child: Stack(
         fit: StackFit.passthrough,
         children: [
           widget.child,
-          Positioned.fill(child: _ToastLayer(key: _layerKey)),
+          Positioned.fill(
+            child: _ToastLayer(key: _layerKey, clearances: _clearances),
+          ),
         ],
       ),
     );
@@ -131,12 +172,119 @@ class _AvoToastHostState extends State<AvoToastHost> {
 }
 
 class _AvoToastScope extends InheritedWidget {
-  const _AvoToastScope({required this.layerKey, required super.child});
+  const _AvoToastScope({
+    required this.layerKey,
+    required this.clearances,
+    required super.child,
+  });
 
   final GlobalKey<_ToastLayerState> layerKey;
+  final _Clearances clearances;
 
   @override
-  bool updateShouldNotify(_AvoToastScope old) => old.layerKey != layerKey;
+  bool updateShouldNotify(_AvoToastScope old) =>
+      old.layerKey != layerKey || old.clearances != clearances;
+}
+
+/// Keeps every toast of the [AvoToastHost] 8 pt above a floating element at
+/// the bottom of a screen (Konzept 00 §12.28: "8 pt über der Bodenebene"),
+/// for as long as this widget is on screen: the add-item field above the
+/// tab bar, the bar of the shopping mode.
+///
+/// Wrap the floating element (or anything that lives exactly as long as it)
+/// in it. [top] says where the element's top edge is, as a distance from
+/// the bottom of the screen; it is computed, never measured, and read in
+/// build with this widget's context, so it may depend on the keyboard
+/// (`MediaQuery.viewInsetsOf`) and the text size.
+///
+/// While the screen is covered by another route or sits in a tab that is
+/// not shown (its [TickerMode] is off), it no longer counts. Several at once:
+/// the highest wins. Without a host it does nothing.
+class AvoToastClearance extends StatefulWidget {
+  /// Marks [child] as a floating element the toast keeps clear of.
+  const AvoToastClearance({super.key, required this.top, required this.child});
+
+  /// Distance of the floating element's top edge from the bottom of the
+  /// screen, in points.
+  final double Function(BuildContext context) top;
+
+  /// The floating element.
+  final Widget child;
+
+  @override
+  State<AvoToastClearance> createState() => _AvoToastClearanceState();
+}
+
+class _AvoToastClearanceState extends State<AvoToastClearance> {
+  _Clearances? _clearances;
+
+  @override
+  void dispose() {
+    _clearances?.remove(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final clearances = context
+        .getInheritedWidgetOfExactType<_AvoToastScope>()
+        ?.clearances;
+    if (!identical(clearances, _clearances)) {
+      _clearances?.remove(this);
+      _clearances = clearances;
+    }
+    if (clearances != null) {
+      // TickerMode is off below an opaque route and in hidden tabs.
+      if (TickerMode.valuesOf(context).enabled) {
+        clearances.put(this, widget.top(context));
+      } else {
+        clearances.remove(this);
+      }
+    }
+    return widget.child;
+  }
+}
+
+/// The floating elements on screen and their top edges.
+class _Clearances extends ChangeNotifier {
+  final Map<Object, double> _tops = {};
+  bool _notifyPending = false;
+  bool _disposed = false;
+
+  /// The highest top edge, or null when nothing floats.
+  double? get top => _tops.isEmpty ? null : _tops.values.reduce(math.max);
+
+  void put(Object owner, double top) {
+    if (_tops[owner] == top) return;
+    _tops[owner] = top;
+    _changed();
+  }
+
+  void remove(Object owner) {
+    if (_tops.remove(owner) != null) _changed();
+  }
+
+  /// Entries change while the tree builds; the toast layer may only rebuild
+  /// after that frame.
+  void _changed() {
+    final binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase != SchedulerPhase.persistentCallbacks) {
+      notifyListeners();
+      return;
+    }
+    if (_notifyPending) return;
+    _notifyPending = true;
+    binding.addPostFrameCallback((_) {
+      _notifyPending = false;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 }
 
 class _ToastRequest {
@@ -159,6 +307,10 @@ class _ToastRequest {
   final VoidCallback? onDismissed;
 
   bool _dismissed = false;
+
+  /// The action or target was used, or VoiceOver dismissed it: no late
+  /// action afterwards.
+  bool used = false;
 
   /// Runs [onDismissed] the first time only.
   void notifyDismissed() {
@@ -217,13 +369,16 @@ abstract final class _OverlayFallback {
 
 /// Holds the current toast, its timer and its motion.
 class _ToastLayer extends StatefulWidget {
-  const _ToastLayer({super.key, this.initial, this.onEmpty});
+  const _ToastLayer({super.key, this.initial, this.onEmpty, this.clearances});
 
   /// Shown right after the first frame (overlay fallback).
   final _ToastRequest? initial;
 
   /// Called when the last toast has left (overlay fallback).
   final VoidCallback? onEmpty;
+
+  /// Floating elements the toast keeps clear of (host only).
+  final _Clearances? clearances;
 
   @override
   State<_ToastLayer> createState() => _ToastLayerState();
@@ -251,12 +406,26 @@ class _ToastLayerState extends State<_ToastLayer>
   /// runs only at zero.
   int _focusHolders = 0;
 
+  /// The action of the current toast, for the late action's area.
+  final GlobalKey _actionKey = GlobalKey();
+
+  /// Where the action rested when the time ran out (layer coordinates, with
+  /// [_kTapGuardMargin]); taken before the exit moves the capsule.
+  Rect? _leavingAction;
+
+  /// While set, a tap in this area (layer coordinates) runs [_guardRequest]'s
+  /// action late ([_kTapGuard]).
+  Rect? _guard;
+  _ToastRequest? _guardRequest;
+  Timer? _guardTimer;
+
   @override
   void initState() {
     super.initState();
     // Created eagerly: dispose must never be the first access.
     _shown = AnimationController.unbounded(vsync: this);
     _drag = AnimationController.unbounded(vsync: this);
+    widget.clearances?.addListener(_clearancesChanged);
     final initial = widget.initial;
     if (initial != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -266,14 +435,29 @@ class _ToastLayerState extends State<_ToastLayer>
   }
 
   @override
+  void didUpdateWidget(covariant _ToastLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.clearances != widget.clearances) {
+      oldWidget.clearances?.removeListener(_clearancesChanged);
+      widget.clearances?.addListener(_clearancesChanged);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.clearances?.removeListener(_clearancesChanged);
     _timer?.cancel();
+    _guardTimer?.cancel();
     _shown.dispose();
     _drag.dispose();
     final current = _current;
     _current = null;
     current?.notifyDismissed();
     super.dispose();
+  }
+
+  void _clearancesChanged() {
+    if (mounted && (_current != null || _guard != null)) setState(() {});
   }
 
   bool get _voiceOver =>
@@ -283,13 +467,21 @@ class _ToastLayerState extends State<_ToastLayer>
   void show(_ToastRequest request) {
     _reduceMotion = context.reduceMotion;
     _timer?.cancel();
+    _guardTimer?.cancel();
     final replaced = _current;
     _hiding = false;
     _focusHolders = 0;
     setState(() {
       _current = request;
+      _guard = null;
+      _guardRequest = null;
       _serial++;
     });
+    if (kDebugMode) {
+      debugPrint(
+        '🔵 [AvoToast] shown${request.hasAction ? ' with action' : ''}',
+      );
+    }
     _rawDrag = 0;
     _drag
       ..stop()
@@ -319,25 +511,79 @@ class _ToastLayerState extends State<_ToastLayer>
     if (current == null || _focusHolders > 0) return;
     final duration =
         current.duration ?? (_voiceOver ? _kVisibleVoiceOver : _kVisible);
-    _timer = Timer(duration, _hide);
+    _timer = Timer(duration, () => _hide(timedOut: true));
   }
 
-  void _hide() {
+  /// Lets the current toast leave. [timedOut]: its time ran out, so a
+  /// finger may already be on its way to the action; a toast with an action
+  /// then leaves its action's place live for a late tap.
+  void _hide({bool timedOut = false}) {
     if (_current == null || _hiding) return;
     _timer?.cancel();
     _hiding = true;
     final leaving = _current;
+    _leavingAction = timedOut && (leaving?.hasAction ?? false)
+        ? _actionRect()
+        : null;
     _animate(_shown, 0, AvoMotion.standard).whenCompleteOrCancel(() {
       if (!mounted || !_hiding || !identical(_current, leaving)) return;
+      final area = _leavingAction;
+      final guard = area != null && leaving != null && !leaving.used
+          ? area
+          : null;
+      _leavingAction = null;
       setState(() {
         _current = null;
         _hiding = false;
+        _guard = guard;
+        _guardRequest = guard == null ? null : leaving;
       });
       _rawDrag = 0;
       _drag.value = 0;
+      if (kDebugMode) {
+        debugPrint('🔵 [AvoToast] gone${timedOut ? ' (time ran out)' : ''}');
+      }
       leaving?.notifyDismissed();
-      widget.onEmpty?.call();
+      if (guard == null) {
+        widget.onEmpty?.call();
+        return;
+      }
+      _guardTimer?.cancel();
+      _guardTimer = Timer(_kTapGuard, () {
+        if (!mounted || _guard == null) return;
+        setState(() {
+          _guard = null;
+          _guardRequest = null;
+        });
+        widget.onEmpty?.call();
+      });
     });
+  }
+
+  /// The action's 44 pt target in this layer, plus [_kTapGuardMargin].
+  Rect? _actionRect() {
+    final action = _actionKey.currentContext?.findRenderObject();
+    final layer = context.findRenderObject();
+    if (action is! RenderBox || !action.hasSize || layer is! RenderBox) {
+      return null;
+    }
+    final topLeft = action.localToGlobal(Offset.zero, ancestor: layer);
+    return (topLeft & action.size).inflate(_kTapGuardMargin);
+  }
+
+  /// A tap where the action stood, just after the toast left: runs it once.
+  void _onLateAction() {
+    final request = _guardRequest;
+    if (request == null) return;
+    if (kDebugMode) debugPrint('🔵 [AvoToast] late action tapped');
+    _guardTimer?.cancel();
+    setState(() {
+      _guard = null;
+      _guardRequest = null;
+    });
+    request.used = true;
+    request.onAction?.call();
+    widget.onEmpty?.call();
   }
 
   /// Springs [controller] to [target] from its current value and velocity;
@@ -402,12 +648,21 @@ class _ToastLayerState extends State<_ToastLayer>
   }
 
   void _onAction() {
+    if (kDebugMode) debugPrint('🔵 [AvoToast] action tapped');
+    _current?.used = true;
     _current?.onAction?.call();
     _hide();
   }
 
   void _onTarget() {
+    _current?.used = true;
     _current?.onTarget?.call();
+    _hide();
+  }
+
+  /// VoiceOver "dismiss": no late action afterwards.
+  void _onDismiss() {
+    _current?.used = true;
     _hide();
   }
 
@@ -423,22 +678,49 @@ class _ToastLayerState extends State<_ToastLayer>
     if (_focusHolders == 0 && !_hiding) _startTimer();
   }
 
+  /// Where the toast's bottom edge rests: above the tab bar, or 8 pt above
+  /// the highest floating element, and always above the keyboard.
+  double _restingBottom(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final floating = widget.clearances?.top;
+    return math.max(
+      floating == null
+          ? ShellInsets.aboveTabBar(context)
+          : floating + _kClearanceGap,
+      keyboard + AvoSpacing.m,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = _current;
-    if (current == null) return const SizedBox.shrink();
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final bottom = math.max(
-      ShellInsets.aboveTabBar(context),
-      keyboard + AvoSpacing.m,
-    );
+    final guard = _guard;
+    if (current == null && guard == null) return const SizedBox.shrink();
+    if (current == null) {
+      // The late action: invisible, only where the action stood. It is
+      // translucent and first in the hit path, so its tap wins the arena
+      // over the row below while a scroll or drag still reaches the screen.
+      return Stack(
+        children: [
+          Positioned.fromRect(
+            rect: guard!,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              excludeFromSemantics: true,
+              onTap: _onLateAction,
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ],
+      );
+    }
     final reduce = _reduceMotion = context.reduceMotion;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         AvoSpacing.screen,
         0,
         AvoSpacing.screen,
-        bottom,
+        _restingBottom(context),
       ),
       child: Align(
         alignment: Alignment.bottomCenter,
@@ -466,7 +748,8 @@ class _ToastLayerState extends State<_ToastLayer>
               request: current,
               onAction: _onAction,
               onTarget: _onTarget,
-              onDismiss: _hide,
+              actionKey: _actionKey,
+              onDismiss: _onDismiss,
               onFocusGained: _onFocusGained,
               onFocusLost: _onFocusLost,
             ),
@@ -488,12 +771,16 @@ class _ToastCapsule extends StatelessWidget {
     required this.onDismiss,
     required this.onFocusGained,
     required this.onFocusLost,
+    this.actionKey,
   });
 
   final _ToastRequest request;
   final VoidCallback onAction;
   final VoidCallback onTarget;
   final VoidCallback onDismiss;
+
+  /// Marks the action, for the late action's area.
+  final Key? actionKey;
   final VoidCallback onFocusGained;
   final VoidCallback onFocusLost;
 
@@ -527,6 +814,7 @@ class _ToastCapsule extends StatelessWidget {
     final label = request.actionLabel;
     final action = request.hasAction && label != null
         ? _ToastAction(
+            key: actionKey,
             label: label,
             onTap: onAction,
             onFocusGained: onFocusGained,
@@ -657,6 +945,7 @@ class _ToastTargetState extends State<_ToastTarget> {
 /// Tinted text action with a 44 pt target that dims and shrinks on touch.
 class _ToastAction extends StatefulWidget {
   const _ToastAction({
+    super.key,
     required this.label,
     required this.onTap,
     required this.onFocusGained,

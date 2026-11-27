@@ -101,7 +101,7 @@ final itemAuthorNameProvider = FutureProvider.autoDispose
         final name = row?['display_name'];
         return name is String && name.trim().isNotEmpty ? name.trim() : null;
       } catch (e) {
-        debugPrint('⚠️ [ITEM_EDITOR] Author not loaded: $e');
+        debugPrint('⚠️ [ITEM_EDITOR] Author not loaded: ${e.runtimeType}');
         return null;
       }
     });
@@ -125,7 +125,9 @@ final itemEditorCustomCategoriesProvider = FutureProvider.autoDispose
       try {
         return await CategoryOrderService().getCustomCategories(listId);
       } catch (e) {
-        debugPrint('⚠️ [ITEM_EDITOR] Custom categories not loaded: $e');
+        debugPrint(
+          '⚠️ [ITEM_EDITOR] Custom categories not loaded: ${e.runtimeType}',
+        );
         return const [];
       }
     });
@@ -363,7 +365,7 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
       if (!mounted) return;
       navigator.pop();
     } catch (e) {
-      debugPrint('❌ [ITEM_EDITOR] Save failed: $e');
+      debugPrint('❌ [ITEM_EDITOR] Save failed: ${e.runtimeType}');
       if (!mounted) return;
       unawaited(AvoHaptics.error());
       setState(() {
@@ -392,6 +394,10 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
         DietChecker.checkDietWarning(name, user.dietPreferences);
   }
 
+  /// Gone at once, with undo instead of a question (Konzept 11 §4). The
+  /// delete is held by the items notifier and sent when the toast is gone
+  /// (also after this screen closed); "Widerrufen" brings back the very
+  /// same row, with its id and every field.
   void _delete() {
     final item = widget.item;
     if (item == null || _saving) return;
@@ -405,47 +411,35 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
       'list_item_delete_failed',
       params: {'name': item.name},
     );
+    final undoFailed = context.tr('list_detail_action_failed');
     final undo = context.tr('common_undo');
 
-    // Gone at once, with undo instead of a question (Konzept 11 §4).
+    final token = notifier.deleteItemLater(item.id);
+    if (token == null) {
+      // Not on the loaded list (yet): delete it directly, without undo.
+      AvoToast.show(context, message: deleted);
+      Navigator.of(context).pop();
+      unawaited(
+        notifier.deleteItem(item.id).catchError((Object e) {
+          debugPrint('❌ [ITEM_EDITOR] Delete failed: ${e.runtimeType}');
+          if (root.mounted) AvoToast.show(root, message: failed);
+        }),
+      );
+      return;
+    }
     AvoToast.show(
       context,
       message: deleted,
       actionLabel: undo,
-      onAction: () => unawaited(_restore(notifier, item)),
+      onAction: () => unawaited(
+        notifier.undoDelete(token).then<void>((_) {}).catchError((Object e) {
+          debugPrint('❌ [ITEM_EDITOR] Undo delete failed: ${e.runtimeType}');
+          if (root.mounted) AvoToast.show(root, message: undoFailed);
+        }),
+      ),
+      onDismissed: () => unawaited(notifier.releaseDelete(token)),
     );
     Navigator.of(context).pop();
-    unawaited(
-      notifier.deleteItem(item.id).catchError((Object e) {
-        debugPrint('❌ [ITEM_EDITOR] Delete failed: $e');
-        if (root.mounted) AvoToast.show(root, message: failed);
-      }),
-    );
-  }
-
-  static Future<void> _restore(
-    ItemsNotifier notifier,
-    ShoppingItemModel item,
-  ) async {
-    try {
-      await notifier.addItem(
-        name: item.name,
-        quantity: item.quantity,
-        unit: item.unit,
-        category: item.categoryId ?? item.category,
-        notes: item.notes,
-        isDietWarning: item.isDietWarning,
-        barcode: item.barcode,
-        price: item.price,
-        priceCurrency: item.priceCurrency,
-        priceRetailer: item.priceRetailer,
-        priceUnit: item.priceUnit,
-        priceOldValue: item.priceOldValue,
-        autoParse: false,
-      );
-    } catch (e) {
-      debugPrint('❌ [ITEM_EDITOR] Undo delete failed: $e');
-    }
   }
 
   void _pickUnit() {
@@ -601,6 +595,8 @@ class _ItemEditorScreenState extends ConsumerState<ItemEditorScreen> {
               item: imageItem,
               size: AvoSizes.thumbLarge,
               radius: AvoRadii.imageLarge,
+              // No picture yet (Teil B4): a quiet symbol, not a grey square.
+              neutralIcon: AvoIcons.bag,
             ),
             credit: ArticleImageCredit(
               item: imageItem,

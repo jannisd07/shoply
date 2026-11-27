@@ -3,7 +3,13 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart' show Theme;
 import 'package:flutter/physics.dart';
-import 'package:flutter/services.dart' show MaxLengthEnforcement;
+import 'package:flutter/services.dart'
+    show
+        HardwareKeyboard,
+        KeyDownEvent,
+        KeyEvent,
+        LogicalKeyboardKey,
+        MaxLengthEnforcement;
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
@@ -92,6 +98,12 @@ const AvoIconData _sendIcon = AvoIconData([
 /// - Return and the plus circle (once there is text) call [onSubmitted] with
 ///   the trimmed text and keep the keyboard up. The accessory never clears
 ///   itself: the caller decides (usually `controller.clear()` after adding).
+///   Return on a hardware keyboard submits too (handled here, not left to
+///   the platform); while a word is still being composed it is left to the
+///   input method.
+/// - The capsule keeps its place in the tree when [above] comes or goes, so
+///   the text field keeps its keyboard connection (a rebuilt field lost it:
+///   typing and Return went nowhere, F1 T4).
 /// - Tapping anywhere on the capsule focuses the field. No haptics.
 /// - [above] holds the suggestion panel, 8 pt above the capsule.
 ///
@@ -178,17 +190,27 @@ class AddItemAccessory extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final info = trailingText;
-    if (info == null) return _build(context, infoBelow: false);
-    // The decision needs the capsule width, known in this layout pass.
+    // The decision needs the capsule width, known in this layout pass. The
+    // LayoutBuilder stays when the info text comes or goes (the first price
+    // on the list), so the field is not rebuilt mid-typing.
     return LayoutBuilder(
       builder: (context, constraints) => _build(
         context,
-        infoBelow: _infoBelow(context, constraints.maxWidth, info),
+        infoBelow:
+            info != null && _infoBelow(context, constraints.maxWidth, info),
       ),
     );
   }
 
-  bool _infoBelow(BuildContext context, double width, String info) {
+  bool _infoBelow(BuildContext context, double width, String info) =>
+      _infoBelowFor(context, width, info, hasMic: onDictate != null);
+
+  static bool _infoBelowFor(
+    BuildContext context,
+    double width,
+    String info, {
+    required bool hasMic,
+  }) {
     if (!width.isFinite) return false;
     final leadingBox = AvoSizes.hitTarget;
     var fixed =
@@ -196,13 +218,80 @@ class AddItemAccessory extends StatelessWidget {
         leadingBox +
         (_gap - (leadingBox - _plusCircle) / 2) +
         _trailingInset;
-    if (onDictate != null) {
+    if (hasMic) {
       fixed += _gap - _micOverlap + AvoSizes.hitTarget + _gap - _micOverlap;
     } else {
       fixed += _gap;
     }
     final infoWidth = _measure(context, info, _infoStyle(context));
     return width - fixed - infoWidth < _minFieldWidth;
+  }
+
+  /// Height of the capsule [width] wide showing [text] (the entry, or the
+  /// placeholder while it is empty), wrapped up to [maxLines] (two from
+  /// AX3), with [trailingText] in the row or below it: what its layout will
+  /// make, computed from the same inputs, never measured. For what floats
+  /// above the field, such as the undo toast (`AvoToastClearance`).
+  static double restingHeight(
+    BuildContext context, {
+    required double width,
+    String text = '',
+    String? trailingText,
+    bool hasDictate = false,
+    int maxLines = 3,
+  }) {
+    final typography = context.typography;
+    final line = typography.lineHeightOf(AvoTextStyle.body);
+    final vertical = math.max(
+      _textVertical,
+      (AvoSizes.accessoryHeight - line) / 2,
+    );
+    final oneLine = math.max(AvoSizes.accessoryHeight, line + 2 * vertical);
+    final info = trailingText;
+    final below =
+        info != null && _infoBelowFor(context, width, info, hasMic: hasDictate);
+
+    // The field's width in the row, from the same parts as _build.
+    final overlap = (AvoSizes.hitTarget - _plusCircle) / 2;
+    final inline = info != null && !below
+        ? _measure(context, info, _infoStyle(context))
+        : null;
+    double end;
+    if (hasDictate) {
+      end = (_gap - _micOverlap) + AvoSizes.hitTarget;
+      end += inline != null
+          ? (_gap - _micOverlap) + inline + _trailingInset
+          : _trailingInset - _micOverlap;
+    } else {
+      end = inline != null ? _gap + inline + _trailingInset : _trailingInset;
+    }
+    final fixed =
+        (_leadingInset - overlap) + AvoSizes.hitTarget + (_gap - overlap) + end;
+    final lines = typography.category.index >= ContentSizeCategory.ax3.index
+        ? math.min(maxLines, _axMaxLines)
+        : maxLines;
+    var height = oneLine;
+    if (text.isNotEmpty && width.isFinite) {
+      final textHeight = _measureHeight(
+        context,
+        text,
+        context.text(AvoTextStyle.body),
+        maxWidth: math.max(1, width - fixed),
+        maxLines: lines,
+      );
+      height = math.max(height, textHeight + 2 * vertical);
+    }
+    if (below) {
+      height +=
+          _measureHeight(
+            context,
+            info,
+            _infoStyle(context),
+            maxWidth: math.max(1, width - _trailingInset),
+          ) +
+          _leadingInset;
+    }
+    return height;
   }
 
   Widget _build(BuildContext context, {required bool infoBelow}) {
@@ -572,6 +661,28 @@ double _measure(BuildContext context, String text, TextStyle style) {
   return width;
 }
 
+/// Height of [text] in [style] wrapped at [maxWidth], resolved like Text.
+double _measureHeight(
+  BuildContext context,
+  String text,
+  TextStyle style, {
+  required double maxWidth,
+  int? maxLines,
+}) {
+  final effective = MediaQuery.boldTextOf(context)
+      ? style.merge(const TextStyle(fontWeight: FontWeight.bold))
+      : style;
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: effective),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: maxLines,
+  )..layout(maxWidth: maxWidth);
+  final height = painter.height;
+  painter.dispose();
+  return height;
+}
+
 typedef _SlotBuilder =
     List<Widget> Function(BuildContext context, _GlassInputState input);
 
@@ -622,6 +733,15 @@ class _GlassInput extends StatefulWidget {
 }
 
 class _GlassInputState extends State<_GlassInput> {
+  /// The capsule stays the same element whether or not something sits
+  /// above it; a new element would mean a new text field without the
+  /// keyboard connection.
+  static const _capsuleKey = ValueKey<String>('accessory-capsule');
+
+  /// The text field moves with its state (and keyboard connection) when the
+  /// row around it changes shape (info text below, disabled look).
+  final GlobalKey _fieldKey = GlobalKey(debugLabel: 'accessory field');
+
   TextEditingController? _ownController;
   FocusNode? _ownFocus;
   bool _empty = true;
@@ -714,6 +834,31 @@ class _GlassInputState extends State<_GlassInput> {
     widget.onSubmitted?.call(text);
   }
 
+  /// Return (and the number pad's Enter) on a hardware keyboard submits in
+  /// the framework instead of relying on the platform turning it into the
+  /// "done" action. Left to the input method while it composes a word, and
+  /// with modifiers held.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isShiftPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final composing = _controller.value.composing;
+    if (!widget.enabled || (composing.isValid && !composing.isCollapsed)) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) submit();
+    return KeyEventResult.handled;
+  }
+
   void _focusField() {
     if (!widget.enabled) return;
     if (!_focus.hasFocus) _focus.requestFocus();
@@ -739,30 +884,37 @@ class _GlassInputState extends State<_GlassInput> {
     );
 
     final field = Stack(
+      key: _fieldKey,
       children: [
         Semantics(
           label: widget.semanticLabel ?? widget.placeholder,
           hint: widget.semanticHint,
-          child: CupertinoTextField(
-            controller: _controller,
-            focusNode: _focus,
-            autofocus: widget.autofocus && widget.enabled,
-            enabled: widget.enabled,
-            maxLength: widget.maxLength,
-            maxLengthEnforcement: MaxLengthEnforcement.enforced,
-            style: context.text(AvoTextStyle.body),
-            cursorColor: colors.tint,
-            decoration: null,
-            padding: EdgeInsets.symmetric(vertical: vertical),
-            minLines: 1,
-            maxLines: maxLines,
-            textInputAction: widget.textInputAction,
-            textCapitalization: TextCapitalization.sentences,
-            keyboardAppearance: Theme.of(context).brightness,
-            onChanged: widget.onChanged,
-            // Return submits but keeps the keyboard up (Konzept 11 §2.2).
-            onEditingComplete: _controller.clearComposing,
-            onSubmitted: (_) => submit(),
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            includeSemantics: false,
+            onKeyEvent: _onKey,
+            child: CupertinoTextField(
+              controller: _controller,
+              focusNode: _focus,
+              autofocus: widget.autofocus && widget.enabled,
+              enabled: widget.enabled,
+              maxLength: widget.maxLength,
+              maxLengthEnforcement: MaxLengthEnforcement.enforced,
+              style: context.text(AvoTextStyle.body),
+              cursorColor: colors.tint,
+              decoration: null,
+              padding: EdgeInsets.symmetric(vertical: vertical),
+              minLines: 1,
+              maxLines: maxLines,
+              textInputAction: widget.textInputAction,
+              textCapitalization: TextCapitalization.sentences,
+              keyboardAppearance: Theme.of(context).brightness,
+              onChanged: widget.onChanged,
+              // Return submits but keeps the keyboard up (Konzept 11 §2.2).
+              onEditingComplete: _controller.clearComposing,
+              onSubmitted: (_) => submit(),
+            ),
           ),
         ),
         // Drawn here rather than by CupertinoTextField, which would merge it
@@ -811,6 +963,7 @@ class _GlassInputState extends State<_GlassInput> {
     }
 
     final capsule = TextFieldTapRegion(
+      key: _capsuleKey,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
@@ -851,7 +1004,8 @@ class _GlassInputState extends State<_GlassInput> {
     final counter = max != null && _nearLimit
         ? _CharCounter(left: math.max(0, max - _length))
         : null;
-    if (above == null && counter == null) return capsule;
+    // Always this Column, the capsule always last and keyed: the panel or
+    // the counter coming and going must not rebuild the text field.
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -860,7 +1014,7 @@ class _GlassInputState extends State<_GlassInput> {
         if (above != null && counter != null)
           const SizedBox(height: AvoSpacing.xs),
         ?counter,
-        const SizedBox(height: _dockGap),
+        if (above != null || counter != null) const SizedBox(height: _dockGap),
         capsule,
       ],
     );

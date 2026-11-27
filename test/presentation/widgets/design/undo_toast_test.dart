@@ -66,6 +66,9 @@ Future<BuildContext> _pump(
 
 const _deleted = 'Milch gelöscht';
 
+/// A context below the host (clearance tests).
+late BuildContext _below;
+
 /// The capsule: the decorated box painted in the glass fallback colour.
 Finder _capsule() => find.byWidgetPredicate(
   (w) =>
@@ -710,6 +713,369 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
       expect([first, second], [1, 1]);
+    });
+  });
+
+  // F1 P1: a finger on its way to "Widerrufen" when the time runs out still
+  // undoes; it never taps the screen below. Beside the action the screen
+  // works at once (the review's bars under the toast).
+  group('late action after the time ran out', () {
+    Future<(BuildContext, List<int>)> pumpTappable(WidgetTester tester) async {
+      final taps = <int>[0];
+      tester.view.physicalSize = const Size(390 * 3, kLayoutHeight * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      late BuildContext below;
+      await tester.pumpWidget(
+        layoutHarness(
+          const LayoutCase(width: 390, scale: 1),
+          SizedBox.expand(
+            child: AvoToastHost(
+              child: Builder(
+                builder: (context) {
+                  below = context;
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => taps[0]++,
+                    child: const SizedBox.expand(),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      return (below, taps);
+    }
+
+    /// Shows a toast with "Widerrufen", lets it run out and returns the
+    /// action's resting target and the text's centre.
+    Future<(Rect, Offset)> runOut(
+      WidgetTester tester,
+      BuildContext context,
+      VoidCallback onAction,
+    ) async {
+      AvoToast.show(
+        context,
+        message: _deleted,
+        actionLabel: 'Widerrufen',
+        onAction: onAction,
+      );
+      await tester.pumpAndSettle();
+      final action = tester.getRect(
+        find
+            .ancestor(
+              of: find.text('Widerrufen'),
+              matching: find.byType(ConstrainedBox),
+            )
+            .first,
+      );
+      final text = tester.getCenter(find.text(_deleted));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text(_deleted), findsNothing);
+      return (action, text);
+    }
+
+    testWidgets('a late tap where the action stood runs it exactly once', (
+      tester,
+    ) async {
+      final (context, taps) = await pumpTappable(tester);
+      var undone = 0;
+      final (action, _) = await runOut(tester, context, () => undone++);
+
+      // Just beside the 44 pt target (the small margin) still counts.
+      await tester.tapAt(action.centerRight + const Offset(4, 0));
+      expect(undone, 1);
+      expect(taps[0], 0);
+      // Used once: from the next frame on, a tap there is the screen's.
+      await tester.pump();
+      await tester.tapAt(action.center);
+      expect(undone, 1);
+      expect(taps[0], 1);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('a late tap beside the action reaches the screen', (
+      tester,
+    ) async {
+      final (context, taps) = await pumpTappable(tester);
+      var undone = 0;
+      final (action, text) = await runOut(tester, context, () => undone++);
+
+      await tester.tapAt(text);
+      expect(taps[0], 1);
+      expect(undone, 0);
+      // The action's place is still live afterwards.
+      await tester.tapAt(action.center);
+      expect(undone, 1);
+      expect(taps[0], 1);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('after 0.8 s the action\'s place is the screen again', (
+      tester,
+    ) async {
+      final (context, taps) = await pumpTappable(tester);
+      var undone = 0;
+      final (action, _) = await runOut(tester, context, () => undone++);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tapAt(action.center);
+      expect(taps[0], 1);
+      expect(undone, 0);
+    });
+
+    testWidgets(
+      'a scroll or drag starting on the action\'s place moves the screen',
+      (tester) async {
+        tester.view.physicalSize = const Size(390 * 3, kLayoutHeight * 3);
+        tester.view.devicePixelRatio = 3;
+        addTearDown(tester.view.reset);
+        var taps = 0;
+        var undone = 0;
+        var dragged = 0.0;
+        late BuildContext below;
+        await tester.pumpWidget(
+          layoutHarness(
+            const LayoutCase(width: 390, scale: 1),
+            SizedBox.expand(
+              child: AvoToastHost(
+                child: Builder(
+                  builder: (context) {
+                    below = context;
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => taps++,
+                      onVerticalDragUpdate: (d) => dragged += d.delta.dy,
+                      child: const SizedBox.expand(),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        AvoToast.show(
+          below,
+          message: _deleted,
+          actionLabel: 'Widerrufen',
+          onAction: () => undone++,
+        );
+        await tester.pumpAndSettle();
+        final action = tester.getCenter(find.text('Widerrufen'));
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+
+        await tester.dragFrom(action, const Offset(0, -120));
+        await tester.pump();
+        expect(dragged, lessThan(-60));
+        expect(undone, 0);
+        await tester.tapAt(action);
+        expect(undone, 1);
+        expect(taps, 0);
+        await tester.pump(const Duration(seconds: 1));
+      },
+    );
+
+    testWidgets('a new toast replaces it at once', (tester) async {
+      final (context, taps) = await pumpTappable(tester);
+      var lateRuns = 0;
+      await runOut(tester, context, () => lateRuns++);
+      var undone = 0;
+      AvoToast.show(
+        context,
+        message: 'Eier gelöscht',
+        actionLabel: 'Widerrufen',
+        onAction: () => undone++,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Widerrufen'));
+      await tester.pumpAndSettle();
+      expect(undone, 1);
+      expect(lateRuns, 0);
+      expect(taps[0], 0);
+    });
+
+    testWidgets('nothing stays without an action, after the action, a swipe, '
+        'or a target only', (tester) async {
+      final (context, taps) = await pumpTappable(tester);
+      AvoToast.show(context, message: _deleted);
+      await tester.pumpAndSettle();
+      final place = tester.getCenter(find.text(_deleted));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.tapAt(place);
+      expect(taps[0], 1);
+
+      var undone = 0;
+      AvoToast.show(
+        context,
+        message: _deleted,
+        actionLabel: 'Widerrufen',
+        onAction: () => undone++,
+      );
+      await tester.pumpAndSettle();
+      final action = tester.getCenter(find.text('Widerrufen'));
+      await tester.tap(find.text('Widerrufen'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(action);
+      expect(taps[0], 2);
+      expect(undone, 1);
+
+      AvoToast.show(
+        context,
+        message: _deleted,
+        actionLabel: 'Widerrufen',
+        onAction: () => undone++,
+      );
+      await tester.pumpAndSettle();
+      await tester.drag(find.text(_deleted), const Offset(0, 80));
+      await tester.pumpAndSettle();
+      await tester.tapAt(action);
+      expect(taps[0], 3);
+      expect(undone, 1);
+
+      var opened = 0;
+      AvoToast.show(
+        context,
+        message: _deleted,
+        targetLabel: 'Liste öffnen',
+        onTarget: () => opened++,
+      );
+      await tester.pumpAndSettle();
+      final target = tester.getCenter(find.text(_deleted));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.tapAt(target);
+      expect(taps[0], 4);
+      expect(opened, 0);
+    });
+
+    testWidgets('the action used while the toast fades leaves nothing behind', (
+      tester,
+    ) async {
+      final (context, taps) = await pumpTappable(tester);
+      var undone = 0;
+      AvoToast.show(
+        context,
+        message: _deleted,
+        actionLabel: 'Widerrufen',
+        onAction: () => undone++,
+      );
+      await tester.pumpAndSettle();
+      final action = tester.getCenter(find.text('Widerrufen'));
+      // The time is up, the toast is springing away but still there.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 30));
+      await tester.tapAt(tester.getCenter(find.text('Widerrufen')));
+      expect(undone, 1);
+      await tester.pumpAndSettle();
+      await tester.tapAt(action);
+      expect(undone, 1);
+      expect(taps[0], 1);
+    });
+  });
+
+  // F1: the toast stays above the add-item field and the shopping bar.
+  group('AvoToastClearance', () {
+    Future<void> pumpWith(
+      WidgetTester tester, {
+      required ValueNotifier<bool> shown,
+      bool ticking = true,
+      double keyboard = 0,
+    }) async {
+      tester.view.physicalSize = const Size(390 * 3, kLayoutHeight * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        layoutHarness(
+          const LayoutCase(width: 390, scale: 1),
+          Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(viewInsets: EdgeInsets.only(bottom: keyboard)),
+              child: SizedBox.expand(
+                child: AvoToastHost(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: shown,
+                    builder: (context, on, _) => Stack(
+                      children: [
+                        const SizedBox.expand(),
+                        if (on)
+                          TickerMode(
+                            enabled: ticking,
+                            child: AvoToastClearance(
+                              // A floating field 52 pt tall above the tab bar,
+                              // or 8 pt above the keyboard.
+                              top: (context) {
+                                final k = MediaQuery.viewInsetsOf(
+                                  context,
+                                ).bottom;
+                                return (k > 0
+                                        ? k + AvoSpacing.s
+                                        : ShellInsets.aboveTabBar(context)) +
+                                    52;
+                              },
+                              child: const SizedBox(height: 52),
+                            ),
+                          ),
+                        Builder(
+                          builder: (context) {
+                            _below = context;
+                            return const SizedBox.shrink();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    double toastBottom(WidgetTester tester) =>
+        kLayoutHeight - tester.getRect(_capsule()).bottom;
+
+    testWidgets('rests 8 pt above the floating element', (tester) async {
+      final shown = ValueNotifier(true);
+      await pumpWith(tester, shown: shown);
+      AvoToast.show(_below, message: _deleted);
+      await tester.pumpAndSettle();
+      // Tab bar 20 + 64, gap 12, field 52, gap 8.
+      expect(toastBottom(tester), closeTo(96 + 52 + 8, 0.5));
+    });
+
+    testWidgets('back above the tab bar once the element is gone', (
+      tester,
+    ) async {
+      final shown = ValueNotifier(true);
+      await pumpWith(tester, shown: shown);
+      AvoToast.show(_below, message: _deleted);
+      await tester.pumpAndSettle();
+      shown.value = false;
+      await tester.pumpAndSettle();
+      expect(toastBottom(tester), closeTo(96, 0.5));
+    });
+
+    testWidgets('does not count while its screen is covered', (tester) async {
+      final shown = ValueNotifier(true);
+      await pumpWith(tester, shown: shown, ticking: false);
+      AvoToast.show(_below, message: _deleted);
+      await tester.pumpAndSettle();
+      expect(toastBottom(tester), closeTo(96, 0.5));
+    });
+
+    testWidgets('above the field on the keyboard', (tester) async {
+      final shown = ValueNotifier(true);
+      await pumpWith(tester, shown: shown, keyboard: 300);
+      AvoToast.show(_below, message: _deleted);
+      await tester.pumpAndSettle();
+      expect(toastBottom(tester), closeTo(300 + 8 + 52 + 8, 0.5));
     });
   });
 

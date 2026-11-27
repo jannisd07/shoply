@@ -75,6 +75,18 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 
 ## 2. Sicherheit und Abos
 
+- **RLS von `shopping_items` prüfen (F1, Listen-Warteschlange):** Die App legt neue Artikel jetzt mit einer auf dem
+  Gerät erzeugten `id` an (damit ein wiederholter Versuch keinen zweiten Artikel anlegt) und schreibt beim späten
+  „Widerrufen“ eine gelöschte Zeile mit ihrer alten `id` und ihrem `added_by` zurück (`restoreItem`). Im Repo steht
+  die INSERT-Policy nicht. Bitte im Dashboard nachsehen, dass sie eine vorgegebene `id` und ein fremdes `added_by`
+  eines Listenmitglieds zulässt (Prüfung nur auf Mitgliedschaft der Liste). Lehnt sie die `id` ab (42501), legt die
+  App den Artikel mit einer Server-`id` an; dann ist das Hinzufügen bei abgerissener Verbindung nicht mehr sicher vor
+  Doppelten. Dazu zwei Fragen an die Datenbank: (1) Setzt ein Trigger `shopping_items.updated_at` beim Update neu?
+  Dann erkennt die App beim „Milch“ + „Milch“-Erhöhen einen schon gelandeten Versuch nicht (sie markiert ihn über
+  `updated_at`), und eine verlorene Antwort kann die Menge doppelt erhöhen. (2) `restoreItem` schickt alle Spalten des
+  App-Modells (auch `sort_order` nur, wenn gesetzt, aber z. B. `language`, `order_index`, `checked_at`); fehlt eine
+  davon im Live-Schema, wird jedes späte „Widerrufen“ still zu einer neuen Zeile.
+
 - **Edge Function `ai` neu deployen (Teil B, BA8):** `supabase functions deploy ai`. Bringt Avos neues Werkzeug
   `show_settings_link` (bei „Lösch mein Konto“ zeigt Avo nur eine Zeile zu Konto bzw. Konto löschen und handelt nie
   selbst), die neuen `update_setting`-Schlüssel (Listen-Schalter, Mitteilungen und Uhrzeiten, Liste beim Start,

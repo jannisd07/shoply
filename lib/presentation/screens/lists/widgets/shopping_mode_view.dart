@@ -11,6 +11,7 @@ import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/presentation/screens/lists/widgets/shopping_mode_aisles.dart';
 import 'package:shoply/presentation/screens/lists/widgets/shopping_mode_bars.dart';
 import 'package:shoply/presentation/screens/lists/widgets/shopping_mode_header.dart';
+import 'package:shoply/presentation/widgets/article_image.dart';
 import 'package:shoply/presentation/widgets/design/avo_figure.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/check_circle.dart';
@@ -493,14 +494,25 @@ class _ShoppingModeViewState extends State<ShoppingModeView> {
           child: const SkeletonSection(rows: 4),
         ),
       for (final aisle in aisles)
-        ShoppingAisleSection(
+        Consumer(
           key: ValueKey('shop-aisle-${aisle.id}'),
-          title: aisle.name,
-          openCount: aisle.items.where((i) => !i.isChecked).length,
-          withThumbs: widget.showImages,
-          rows: [
-            for (final item in aisle.items) _row(item, appear: appears(item)),
-          ],
+          builder: (context, ref, _) {
+            final withImages =
+                widget.showImages &&
+                aisle.items.any((i) => articleImagePossible(ref, i));
+            return ArticleImageSlotScope(
+              reserve: withImages,
+              child: ShoppingAisleSection(
+                title: aisle.name,
+                openCount: aisle.items.where((i) => !i.isChecked).length,
+                withThumbs: withImages,
+                rows: [
+                  for (final item in aisle.items)
+                    _row(item, appear: appears(item)),
+                ],
+              ),
+            );
+          },
         ),
       if (items != null && inAisle.isEmpty)
         Padding(
@@ -521,12 +533,22 @@ class _ShoppingModeViewState extends State<ShoppingModeView> {
       if (inCart.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: AvoSpacing.s),
-          child: ShoppingCartSection(
-            count: inCart.length,
-            expanded: _cartOpen,
-            onToggle: () => setState(() => _cartOpen = !_cartOpen),
-            withThumbs: widget.showImages,
-            rows: [for (final item in inCart) _cartRow(item)],
+          child: Consumer(
+            builder: (context, ref, _) {
+              final withImages =
+                  widget.showImages &&
+                  inCart.any((i) => articleImagePossible(ref, i));
+              return ArticleImageSlotScope(
+                reserve: withImages,
+                child: ShoppingCartSection(
+                  count: inCart.length,
+                  expanded: _cartOpen,
+                  onToggle: () => setState(() => _cartOpen = !_cartOpen),
+                  withThumbs: withImages,
+                  rows: [for (final item in inCart) _cartRow(item)],
+                ),
+              );
+            },
           ),
         ),
       // Invisible twin of the bottom bar, so the last row can scroll above
@@ -601,11 +623,15 @@ class _ShoppingModeViewState extends State<ShoppingModeView> {
             left: 0,
             right: 0,
             bottom: ShoppingBottomBar.bottomOffset(context),
-            child: Semantics(
-              container: true,
-              explicitChildNodes: true,
-              sortKey: const OrdinalSortKey(2),
-              child: ShoppingBottomBar(onAdd: widget.onAdd, onFinish: finish),
+            // The undo toast rests 8 pt above the bar (Konzept 11 §5.2).
+            child: AvoToastClearance(
+              top: ShoppingBottomBar.topOffset,
+              child: Semantics(
+                container: true,
+                explicitChildNodes: true,
+                sortKey: const OrdinalSortKey(2),
+                child: ShoppingBottomBar(onAdd: widget.onAdd, onFinish: finish),
+              ),
             ),
           ),
         ],

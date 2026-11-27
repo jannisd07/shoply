@@ -53,6 +53,10 @@ Future<bool> runCheckoutChain(
   final router = GoRouter.of(context);
   final controller = ref.read(tripHistoryProvider.notifier);
   final items = ref.read(itemsNotifierProvider(listId).notifier);
+  // Check-offs still on their way (no signal in the shop) reach the server
+  // before it reads the list; never more than 2 s, then on as it is (F1).
+  await items.flushWrites(timeout: const Duration(seconds: 2));
+  if (!context.mounted) return false;
   final outcome = await router.push<Object?>(
     checkoutLocation(listId),
   );

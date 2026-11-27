@@ -22,6 +22,7 @@ import 'package:shoply/presentation/screens/history/checkout/checkout_flow.dart'
     show showLateCheckoutRejection;
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/expense_split_provider.dart';
+import 'package:shoply/presentation/state/items_provider.dart';
 import 'package:shoply/presentation/state/shopping_history_provider.dart';
 
 /// Prefix of trips that only exist on this device so far.
@@ -118,6 +119,7 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
     TripPushQueue? pushes,
     DateTime Function()? now,
     this.onLateRejection,
+    this.beforeResend,
   }) : _service = service,
        _cache = cache,
        _pushes = pushes,
@@ -149,6 +151,10 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
   /// faster, the list is gone, nothing checked any more): the person must
   /// hear it, the entry is gone (spec §3.1, W10 M7).
   final void Function(CheckoutResult rejection)? onLateRejection;
+
+  /// Runs before a trip is sent again: the list's check-offs that still wait
+  /// go out first, so the server sees them (F1, `ItemWriteQueue.flush`).
+  final Future<void> Function(String listId)? beforeResend;
 
   /// Local trips V1 handed over (closed with "pending") or that were
   /// retried later: a rejection of these is said with [onLateRejection].
@@ -297,7 +303,9 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
       sending: {...state.sending, localTripId},
       failed: {...state.failed}..remove(localTripId),
     );
-    return _send(localTripId, request);
+    final before = beforeResend;
+    if (before == null) return _send(localTripId, request);
+    return before(request.listId).then((_) => _send(localTripId, request));
   }
 
   Future<CheckoutResult> _send(String localId, CheckoutRequest request) async {
@@ -586,6 +594,9 @@ final tripHistoryProvider =
         cache: ref.watch(tripHistoryCacheProvider),
         pushes: ref.watch(tripPushQueueProvider),
         onLateRejection: showLateCheckoutRejection,
+        beforeResend: (listId) => ref
+            .read(itemWriteQueueProvider)
+            .flush(listId, timeout: const Duration(seconds: 3)),
       );
       // Back online: trips that failed go out again by themselves (I4).
       ref.listen<bool>(isOfflineProvider, (was, offline) {

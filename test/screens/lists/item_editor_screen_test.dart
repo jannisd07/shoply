@@ -75,6 +75,44 @@ class _FakeItems extends ItemsNotifier {
   @override
   Future<void> deleteItem(String itemId) async => deleted.add(itemId);
 
+  /// Rows hidden by [deleteItemLater] with their place, by token.
+  final held = <String, (int, ShoppingItemModel)>{};
+  final holds = <Duration>[];
+
+  List<ShoppingItemModel> get _rows => state.valueOrNull ?? const [];
+
+  @override
+  String? deleteItemLater(
+    String itemId, {
+    Duration hold = ItemsNotifier.defaultDeleteHold,
+  }) {
+    final index = _rows.indexWhere((i) => i.id == itemId);
+    if (index < 0) return null;
+    holds.add(hold);
+    final token = 'held-$itemId';
+    held[token] = (index, _rows[index]);
+    state = AsyncValue.data([
+      for (final i in _rows)
+        if (i.id != itemId) i,
+    ]);
+    return token;
+  }
+
+  /// The toast is gone: the delete "reaches the server".
+  @override
+  Future<void> releaseDelete(String token) async {
+    final entry = held.remove(token);
+    if (entry != null) deleted.add(entry.$2.id);
+  }
+
+  @override
+  Future<bool> undoDelete(String token) async {
+    final entry = held.remove(token);
+    if (entry == null) return false;
+    state = AsyncValue.data([..._rows]..insert(entry.$1, entry.$2));
+    return true;
+  }
+
   @override
   Future<void> addItem({
     required String name,
@@ -413,15 +451,31 @@ void main() {
       await tester.tap(find.text('Delete item'));
       await _frames(tester);
       expect(_editor, findsNothing);
-      expect(items.deleted, ['i1']);
+      expect(items.state.value, isEmpty, reason: 'gone from the list');
+      expect(items.deleted, isEmpty, reason: 'held while undo is offered');
+      expect(items.holds.single, const Duration(minutes: 1));
       expect(find.text('Avocados deleted'), findsOneWidget);
 
       await tester.tap(find.text('Undo'));
       await _frames(tester);
-      expect(items.added.single.name, 'Avocados');
-      expect(items.added.single.quantity, 3);
-      expect(items.added.single.notes, 'reif');
+      // The very same row: same id and fields, nothing added anew.
+      expect(items.state.value!.single.toJson(), item.toJson());
+      expect(items.added, isEmpty);
       await tester.pump(const Duration(seconds: 11));
+      expect(items.deleted, isEmpty);
+    });
+
+    testWidgets('the delete goes out once its toast is gone', (tester) async {
+      final item = _item();
+      final items = _FakeItems([item]);
+      await _openEdit(tester, items, item);
+      await tester.tap(find.text('Delete item'));
+      await _frames(tester);
+      expect(items.deleted, isEmpty);
+      await tester.pump(const Duration(seconds: 11));
+      await _frames(tester);
+      expect(items.deleted, ['i1']);
+      expect(items.added, isEmpty);
     });
 
     testWidgets('added by me reads "You"', (tester) async {

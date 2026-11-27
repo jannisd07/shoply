@@ -88,6 +88,17 @@ class GlassSurface extends StatelessWidget {
       return Stack(
         fit: StackFit.passthrough,
         children: [
+          // The native glass is a platform view that lets touches through
+          // (`PlatformViewHitTestBehavior.transparent`). This shape takes
+          // every tap on the surface, also where no content lies, as the
+          // fallback decoration does: a tap on a floating surface never
+          // reaches the list behind it. It sits below the glass, so the
+          // glass still sees the touch (interactive highlight).
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: ShapeDecoration(shape: _hitShape(shape, radius)),
+            ),
+          ),
           Positioned.fill(
             child: ExcludeSemantics(
               child: LiquidGlassContainer(
@@ -188,6 +199,14 @@ class ContentGlass extends StatelessWidget {
     );
   }
 }
+
+/// The outline of [shape] without an edge, for hit testing only.
+ShapeBorder _hitShape(GlassShape shape, double radius) => switch (shape) {
+  GlassShape.capsule || GlassShape.circle => const StadiumBorder(),
+  GlassShape.rounded => RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(radius),
+  ),
+};
 
 ShapeBorder _border(GlassShape shape, double radius, Color outline) {
   final side = BorderSide(color: outline, width: AvoSizes.hairline);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +9,7 @@ import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/repositories/item_repository.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
+import 'package:shoply/data/services/item_write_queue.dart';
 import 'package:shoply/presentation/screens/lists/list_detail_screen.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_data.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_maybe_also.dart';
@@ -20,6 +23,7 @@ import 'package:shoply/presentation/widgets/design/empty_state.dart';
 import 'package:shoply/presentation/widgets/design/item_row.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
+import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 
 import '../../layout/layout_matrix.dart';
@@ -104,8 +108,13 @@ class _FakeRepository extends Fake implements ItemRepository {
   final batches = <List<NewItem>>[];
   final undone = <String>[];
 
+  /// What had been deleted for good when each batch arrived.
+  final deletedAtAdd = <List<String>>[];
+  List<String> Function()? deletedNow;
+
   @override
   Future<AddItemsResult> addItems(String listId, List<NewItem> items) async {
+    deletedAtAdd.add(List.of(deletedNow?.call() ?? const []));
     batches.add(items);
     return AddItemsResult(token: 'token-${batches.length}', items: const []);
   }
@@ -153,6 +162,72 @@ class _FakeItems extends ItemsNotifier {
       for (final i in _current)
         if (i.id != itemId) i,
     ]);
+  }
+
+  final _rejected = StreamController<ItemWriteRejected>.broadcast();
+
+  @override
+  Stream<ItemWriteRejected> get rejectedWrites => _rejected.stream;
+
+  /// A check-off that waited for the connection was refused later.
+  void rejectLater() => _rejected.add(
+    ItemWriteRejected(
+      ItemWrite.update(
+        listId: _listId,
+        itemId: 'm',
+        columns: {'is_checked': true},
+      ),
+      Exception('denied'),
+    ),
+  );
+
+  /// Rows hidden by [deleteItemLater] with their place, by token.
+  final held = <String, (int, ShoppingItemModel)>{};
+  final holds = <Duration>[];
+
+  @override
+  String? deleteItemLater(
+    String itemId, {
+    Duration hold = ItemsNotifier.defaultDeleteHold,
+  }) {
+    final index = _current.indexWhere((i) => i.id == itemId);
+    if (index < 0) return null;
+    holds.add(hold);
+    final token = 'held-$itemId';
+    held[token] = (index, _current[index]);
+    state = AsyncData([
+      for (final i in _current)
+        if (i.id != itemId) i,
+    ]);
+    return token;
+  }
+
+  /// The toast is gone: the delete "reaches the server".
+  @override
+  Future<void> releaseDelete(String token) async {
+    final entry = held.remove(token);
+    if (entry != null) deleted.add(entry.$2.id);
+  }
+
+  /// Held deletes of these names "reach the server" now.
+  @override
+  Future<void> releaseHeldDeletes({
+    Iterable<String>? names,
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    final wanted = names?.map((n) => n.trim().toLowerCase()).toSet();
+    for (final token in [...held.keys]) {
+      final name = held[token]!.$2.name.trim().toLowerCase();
+      if (wanted == null || wanted.contains(name)) await releaseDelete(token);
+    }
+  }
+
+  @override
+  Future<bool> undoDelete(String token) async {
+    final entry = held.remove(token);
+    if (entry == null) return false;
+    state = AsyncData([..._current]..insert(entry.$1, entry.$2));
+    return true;
   }
 
   @override
@@ -274,6 +349,7 @@ class _Setup {
     this.prefs = const ListPreferences(),
   }) : repository = _FakeRepository() {
     notifier = _FakeItems(repository, items ?? AsyncData(_items));
+    repository.deletedNow = () => notifier.deleted;
   }
 
   final _FakeRepository repository;
@@ -518,23 +594,59 @@ void main() {
     ) async {
       final setup = _Setup();
       await _pump(tester, setup);
+      final feta = setup.notifier.state.value!.firstWhere((i) => i.id == 'f');
       await _swipeAway(tester, 'Feta');
+      expect(setup.notifier.held.keys, ['held-f']);
       await tester.tap(find.text(_en('common_undo')));
       await tester.pump();
       expect(_row('Feta'), findsOneWidget);
+      // The same row: same id and fields, nothing sent.
+      expect(
+        setup.notifier.state.value!.firstWhere((i) => i.id == 'f').toJson(),
+        feta.toJson(),
+      );
       await _settleTimers(tester);
       expect(setup.notifier.deleted, isEmpty);
     });
 
-    testWidgets('leaving the list deletes a row still waiting for undo', (
+    testWidgets('the delete is held on the notifier, not by the screen', (
       tester,
     ) async {
       final setup = _Setup();
       await _pump(tester, setup);
       await _swipeAway(tester, 'Feta');
+      // Long enough for a toast that VoiceOver paused; the toast's end
+      // sends it earlier.
+      expect(setup.notifier.holds.single, const Duration(minutes: 1));
+      await _settleTimers(tester);
+      expect(setup.notifier.deleted, ['f']);
+    });
+
+    testWidgets('leaving the list deletes a row once its toast is gone', (
+      tester,
+    ) async {
+      final setup = _Setup();
+      await _pump(tester, setup);
+      await _swipeAway(tester, 'Feta');
+      // Here the toast lives in the screen's overlay and goes with it; in
+      // the app it stays (global host) and "Widerrufen" still works.
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
       expect(setup.notifier.deleted, ['f']);
+      await _settleTimers(tester);
+    });
+
+    testWidgets('a waiting change the server refused later shows a toast', (
+      tester,
+    ) async {
+      final setup = _Setup();
+      await _pump(tester, setup);
+      setup.notifier.rejectLater();
+      // Event, then the toast's overlay, then the toast itself.
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text(_en('list_detail_action_failed')), findsOneWidget);
       await _settleTimers(tester);
     });
 
@@ -558,6 +670,89 @@ void main() {
       await _settleTimers(tester);
       expect(setup.notifier.deleted, ['m']);
     });
+  });
+
+  group('toast above the add field', () {
+    /// The screen under the app's toast host, optionally with the keyboard.
+    Future<void> pumpWithHost(
+      WidgetTester tester,
+      _Setup setup,
+      LayoutCase layout, {
+      double keyboard = 0,
+    }) async {
+      await loadLayoutFonts();
+      tester.view.physicalSize = Size(layout.width * 3, kLayoutHeight * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: setup.overrides,
+          child: layoutHarness(
+            layout,
+            Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(viewInsets: EdgeInsets.only(bottom: keyboard)),
+                child: AvoToastHost(child: setup.screen()),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    const long = 'Laktosefreie Bio-Vollmilch 3,8 % für den Kaffee am Morgen';
+    final cases = <(LayoutCase, double, String)>[
+      (const LayoutCase(width: 390, scale: 1), 0, ''),
+      (const LayoutCase(width: 320, scale: 3.1), 0, ''),
+      (const LayoutCase(width: 440, scale: 2, bold: true), 0, ''),
+      (const LayoutCase(width: 390, scale: 1), 336, ''),
+      (const LayoutCase(width: 320, scale: 3.1), 300, ''),
+      (const LayoutCase(width: 390, scale: 1), 0, long),
+      (const LayoutCase(width: 375, scale: 2), 0, long),
+    ];
+    for (final (layout, keyboard, typed) in cases) {
+      final withKeyboard = keyboard > 0 ? ', keyboard open' : '';
+      final withText = typed.isEmpty ? '' : ', long entry';
+      testWidgets('rests 8 pt above the field at $layout$withKeyboard'
+          '$withText', (tester) async {
+        // With offers the field shows the sum (below it at large sizes).
+        final setup = _Setup(offers: true);
+        await pumpWithHost(tester, setup, layout, keyboard: keyboard);
+        if (typed.isNotEmpty) {
+          await tester.enterText(find.byType(EditableText), typed);
+          await tester.pump();
+        }
+        setup.notifier.rejectLater();
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        final message = find.text(_en('list_detail_action_failed'));
+        expect(message, findsOneWidget);
+        final toast = tester.getRect(
+          find
+              .ancestor(
+                of: message,
+                matching: find.byWidgetPredicate(
+                  (w) => w is GestureDetector && w.onVerticalDragStart != null,
+                ),
+              )
+              .first,
+        );
+        final field = tester.getRect(
+          find.byKey(const ValueKey<String>('accessory-capsule')),
+        );
+        expect(
+          toast.bottom,
+          lessThanOrEqualTo(field.top - 8 + 0.5),
+          reason: 'toast ends at ${toast.bottom}, field starts at ${field.top}',
+        );
+        await _settleTimers(tester);
+      });
+    }
   });
 
   group('add field', () {
@@ -586,6 +781,25 @@ void main() {
       await tester.pump();
       expect(setup.notifier.added.single.unit, 'g');
       expect(setup.notifier.added.single.quantity, 500);
+    });
+
+    testWidgets('a batch with the name of a row just swiped away deletes that '
+        'row first (it must not take the new one with it)', (tester) async {
+      final setup = _Setup();
+      await _pump(tester, setup);
+      await _swipeAway(tester, 'Feta');
+      expect(setup.notifier.deleted, isEmpty, reason: 'held for undo');
+      await tester.enterText(find.byType(EditableText), 'Feta, Brot');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(setup.repository.deletedAtAdd.single, ['f']);
+      expect(setup.repository.batches.single.map((i) => i.name), [
+        'Feta',
+        'Brot',
+      ]);
+      await _settleTimers(tester);
+      expect(setup.notifier.deleted, ['f'], reason: 'deleted once');
     });
 
     testWidgets('"Milch, 6 Eier" goes in one batch with undo', (tester) async {

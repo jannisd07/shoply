@@ -115,7 +115,9 @@ class _ListOfferSummaryState extends ConsumerState<ListOfferSummary> {
           listId: listId,
         )),
       );
-      return hint ? const OfferPostcodeHint() : const SizedBox.shrink();
+      return hint
+          ? const _HintInset(OfferPostcodeHint())
+          : const SizedBox.shrink();
     }
     final prefs = ref.watch(offerDisplayPrefsProvider);
     final now = ref.watch(offerClockProvider)();
@@ -215,24 +217,26 @@ class _ListOfferSummaryState extends ConsumerState<ListOfferSummary> {
     }
     if (_hintShows != true) return const SizedBox.shrink();
     final colors = context.colors;
-    return Builder(
-      builder: (context) => HintRow(
-        leading: AvoIcon(
-          AvoIcons.storefront,
-          size: MediaQuery.textScalerOf(context).scale(_kHintIcon),
-          color: colors.secondaryLabel,
+    return _HintInset(
+      Builder(
+        builder: (context) => HintRow(
+          leading: AvoIcon(
+            AvoIcons.storefront,
+            size: MediaQuery.textScalerOf(context).scale(_kHintIcon),
+            color: colors.secondaryLabel,
+          ),
+          text: context.tr('offer_hint_no_store', params: {'list': name}),
+          actionLabel: context.tr('offer_hint_no_store_action'),
+          onTap: () => unawaited(showStoreMenu(context, ref, widget.listId)),
+          onDismiss: () {
+            setState(() => _hintShows = false);
+            unawaited(
+              ref
+                  .read(offerDisplayPrefsProvider.notifier)
+                  .snoozeNoStoreHint(widget.listId),
+            );
+          },
         ),
-        text: context.tr('offer_hint_no_store', params: {'list': name}),
-        actionLabel: context.tr('offer_hint_no_store_action'),
-        onTap: () => unawaited(showStoreMenu(context, ref, widget.listId)),
-        onDismiss: () {
-          setState(() => _hintShows = false);
-          unawaited(
-            ref
-                .read(offerDisplayPrefsProvider.notifier)
-                .snoozeNoStoreHint(widget.listId),
-          );
-        },
       ),
     );
   }
@@ -276,6 +280,22 @@ class _ListOfferSummaryState extends ConsumerState<ListOfferSummary> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The hint rows sit on the screen's content edge like the list's sections;
+/// [HintRow] itself brings no outer margin.
+class _HintInset extends StatelessWidget {
+  const _HintInset(this.child);
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
+      child: child,
     );
   }
 }
