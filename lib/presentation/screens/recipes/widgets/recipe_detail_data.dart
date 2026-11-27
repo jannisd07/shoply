@@ -28,6 +28,15 @@ import 'package:shoply/routes/route_paths.dart';
 // Data and actions of the recipe detail (Konzept 13 §12), apart from the
 // widgets so tests can replace them.
 
+/// True only for an `https` URL with a host. A recipe's source link is set by
+/// its author, so anything else (`shoply://`, `javascript:`, `file:`, `http:`)
+/// is never opened or shown.
+bool isSafeRecipeSourceUrl(String? url) {
+  if (url == null) return false;
+  final uri = Uri.tryParse(url.trim());
+  return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+}
+
 /// Link that opens a recipe in the app or on the web (Konzept 13 §12.4).
 String recipeShareLink(String recipeId) =>
     DeepLinkService.getRecipeShareUrl(recipeId);
@@ -151,9 +160,11 @@ class RecipeDetailActions {
 
   /// The source page of an imported recipe, in Safari.
   Future<void> openSource(String url) async {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!isSafeRecipeSourceUrl(url)) return;
+    await launchUrl(
+      Uri.parse(url.trim()),
+      mode: LaunchMode.externalApplication,
+    );
   }
 
   /// Prepares a report mail; false when no mail app opened.

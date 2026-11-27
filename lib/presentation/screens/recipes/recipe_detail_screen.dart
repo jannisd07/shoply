@@ -747,12 +747,12 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
           ],
         ),
       ],
-      if (recipe.isImported && sourceUrl != null) ...[
+      if (recipe.isImported && isSafeRecipeSourceUrl(sourceUrl)) ...[
         const SizedBox(height: AvoSpacing.l),
         RecipeSourceFooter(
           source: sourceName,
           license: recipe.sourceName == 'wikibooks' ? _wikibooksLicense : null,
-          onOpen: () => unawaited(_actions.openSource(sourceUrl)),
+          onOpen: () => unawaited(_actions.openSource(sourceUrl!)),
         ),
       ],
       SizedBox(height: _contentEnd(context)),

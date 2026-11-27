@@ -140,9 +140,9 @@ class _AvoAppState extends ConsumerState<AvoApp> with WidgetsBindingObserver {
           .addItem(name: itemName, quantity: quantity ?? 1.0);
 
       _openList(target);
-      debugPrint('✅ [SIRI] Added "$itemName" to "${target.name}"');
+      debugPrint('✅ [SIRI] add-item done');
     } catch (e) {
-      debugPrint('❌ [SIRI] Failed to add "$itemName" to "$listName": $e');
+      debugPrint('❌ [SIRI] add-item failed: ${e.runtimeType}');
     }
   }
 
@@ -156,9 +156,9 @@ class _AvoAppState extends ConsumerState<AvoApp> with WidgetsBindingObserver {
           await ref.read(listsNotifierProvider.notifier).createList(listName);
 
       _openList(target);
-      debugPrint('✅ [SIRI] Opened list "${target.name}"');
+      debugPrint('✅ [SIRI] create-list done');
     } catch (e) {
-      debugPrint('❌ [SIRI] Failed to create list "$listName": $e');
+      debugPrint('❌ [SIRI] create-list failed: ${e.runtimeType}');
     }
   }
 
