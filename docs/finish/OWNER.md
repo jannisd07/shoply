@@ -32,7 +32,8 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
       order by tablename, cmd, policyname;
       ```
 - [ ] Alten Gemini-Key loswerden: Zeile `geminiApiKey` aus `lib/core/config/env.dart` löschen (auf beiden Macs, wird
-      nirgends benutzt), den Key in Google AI Studio widerrufen. Falls du die CI nutzt: Secret `ENV_DART_BASE64` neu
+      nirgends benutzt; im Release-Build 1.2.0 steckt er nachweislich nicht, aber in alten Builds), den Key in Google AI
+      Studio widerrufen. Falls du die CI nutzt: Secret `ENV_DART_BASE64` neu
       erzeugen (`base64 -i lib/core/config/env.dart | pbcopy`).
 - [ ] In der Claude Console eine harte Monatsgrenze setzen (OPEN-ISSUES §1).
 
