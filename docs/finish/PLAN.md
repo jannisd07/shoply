@@ -39,10 +39,11 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
    Push abgelehnt: `git fetch`, `git rebase origin/main`, prüfen, ob das Paket inzwischen vergeben ist, sonst erneut
    pushen. Ein „in Arbeit“, das älter als 6 Stunden ist und keinen Commit seitdem hat, gilt als verwaist und darf
    übernommen werden (in der Zeile vermerken).
-5. **Höchstens 3 Pakete gleichzeitig in Arbeit** (Owner 27.11.2026: drei Sitzungen parallel). Achtung: 16 GB RAM, am 27.11.2026 nur 17,7 GB Platte frei
+5. **Höchstens 5 Pakete gleichzeitig in Arbeit** (Owner 27.11.2026 abends: „schneller, mehr Agenten überall“). Achtung: 16 GB RAM, am 27.11.2026 nur 17,7 GB Platte frei
    (Xcode-Zwischendateien 22 GB, Simulatoren 25 GB). Vor dem Start einer weiteren Sitzung `df -h /System/Volumes/Data`
    prüfen: unter 12 GB frei, keine weitere Sitzung starten.
-6. **Arbeitsweise:** Für jedes Paket einen kurzen Plan machen und dann mit **mehreren Subagents** (Agent-Tool) parallel
+6. **Tempo (Owner 27.11.2026):** Paket sofort in möglichst viele unabhängige Teile schneiden, mindestens 4 Subagents gleichzeitig, Review-Agent parallel zum Weiterarbeiten. Jeden fertigen, grünen Teil sofort nach `main` bringen (Regel 10/11), nicht erst am Paketende, damit abhängige Pakete früher starten.
+   **Arbeitsweise:** Für jedes Paket einen kurzen Plan machen und dann mit **mehreren Subagents** (Agent-Tool) parallel
    arbeiten: je unabhängigem Teil ein Agent, jeder bekommt die Regeln aus `CLAUDE.md` „Design System“ und die genaue
    Dateiliste, Agents berühren nur Dateien ihres Teils. Skills laut `CLAUDE.md` (u. a.
    `superpowers:subagent-driven-development`, `superpowers:systematic-debugging` für Bugs,
@@ -73,7 +74,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
     nennt), Simulator in der Tabelle freigeben.
 13. **Weiter oder Schluss (gleich nach dem eigenen Claim und noch einmal am Ende):**
     `mcp__ccd_session_mgmt__list_sessions` und diese Datei ansehen, `mcp__ccd_session_mgmt__get_usage` lesen. Liegt „Weekly · all models“ unter 88 %, es ein
-    freies Paket gibt und weniger als 3 Pakete in Arbeit sind: eine neue Sitzung mit `mcp__ccd_session__start_session`
+    freies Paket gibt und weniger als 5 Pakete in Arbeit sind: eine neue Sitzung mit `mcp__ccd_session__start_session`
     starten (`initiation: "user_asked"`, `context: "fresh"`, `use_worktree: true`, `effort: "xhigh"`, `prompt` = der
     Text aus `START-PROMPT.md`, `background` = „Fertig-Phase der Avo-App, Stand in docs/finish/PLAN.md“). Ab 88 %:
     keine neue Sitzung, laufende Arbeit sauber abschließen, „Stand“ unten aktualisieren. Am Schluss dem Owner in 5–8
