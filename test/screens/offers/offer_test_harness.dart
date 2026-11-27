@@ -197,6 +197,7 @@ List<Override> offersOn({
   Region? region = testRegion,
   List<StoreOffer> suggestions = const [],
   String listName = 'Wocheneinkauf',
+  bool realNoStoreLists = false,
 }) => [
   offersRemoteEnabledProvider.overrideWithValue(true),
   offersFlagsKnownProvider.overrideWithValue(true),
@@ -223,6 +224,9 @@ List<Override> offersOn({
   offerListExistsProvider.overrideWith((ref, id) => true),
   moduleEnabledProvider.overrideWith((ref, module) => true),
   isOfflineProvider.overrideWithValue(false),
+  // The lists' real source needs Supabase; tests that want hint rows set it.
+  if (!realNoStoreLists)
+    weeklyListsWithoutStoreProvider.overrideWith((ref) => const []),
   regularOffersProvider.overrideWith((ref) async => RegularOffers.none),
   regularOffersAtProvider.overrideWith(
     (ref, chainId) async => RegularOffers.none,

@@ -24,6 +24,7 @@ import 'package:shoply/presentation/widgets/design/avo_figure.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
+import 'package:shoply/presentation/widgets/design/hint_row.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
@@ -68,6 +69,9 @@ void _openOffer(
   );
 }
 
+/// Size of the storefront glyph in a no-market hint row.
+const double _kNoStoreIcon = 18; // D2
+
 /// "Deine Listen": one group per list with a market.
 class WeeklyListsSection extends ConsumerWidget {
   const WeeklyListsSection({
@@ -85,6 +89,7 @@ class WeeklyListsSection extends ConsumerWidget {
     final async = ref.watch(weeklyListSectionsProvider);
     final symbolOf = ref.watch(offerCategoryOfProvider);
     final all = async.valueOrNull;
+    final noStore = ref.watch(weeklyListsWithoutStoreProvider);
     if (all == null) {
       if (async.hasError) {
         return _sectionError(
@@ -119,6 +124,8 @@ class WeeklyListsSection extends ConsumerWidget {
             ),
           ),
         ),
+      if (chain == null)
+        for (final l in noStore) _noStoreRow(context, l),
       for (final _ in failed.take(1))
         _sectionError(
           context,
@@ -136,7 +143,12 @@ class WeeklyListsSection extends ConsumerWidget {
               _row(context, s, e, lang, symbolOf(e.item.name)),
           ],
         ),
-      if (shown.isEmpty && failed.isEmpty)
+      // Only lists without a market: the hint rows say why, not "nothing".
+      // With a market chip the rows are hidden, so the text always shows
+      // then (the body is never blank).
+      if (shown.isEmpty &&
+          failed.isEmpty &&
+          (chain != null || !(all.isEmpty && noStore.isNotEmpty)))
         EmptyState(
           icon: const AvoIcon(AvoIcons.tag),
           title: context.tr('offer_week_lists_empty_title'),
@@ -146,6 +158,29 @@ class WeeklyListsSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,
+    );
+  }
+
+  /// "Markt für {list} wählen, um Angebote zu sehen": opens the store picker
+  /// (full screen) for that list.
+  Widget _noStoreRow(BuildContext context, ListWithoutStore list) {
+    final name = list.listName.trim();
+    final text = name.isEmpty
+        ? context.tr('offer_week_no_store_row_generic')
+        : context.tr('offer_week_no_store_row', params: {'list': name});
+    return Padding(
+      padding: const EdgeInsets.only(top: AvoSpacing.m),
+      child: HintRow(
+        leading: AvoIcon(
+          AvoIcons.storefront,
+          size: MediaQuery.textScalerOf(context).scale(_kNoStoreIcon),
+          color: context.colors.secondaryLabel,
+        ),
+        text: text,
+        actionLabel: context.tr('offer_hint_no_store_action'),
+        onTap: () =>
+            unawaited(openStorePicker(context, listId: list.listId)),
+      ),
     );
   }
 

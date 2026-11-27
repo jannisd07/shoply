@@ -148,6 +148,44 @@ final weeklyListSectionsProvider =
       return sections;
     });
 
+/// A list that would have offers here but has no confirmed market.
+@immutable
+class ListWithoutStore {
+  const ListWithoutStore({required this.listId, required this.listName});
+
+  final String listId;
+  final String listName;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ListWithoutStore &&
+      other.listId == listId &&
+      other.listName == listName;
+
+  @override
+  int get hashCode => Object.hash(listId, listName);
+}
+
+/// The lists "Deine Listen" would look at (open items, not hidden) that have
+/// no confirmed market: the page asks for the market ("Markt wählen, um
+/// Angebote zu sehen") instead of saying nothing is on offer. Empty while
+/// offers are off or the hidden lists are not known yet.
+final weeklyListsWithoutStoreProvider =
+    Provider.autoDispose<List<ListWithoutStore>>((ref) {
+      if (!_offersOpen(ref)) return const [];
+      final hidden = ref.watch(hiddenOfferListsProvider);
+      if (hidden == null) return const [];
+      return [
+        for (final listId in ref.watch(offerDealListIdsProvider))
+          if (!hidden.contains(listId) &&
+              ref.watch(storeForListProvider(listId)) == null)
+            ListWithoutStore(
+              listId: listId,
+              listName: ref.watch(offerListNameProvider(listId)) ?? '',
+            ),
+      ];
+    });
+
 /// Fetches the offers of the lists in [sections] again (pull to refresh in
 /// S10, a person's action) and shows them.
 Future<void> refreshWeeklyListOffers(

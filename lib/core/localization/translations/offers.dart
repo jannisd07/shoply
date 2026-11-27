@@ -55,6 +55,8 @@ const Map<String, String> offersEn = {
   'offer_hint_no_store':
       'Which store is {list} for? Then you\'ll see its offers.',
   'offer_hint_no_store_action': 'Choose store',
+  'offer_week_no_store_row': 'Choose a store for {list} to see its offers',
+  'offer_week_no_store_row_generic': 'Choose a store for this list to see its offers',
   // S2 Markt wählen.
   'offer_pick_title': 'Store',
   'offer_pick_search': 'Search stores',
@@ -308,6 +310,8 @@ const Map<String, String> offersDe = {
   'offer_hint_no_store':
       'Für welchen Markt ist {list}? Dann siehst du dessen Angebote.',
   'offer_hint_no_store_action': 'Markt wählen',
+  'offer_week_no_store_row': 'Markt für {list} wählen, um Angebote zu sehen',
+  'offer_week_no_store_row_generic': 'Markt für diese Liste wählen, um Angebote zu sehen',
   // S2 Markt wählen.
   'offer_pick_title': 'Markt',
   'offer_pick_search': 'Markt suchen',
