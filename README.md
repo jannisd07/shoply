@@ -42,3 +42,4 @@ TestFlight läuft nur manuell (`.github/workflows/ios-testflight.yml`, braucht R
 | [docs/OPEN-ISSUES.md](docs/OPEN-ISSUES.md) | Was nur der Owner erledigen kann (Backend, Secrets, Produktentscheidungen) |
 | [docs/DESIGN-STATUS.md](docs/DESIGN-STATUS.md) | Stand des Designs, Grundlage für den Redesign |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | Größere Änderungen am Repo |
+| [docs/finish/PLAN.md](docs/finish/PLAN.md) | **Aktueller Stand ab 27.11.2026:** Fertig-Phase bis TestFlight, Pakete, Regeln, Start-Prompt |
