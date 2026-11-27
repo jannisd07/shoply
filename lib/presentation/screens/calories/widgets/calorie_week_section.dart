@@ -17,8 +17,8 @@ const double _kChartHeight = 120;
 const double _kHeaderMin = 52; // D2 row
 const double _kChevron = 14; // D2
 
-/// The diary's group "Diese Woche" (S1 #9): a heading button to the week
-/// screen, "Ø 1.925 kcal · 4 von 4 Tagen im Ziel", and seven bars Monday to
+/// The diary's group "Diese Woche" (S1 #9): a heading (a button to the week
+/// screen once [onOpenWeek] is set), "Ø 1.925 kcal · 4 von 4 Tagen im Ziel", and seven bars Monday to
 /// Sunday with the goal as a dashed line. Unlogged and future days have no
 /// bar. The chart turns into a list from AX1 on (A's chart does that).
 class CalorieWeekSection extends ConsumerWidget {
@@ -27,14 +27,16 @@ class CalorieWeekSection extends ConsumerWidget {
     required this.dateKey,
     required this.todayKey,
     required this.goalKcal,
-    required this.onOpenWeek,
+    this.onOpenWeek,
   });
 
   /// A day of the week to show (the diary's day).
   final String dateKey;
   final String todayKey;
   final int? goalKcal;
-  final VoidCallback onOpenWeek;
+  /// Opens the week screen; null while it is hidden (S15): the heading is
+  /// then plain text, not a button.
+  final VoidCallback? onOpenWeek;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -63,14 +65,15 @@ class CalorieWeekSection extends ConsumerWidget {
 class _WeekHeader extends StatelessWidget {
   const _WeekHeader({required this.onTap});
 
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final title = context.tr('cal_week_this');
+    final tappable = onTap != null;
     return Semantics(
       container: true,
-      button: true,
+      button: tappable,
       header: true,
       label: title,
       onTap: onTap,
@@ -85,8 +88,10 @@ class _WeekHeader extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(child: Text(title, style: context.text(AvoTextStyle.headline))),
-                const SizedBox(width: AvoSpacing.s),
-                AvoIcon(AvoIcons.chevronRight, size: _kChevron, color: context.colors.secondaryLabel),
+                if (tappable) ...[
+                  const SizedBox(width: AvoSpacing.s),
+                  AvoIcon(AvoIcons.chevronRight, size: _kChevron, color: context.colors.secondaryLabel),
+                ],
               ],
             ),
           ),

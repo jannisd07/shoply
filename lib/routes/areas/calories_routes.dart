@@ -21,8 +21,6 @@ import 'package:shoply/presentation/screens/calories/calories_photo_screen.dart'
 import 'package:shoply/presentation/screens/calories/calories_recipe_screen.dart';
 import 'package:shoply/presentation/screens/calories/calories_scan_screen.dart';
 import 'package:shoply/presentation/screens/calories/calories_settings_screen.dart';
-import 'package:shoply/presentation/screens/calories/challenges_screen.dart';
-import 'package:shoply/presentation/screens/calories/weekly_summary_screen.dart';
 import 'package:shoply/presentation/screens/calories/weight_tracking_screen.dart';
 import 'package:shoply/presentation/screens/calories/what_can_i_eat_screen.dart';
 import 'package:shoply/presentation/screens/calories/widgets/calorie_amount_food.dart';
@@ -48,15 +46,20 @@ Widget buildCaloriesRoot(BuildContext context, GoRouterState state) {
   );
 }
 
-/// Children of the diary in the Home tab (tab bar visible). The week,
-/// weight, challenges and ideas screens are the existing ones until their
-/// slices rebuild them (S15–S21).
+String _diaryWithQuery(GoRouterState state) => Uri(
+      path: RoutePaths.calories,
+      queryParameters: state.uri.queryParameters.isEmpty ? null : state.uri.queryParameters,
+    ).toString();
+
+/// Children of the diary in the Home tab (tab bar visible). `week` and
+/// `challenges` are hidden until S15/S19 exist in D2: the paths stay (deep
+/// links, old notifications) and open the diary, keeping the query (`date`).
 final List<RouteBase> caloriesChildRoutes = [
-  GoRoute(path: 'week', builder: (_, __) => const WeeklySummaryScreen()),
-  GoRoute(path: 'weight', builder: (_, __) => const WeightTrackingScreen()),
-  GoRoute(path: 'challenges', builder: (_, __) => const ChallengesScreen()),
-  GoRoute(path: 'goals', builder: (_, __) => const CaloriesGoalsScreen()),
-  GoRoute(path: 'ideas', builder: (_, __) => const WhatCanIEatScreen()),
+  GoRoute(path: 'week', redirect: (_, s) => _diaryWithQuery(s)),
+  GoRoute(path: 'weight', builder: (_, __) => const ModuleGate(module: AppModule.calories, child: WeightTrackingScreen())),
+  GoRoute(path: 'challenges', redirect: (_, s) => _diaryWithQuery(s)),
+  GoRoute(path: 'goals', builder: (_, __) => const ModuleGate(module: AppModule.calories, child: CaloriesGoalsScreen())),
+  GoRoute(path: 'ideas', builder: (_, __) => const ModuleGate(module: AppModule.calories, child: WhatCanIEatScreen())),
   // `shoply://calories/water?ml=250` inside the app: the widget and Siri log
   // the water themselves (B9); the app opens the diary at the water row.
   GoRoute(

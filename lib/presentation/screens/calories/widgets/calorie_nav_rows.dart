@@ -4,9 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
-import 'package:shoply/data/models/diet_challenge.dart';
 import 'package:shoply/presentation/screens/calories/widgets/calorie_format.dart';
-import 'package:shoply/presentation/state/diet_challenge_provider.dart';
 import 'package:shoply/presentation/state/nutrition_provider.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
 import 'package:shoply/presentation/widgets/design/settings_rows.dart';
@@ -14,9 +12,9 @@ import 'package:shoply/routes/route_paths.dart';
 
 const double _kGlyph = 17; // D2 row symbols, free (no tile)
 
-/// The diary's last group (S1 #10): Gewicht, Challenges and Ziele with their
-/// current value; a missing value is a dash. "Workouts" joins once its
-/// screen (S17) exists.
+/// The diary's last group (S1 #10): Gewicht and Ziele with their current
+/// value; a missing value is a dash. "Challenges" (S19) and "Workouts" (S17)
+/// join once their screens exist in D2.
 class CalorieNavRows extends ConsumerWidget {
   const CalorieNavRows({super.key, required this.goalKcal});
 
@@ -31,7 +29,6 @@ class CalorieNavRows extends ConsumerWidget {
     final latest = weights == null || weights.isEmpty
         ? null
         : weights.reduce((a, b) => b.loggedDate.isAfter(a.loggedDate) ? b : a);
-    final challenges = ref.watch(activeChallengesProvider).valueOrNull;
     final goal = goalKcal;
 
     return InsetSection(
@@ -44,12 +41,6 @@ class CalorieNavRows extends ConsumerWidget {
           onTap: () => context.push('${RoutePaths.calories}/weight'),
         ),
         NavRow(
-          title: context.tr('cal_nav_challenges'),
-          value: challenges == null ? null : _challengeValue(context, challenges),
-          leading: glyph(CupertinoIcons.flag),
-          onTap: () => context.push('${RoutePaths.calories}/challenges'),
-        ),
-        NavRow(
           title: context.tr('cal_nav_goals'),
           value: goal == null ? '–' : context.tr('cal_meal_sum', params: {'kcal': context.kcal(goal)}),
           leading: glyph(CupertinoIcons.scope),
@@ -57,16 +48,5 @@ class CalorieNavRows extends ConsumerWidget {
         ),
       ],
     );
-  }
-
-  String _challengeValue(BuildContext context, List<DietChallenge> active) {
-    if (active.isEmpty) return context.tr('cal_challenges_none');
-    final c = active.first;
-    final name = switch (c.type) {
-      ChallengeType.fasting16_8 => context.tr('cal_challenge_short_fasting'),
-      ChallengeType.noSugar30 => context.tr('cal_challenge_short_no_sugar'),
-      ChallengeType.custom => c.title ?? context.tr('challenge_type_custom'),
-    };
-    return context.tr('cal_challenge_day', params: {'name': name, 'n': '${c.daysElapsed}'});
   }
 }
