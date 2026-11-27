@@ -86,7 +86,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 |---|---|---|---|
 | iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | F1 (worktree-f1-liste) |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | offen (App installiert 27.11.2026) | F3 (worktree-f3-angebote-einkauf) |
-| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | nein | F7 (worktree-f7-release, nur bei Bedarf) |
+| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | nein | F5 (f5-glas-1297f7); F7 (worktree-f7-release, nur bei Bedarf) |
 | Avo Vorschau (iPhone 17 Pro) `CE628BBB-C9DB-4545-9ED1-318B894D5346` | 26.5 | offen | **reserviert für den Owner**: die Hauptsitzung installiert dort nach jedem fertigen Paket den aktuellen `main`. Sitzungen benutzen ihn nicht. |
 
 ## Pakete
@@ -99,7 +99,7 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 | F3 Angebote, Einkauf abschließen, Verlauf | in Arbeit (worktree-f3-angebote-einkauf, 27.11.2026 17:27) | – | `lib/presentation/screens/offers/`, `screens/history/`, B8-Dienste und -Provider |
 | F7 Release-Vorbereitung TestFlight | in Arbeit (worktree-f7-release, 27.11.2026 17:27) | – | `pubspec.yaml` (Version), `ios/Runner/Info.plist`, `ios/Runner/PrivacyInfo.xcprivacy`, App-Name, `core/constants/legal_links.dart`, `docs/finish/OWNER.md` |
 | F2 Listen-Übersicht, Teilen, Beitreten | offen | F1 | `screens/lists/{all_lists,list_settings}_screen.dart`, Teilen-Widgets, `lib/routes/`, `ListRepository`, `web/` (AASA) |
-| F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | offen | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
+| F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | in Arbeit (f5-glas-1297f7, 27.11.2026 19:15) | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
 | F6 Kalorien und Wochenplan für TestFlight | offen | – | `screens/calories/`, Modul-Schalter |
 | F4 Apple-Gefühl Teil 1: Home, Listen-Tab, Profil, Onboarding | offen | F1, F2 | `screens/home/`, `screens/profile/`, `screens/onboarding/`, `screens/auth/`, `main_scaffold.dart` |
 | F8 Gesamttest wie die Mutter, Leistung, letzte Fehler | offen | F1–F7 | alles, nur Fehlerbehebung |
