@@ -380,6 +380,29 @@ void main() {
     });
   });
 
+  group('unsafe source link', () {
+    testWidgets('name and licence stay, but it does not open', (tester) async {
+      final setup = _Setup(user: _user());
+      await _pump(
+        tester,
+        setup,
+        initial: _recipe(sourceUrl: 'http://en.wikibooks.org/wiki/x'),
+      );
+      expect(
+        find.text(
+          _en('recipe_detail_from_source', {
+            'source': _en('recipe_detail_source_wikibooks'),
+          }),
+        ),
+        findsOneWidget,
+      );
+      final footer = find.bySemanticsLabel(RegExp('CC BY-SA 4.0'));
+      await _scrollTo(tester, footer);
+      await tester.tap(footer, warnIfMissed: false);
+      expect(setup.actions.calls, isNot(contains('source')));
+    });
+  });
+
   group('allergies first (Konzept 13 §2.3)', () {
     testWidgets('notice names allergen, substitute and the footnote', (
       tester,

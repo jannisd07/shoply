@@ -11,7 +11,7 @@ import Foundation
 ///
 /// Channels: `shoply/health`, `shoply/scanner`, `shoply/camera`, `shoply/voice` with
 /// `shoply/voice/events` and `shoply/voice/levels`, `shoply/accessibility`
-/// with `shoply/accessibility/events`, `shoply/app`.
+/// with `shoply/accessibility/events`, `shoply/haptics`, `shoply/app`.
 enum ShoplyNativeChannels {
   /// Channels, handlers and stream bridges live as long as the app.
   private static var retained: [AnyObject] = []
@@ -29,8 +29,9 @@ enum ShoplyNativeChannels {
     let camera = MealCameraChannel()
     let voice = VoiceChannel()
     let accessibility = AccessibilityChannel()
+    let haptics = HapticsChannel()
     let app = AppBadgeChannel()
-    retained = [health, scanner, camera, voice, accessibility, app]
+    retained = [health, scanner, camera, voice, accessibility, haptics, app]
 
     bind("shoply/health", health, messenger)
     bind("shoply/scanner", scanner, messenger)
@@ -40,8 +41,9 @@ enum ShoplyNativeChannels {
     stream("shoply/voice/levels", voice.levels, messenger)
     bind("shoply/accessibility", accessibility, messenger)
     stream("shoply/accessibility/events", accessibility.events, messenger)
+    bind("shoply/haptics", haptics, messenger)
     bind("shoply/app", app, messenger)
-    nativeLog("✅ [NativeChannels] health, scanner, camera, voice, accessibility and app registered")
+    nativeLog("✅ [NativeChannels] health, scanner, camera, voice, accessibility, haptics and app registered")
   }
 
   @MainActor

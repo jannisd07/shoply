@@ -318,9 +318,11 @@ class AiCategorizationService {
   }) {
     final learned = _local.learnedCategory(name);
     if (learned != null) return (id: learned, stored: true, guess: false);
+    final local = _local.classify(name, preferredLanguage: languageCode);
+    // A final local answer (exact keyword) beats an older Claude answer.
+    if (!local.isGuess) return (id: local.categoryId, stored: false, guess: false);
     final cached = _cacheGet(_keyFor(name));
     if (cached != null) return (id: cached, stored: true, guess: false);
-    final local = _local.classify(name, preferredLanguage: languageCode);
     return (id: local.categoryId, stored: false, guess: local.isGuess);
   }
 

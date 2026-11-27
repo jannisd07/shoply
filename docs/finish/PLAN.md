@@ -39,10 +39,11 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
    Push abgelehnt: `git fetch`, `git rebase origin/main`, prüfen, ob das Paket inzwischen vergeben ist, sonst erneut
    pushen. Ein „in Arbeit“, das älter als 6 Stunden ist und keinen Commit seitdem hat, gilt als verwaist und darf
    übernommen werden (in der Zeile vermerken).
-5. **Höchstens 3 Pakete gleichzeitig in Arbeit** (Owner 27.11.2026: drei Sitzungen parallel). Achtung: 16 GB RAM, am 27.11.2026 nur 17,7 GB Platte frei
+5. **Höchstens 5 Pakete gleichzeitig in Arbeit** (Owner 27.11.2026 abends: „schneller, mehr Agenten überall“). Achtung: 16 GB RAM, am 27.11.2026 nur 17,7 GB Platte frei
    (Xcode-Zwischendateien 22 GB, Simulatoren 25 GB). Vor dem Start einer weiteren Sitzung `df -h /System/Volumes/Data`
    prüfen: unter 12 GB frei, keine weitere Sitzung starten.
-6. **Arbeitsweise:** Für jedes Paket einen kurzen Plan machen und dann mit **mehreren Subagents** (Agent-Tool) parallel
+6. **Tempo (Owner 27.11.2026):** Paket sofort in möglichst viele unabhängige Teile schneiden, mindestens 4 Subagents gleichzeitig, Review-Agent parallel zum Weiterarbeiten. Jeden fertigen, grünen Teil sofort nach `main` bringen (Regel 10/11), nicht erst am Paketende, damit abhängige Pakete früher starten.
+   **Arbeitsweise:** Für jedes Paket einen kurzen Plan machen und dann mit **mehreren Subagents** (Agent-Tool) parallel
    arbeiten: je unabhängigem Teil ein Agent, jeder bekommt die Regeln aus `CLAUDE.md` „Design System“ und die genaue
    Dateiliste, Agents berühren nur Dateien ihres Teils. Skills laut `CLAUDE.md` (u. a.
    `superpowers:subagent-driven-development`, `superpowers:systematic-debugging` für Bugs,
@@ -60,7 +61,8 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
    Mitteilungen an andere Personen, kein Konto löschen.
 9. **Server:** Keine Supabase-Migrationen anwenden, keine Edge Functions deployen, keine Secrets setzen. Was der Server
    braucht, kommt als Punkt in [`OWNER.md`](OWNER.md) (mit fertigem Befehl bzw. SQL-Datei).
-10. **Prüfen vor dem Merge:** `dart analyze` (0 errors, 0 warnings), `bash tool/design_check.sh` (keine neuen Funde),
+10. **Last begrenzen (27.11.2026, Mac lief mit Last 400 und vollem Swap):** `flutter test` immer mit `-j 2` und nur die betroffenen Testdateien; die ganze Suite nur einmal pro Paket am Ende und nur, wenn `sysctl -n vm.loadavg` unter 40 liegt. Höchstens ein Testlauf und ein Build gleichzeitig pro Sitzung. Subagents schreiben Code, Tests startet nur die Hauptsitzung.
+    **Prüfen vor dem Merge:** `dart analyze` (0 errors, 0 warnings), `bash tool/design_check.sh` (keine neuen Funde),
     betroffene Tests plus `flutter test test/layout` für geänderte Screens, `flutter build ios --simulator --debug` grün,
     Simulator-Screenshot der geänderten Screens. Die ganze Suite `flutter test` einmal im Hintergrund laufen lassen;
     rote Tests, die nicht vom Paket kommen, hier unter „Bekannte rote Tests“ eintragen statt sie zu ignorieren.
@@ -73,7 +75,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
     nennt), Simulator in der Tabelle freigeben.
 13. **Weiter oder Schluss (gleich nach dem eigenen Claim und noch einmal am Ende):**
     `mcp__ccd_session_mgmt__list_sessions` und diese Datei ansehen, `mcp__ccd_session_mgmt__get_usage` lesen. Liegt „Weekly · all models“ unter 88 %, es ein
-    freies Paket gibt und weniger als 3 Pakete in Arbeit sind: eine neue Sitzung mit `mcp__ccd_session__start_session`
+    freies Paket gibt und weniger als 5 Pakete in Arbeit sind: eine neue Sitzung mit `mcp__ccd_session__start_session`
     starten (`initiation: "user_asked"`, `context: "fresh"`, `use_worktree: true`, `effort: "xhigh"`, `prompt` = der
     Text aus `START-PROMPT.md`, `background` = „Fertig-Phase der Avo-App, Stand in docs/finish/PLAN.md“). Ab 88 %:
     keine neue Sitzung, laufende Arbeit sauber abschließen, „Stand“ unten aktualisieren. Am Schluss dem Owner in 5–8
@@ -85,7 +87,8 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 |---|---|---|---|
 | iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | F1 (worktree-f1-liste) |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | offen (App installiert 27.11.2026) | F3 (worktree-f3-angebote-einkauf) |
-| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | nein | F7 (worktree-f7-release, nur bei Bedarf) |
+| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | nein | F5 (f5-glas-1297f7) |
+| iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | F6 (f6-kalorien-d2c227) |
 | Avo Vorschau (iPhone 17 Pro) `CE628BBB-C9DB-4545-9ED1-318B894D5346` | 26.5 | offen | **reserviert für den Owner**: die Hauptsitzung installiert dort nach jedem fertigen Paket den aktuellen `main`. Sitzungen benutzen ihn nicht. |
 
 ## Pakete
@@ -96,12 +99,14 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 |---|---|---|---|
 | F1 Liste und Einkaufsmodus: Bugs und Feinschliff | in Arbeit (worktree-f1-liste, 27.11.2026 17:27) | – | `lib/presentation/screens/lists/{list_detail,shopping_mode,item_editor}_screen.dart`, `screens/lists/widgets/`, `ItemsNotifier`/`ItemRepository`, `widgets/design/avo_toast.dart`, `ios/Runner/NativeChannels/` (Haptik) |
 | F3 Angebote, Einkauf abschließen, Verlauf | in Arbeit (worktree-f3-angebote-einkauf, 27.11.2026 17:27) | – | `lib/presentation/screens/offers/`, `screens/history/`, B8-Dienste und -Provider |
-| F7 Release-Vorbereitung TestFlight | in Arbeit (worktree-f7-release, 27.11.2026 17:27) | – | `pubspec.yaml` (Version), `ios/Runner/Info.plist`, `ios/Runner/PrivacyInfo.xcprivacy`, App-Name, `core/constants/legal_links.dart`, `docs/finish/OWNER.md` |
+| F7 Release-Vorbereitung TestFlight | erledigt (27.11.2026, a64f976) | – | `pubspec.yaml` (Version), `ios/Runner/Info.plist`, `ios/PrivacyInfo.xcprivacy`, App-Name, `core/constants/legal_links.dart`, `docs/finish/OWNER.md` |
 | F2 Listen-Übersicht, Teilen, Beitreten | offen | F1 | `screens/lists/{all_lists,list_settings}_screen.dart`, Teilen-Widgets, `lib/routes/`, `ListRepository`, `web/` (AASA) |
-| F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | offen | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
-| F6 Kalorien und Wochenplan für TestFlight | offen | – | `screens/calories/`, Modul-Schalter |
+| F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | in Arbeit (f5-glas-1297f7, 27.11.2026 19:15) | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
+| F6 Kalorien und Wochenplan für TestFlight | in Arbeit (f6-kalorien-d2c227, 27.11.2026 19:15) | – | `screens/calories/`, Modul-Schalter |
 | F4 Apple-Gefühl Teil 1: Home, Listen-Tab, Profil, Onboarding | offen | F1, F2 | `screens/home/`, `screens/profile/`, `screens/onboarding/`, `screens/auth/`, `main_scaffold.dart` |
 | F8 Gesamttest wie die Mutter, Leistung, letzte Fehler | offen | F1–F7 | alles, nur Fehlerbehebung |
+| F9 Konto löschen: Edge Function `delete-account` | offen | – | neu `supabase/functions/delete-account/` (nicht deployen), `screens/profile/account/account_backend_supabase.dart`, `docs/finish/OWNER.md` |
+| F10 Server-Rechte: Listen und Profile (RLS) | offen | F2; `pg_policies` vom Owner (OWNER.md §1) | neue Migration in `supabase/migrations/` (nicht anwenden), `ListRepository.joinListWithCode`/`getListMembers`, `recipe_service.dart` (Autoren), `push_notification_service.dart`, `list_activity_service.dart`, `web/list.html` |
 
 ### F1 Liste und Einkaufsmodus
 
@@ -176,6 +181,29 @@ ausblenden (Einstiege entfernen, Modul bleibt optional) oder in D2 umbauen, wenn
 (`origin/feature/b7-plan`, 1 WIP-Commit) bleibt draußen. Ziel: Design-Check grün, kein Einstieg führt in einen
 alten Screen.
 
+### F9 Konto löschen
+
+Funde aus F7 (27.11.2026): Die App ruft beim Konto löschen die Edge Function `delete-account` auf
+(`account_backend_supabase.dart:196`), die es weder im Repo noch in Supabase gibt (`list_edge_functions` am
+27.11.2026: `ai`, `extract-shopping-list`, `send-push-notification`, `expire-subscriptions`, `dobi-notify`). Apple
+verlangt Kontolöschung in der App (Richtlinie 5.1.1(v)). Bauen: JWT prüfen (`auth.getUser()`), mit dem Service-Key
+eigene Daten (Listen, bei denen man Besitzer ist, samt Artikeln und Mitgliedschaften; Mitgliedschaften in fremden
+Listen; Rezepte nach Owner-Entscheid; Verlauf, Kalorien, Fotos in den Storage-Buckets `profile-pictures`,
+`meal-photos`, `recipe-images`) und zuletzt den Auth-Nutzer löschen; Antwortvertrag so, wie die App ihn erwartet;
+Deno-Tests. Deploy-Befehl in OWNER.md §8 steht schon. Nichts deployen.
+
+### F10 Server-Rechte für Listen und Profile
+
+Funde 1 und 2 des F7-Scans (Belege in `docs/OPEN-ISSUES.md` §1 und OWNER.md §1): `shopping_lists` mit
+`is_shared = true` ist für jedes Konto lesbar, `list_members` nimmt Selbst-Einträge mit beliebiger `role`,
+Mitglieder dürfen `owner_id` ändern; `users` ist für fremde Konten mit allen Spalten lesbar (E-Mail, Allergien,
+Alter, Größe, FCM-Token). Ziel: SELECT auf `shopping_lists` nur für Besitzer und Mitglieder; Beitritt nur über eine
+`security definer`-RPC `join_list_with_code(code)` mit `role = 'member'`; `owner_id` nur durch den Besitzer;
+`users` nur die eigene Zeile, für andere eine View/RPC mit `id, display_name, avatar_url`; Pushes per User-ID statt
+Token. App zuerst umstellen (läuft mit alten und neuen Regeln), dann Migration als Datei für den Owner, mit Test auf
+einem Supabase-Branch (OPEN-ISSUES §1, Muster „b_trip_checkout“). Grundlage: die `pg_policies`-Ausgabe aus OWNER.md
+§1. Wartet auf F2, weil beide `ListRepository` ändern.
+
 ### F8 Gesamttest
 
 Skill `foolproof-testing`: wie die Mutter (Deutsch, große Schrift, iOS 26.5): App öffnen, Liste anlegen, Artikel per
@@ -187,11 +215,33 @@ eintragen.
 
 (Neueste oben. Je Paket 3–6 Zeilen.)
 
+**F7 (27.11.2026, a64f976):** Version 1.2.0+32. Berechtigungstexte gegen den Code geprüft, Deutsch in `Info.plist`,
+Englisch über `InfoPlist.strings`; Health fragt nur noch Schreibrechte an (Lesen hatte keine Funktion); Privacy
+Manifests für App und Widget, Podfile-Hook bettet Manifeste in `share_plus`, `connectivity_plus` (und ohne SPM in
+`package_info_plus`, `file_picker`) ein; `ios/Podfile.lock` bewusst nur mit neuer `PODFILE CHECKSUM` committet
+(Regel 3). `shoplyai.app` ist geparkt: alle Links auf `joinavo.app`, alte Links gehen weiter. In Release keine Logs
+mehr, Aktionslinks geprüft. Release-Build `flutter build ios --release --no-codesign` grün (1.2.0/32, 49,1 MB), im Bundle geprüft: App-, Widget- und vier Pod-Manifeste, `de`/`en` `InfoPlist.strings`, alter Gemini-Key nicht im Binary. Tests der geänderten Dateien grün; die ganze Suite wurde wegen Regel 10 (Last über 40) abgebrochen und steht bei niedriger Last noch aus. Kein Simulator-Durchlauf (Owner-Vorgabe, nur Texte und Konfiguration). Für F8: ohne SPM landet die Dev-Abhängigkeit
+`integration_test.framework` im Release-Bundle (harmlos, aber unnötig).
+Offen/neu: Server-Lücken und `delete-account` (F9, F10, OWNER.md §1/§8); Datenschutzerklärung; Herleitung der
+ASC-Angaben in `docs/finish/app-datenschutz.md`. Für F2: Teilen-Links bauen jetzt immer `https://joinavo.app/join/<CODE>`,
+die AASA dort kennt `/join/*` noch nicht (OWNER.md §7), `_parseWebPath` verwirft beim `invite`-Link `?code=`. Für F6:
+Wer die Übernahme aus Apple Health baut, muss Leserechte in `HealthKitChannel.swift` und `NSHealthShareUsageDescription`
+(Info.plist + beide `InfoPlist.strings`) wieder ergänzen.
+
 ## Bekannte rote Tests
 
-(noch keine erfasst)
+- `test/screens/recipes/recipes_browse_screen_test.dart`, `recipes_browse_pages_test.dart`,
+  `recipes_screens_matrix_test.dart`: 82 rot („deactivated widget's ancestor“, Ticker), auch auf dem sauberen Stand
+  `1b00e22` mit Flutter 3.44.8 geprüft (F7, 27.11.2026: +320 −82). Nicht von F7; gehört zu F5 (Rezepte).
+- `test/layout/screens/b/history_checkout_layout_test.dart` (54 rot bis zum Abbruch) und
+  `test/avo/avo_tab_root_test.dart` („the tab root has no back button“, Fehler beim Abbau des Baums): im
+  abgebrochenen Suite-Lauf von F7 (27.11.2026, Stand `a64f976`, bis dahin +623 −38) rot; F7 berührt diese Bereiche
+  nicht, gegen den sauberen Stand nicht geprüft. Gehören zu F3 bzw. F5.
 
 ## Stand
+
+27.11.2026 abends: F7 erledigt (a64f976). Für TestFlight fehlen nur noch Owner-Schritte (OWNER.md §2–§6);
+vor Mamas Start die Entscheidung zu F10 (OWNER.md §6).
 
 27.11.2026: Fertig-Phase eingerichtet. `main` = `4f7e78e` (letzter Code 09.11.2026). App baut und läuft im Simulator,
 Anmeldung klappt, Listen und Einkaufsmodus funktionieren bis auf die Funde in F1. Lokale, nicht gepushte Änderungen

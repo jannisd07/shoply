@@ -53,6 +53,10 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   Start-Link dort). Dieselbe URI innerhalb von 2 s wird ignoriert. Notification-Taps (lokal und FCM) laufen alle
   über `NavigationService.handleNotificationData`; `shopping_complete`, `expense_split` und `split_reminder` mit
   `history_id` öffnen den Einkauf (`/history/<id>`, `push`: Zurück führt dorthin, wo man herkam).
+- Web-Domain der App ist `joinavo.app` (AGB, Hilfe, Rezept-, Listen- und Teilen-Links, AASA). `shoplyai.app` ist seit
+  2026 geparkt; eingehende Links von dort nimmt die App weiter an. Die erlaubten Hosts stehen nur in
+  `AppConfig.acceptedHosts` (`core/constants/app_config.dart`), rechtliche Adressen nur in `LegalLinks`. Aktionslinks
+  von außen (`shoply://add-item`, `create-list`) werden vor dem Schreiben gekürzt und geprüft.
 
 ## Listen und Artikel (wichtigster Datenfluss)
 
@@ -276,6 +280,15 @@ lokalen Providern: `/history` (V4, Monatsrückblick), `/history/:tripId` (V5), `
 
 iOS ist die Hauptplattform. `android/`, `macos/` und `web/` (Deep-Link-Seite und AASA) sind noch im Repo;
 `linux/` und `windows/` sind entfernt. In-App-Käufe gibt es nur auf iOS.
+
+Privacy Manifests (Apple verlangt sie für App, Erweiterungen und gängige SDKs, sonst wird der Upload abgelehnt):
+`ios/PrivacyInfo.xcprivacy` (App: erhobene Datentypen und Required-Reason-APIs, auch für statisch gelinkte Plugins),
+`ios/ShoppingListWidget/PrivacyInfo.xcprivacy` (Widget, App Group). Für Plugins, deren Podspec kein passendes Manifest
+bündelt (`share_plus`, `connectivity_plus`, ohne Swift Package Manager auch `package_info_plus`, `file_picker`), kopiert
+der `post_install`-Hook im `ios/Podfile` die Dateien aus `ios/PrivacyManifests/<pod>/` in das Framework. Neues Plugin
+mit Required-Reason-API: Gründe im App-Manifest ergänzen, bei eigenem Framework ohne Manifest auch dort. Die
+Berechtigungstexte stehen deutsch in `Info.plist` und übersetzt in `ios/Runner/{de,en}.lproj/InfoPlist.strings`; jede
+Aussage muss zum Code passen. Version und Build kommen aus `pubspec.yaml`, die App liest sie über `package_info_plus`.
 
 ## Prüfen
 

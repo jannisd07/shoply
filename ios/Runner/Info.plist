@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Avo nutzt deinen Standort, um Supermärkte und Angebote in deiner Nähe zu finden.</string>
+	<string>Avo nutzt deinen Standort, um deine Postleitzahl für Angebote zu finden und den Markt vorzuschlagen, in dem du gerade bist.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -16,6 +16,11 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>de</string>
+		<string>en</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>Avo</string>
 	<key>CFBundlePackageType</key>
@@ -41,37 +46,30 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>FirebaseAppDelegateProxyEnabled</key>
 	<false/>
-	<key>FirebaseDynamicLinksCustomDomains</key>
-	<array>
-		<string>https://shoplyai.app</string>
-		<string>https://shoplyai.page.link</string>
-	</array>
 	<key>GIDClientID</key>
 	<string>595687303381-0lkcria4dis8m5u36iflej3alosaep1a.apps.googleusercontent.com</string>
-	<key>INIntentsSupported</key>
-	<array>
-		<string>Intent</string>
-	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Avo nutzt die Kamera für Fotos von Essen und Einkaufszetteln, für dein Profilbild und zum Scannen von Strichcodes. Beim Scannen speichert Avo keine Bilder.</string>
+	<string>Avo nutzt die Kamera für Fotos von Essen, Rezepten und Einkaufszetteln, für dein Profilbild und zum Scannen von Strichcodes. Beim Scannen speichert Avo keine Bilder.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Avo liest Gewicht, Größe, Geburtsdatum, Wasser und Workouts aus Apple Health, damit du nichts doppelt eintragen musst. Gelesene Werte bleiben auf deinem iPhone, bis du sie selbst übernimmst.</string>
+	<string>Avo liest im Moment nichts aus Apple Health. Es speichert dort nur, was du in Avo einträgst.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Was du in Avo einträgst, speichert Avo auch in Apple Health: Essen mit Kalorien und Nährwerten, Wasser, Gewicht und Workouts.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Avo nutzt das Mikrofon nur im Sprachmodus, solange du mit Avo sprichst.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Avo wandelt im Sprachmodus deine Stimme direkt auf deinem iPhone in Text um. Der Text wird nur für deine Anfrage an Avo verwendet.</string>
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>This app needs permission to save images to your photo library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>This app needs photo library access to select images for recipes and lists.</string>
-	<key>NSUserTrackingUsageDescription</key>
-	<string>This app needs permission to track usage for analytics and personalization.</string>
+	<string>Avo greift auf deine Fotos zu, wenn du ein Bild für dein Profil, ein Rezept, ein Essen oder den Import eines Einkaufszettels aus der Mediathek auswählst.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Avo speichert keine Bilder in deiner Mediathek.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Avo greift nicht auf deine Musik-Mediathek zu.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Avo nutzt deinen Standort nur, während du die App verwendest: für die Postleitzahl der Angebote und um den Markt vorzuschlagen, in dem du gerade bist.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -106,8 +104,6 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>

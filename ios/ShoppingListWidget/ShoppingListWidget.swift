@@ -48,7 +48,7 @@ struct ShoppingListData {
 
     static let empty = ShoppingListData(
         listId: "",
-        listName: "Shoply",
+        listName: "Einkaufsliste",
         items: [],
         itemCount: 0,
         checkedCount: 0,

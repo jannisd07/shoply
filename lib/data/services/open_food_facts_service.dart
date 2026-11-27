@@ -8,12 +8,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/data/models/food_product.dart';
 
 /// App version for the Open Food Facts User-Agent: `version:` in
-/// `pubspec.yaml` without the build number (`package_info_plus` is not a
-/// dependency). A test compares it with `pubspec.yaml`; a build can set it
-/// with `--dart-define=AVO_APP_VERSION=…`.
+/// `pubspec.yaml` without the build number. It is a compile-time constant so
+/// the header needs no async lookup (the version shown to people is read from
+/// `package_info_plus`). A test compares it with `pubspec.yaml`; a build can
+/// set it with `--dart-define=AVO_APP_VERSION=…`.
 const String offAppVersion = String.fromEnvironment(
   'AVO_APP_VERSION',
-  defaultValue: '1.1.4',
+  defaultValue: '1.2.0',
 );
 
 /// Contact address Open Food Facts asks for in the User-Agent.

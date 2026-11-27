@@ -21,6 +21,8 @@
 	<array>
 		<string>applinks:shoplyai.app</string>
 		<string>applinks:www.shoplyai.app</string>
+		<string>applinks:joinavo.app</string>
+		<string>applinks:www.joinavo.app</string>
 	</array>
 </dict>
 </plist>

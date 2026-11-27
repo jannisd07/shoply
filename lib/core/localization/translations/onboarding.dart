@@ -12,7 +12,7 @@ const Map<String, String> onboardingEn = {
   'onb_recipes_sub':
       'Vegetarian, vegan, gluten-free — Avo swaps ingredients and fills your list.',
   'onb_priorities_sub':
-      'Pick whatever fits — Shoply highlights the parts of the app that match first. Change this anytime in settings.',
+      'Pick whatever fits — Avo highlights the parts of the app that match first. Change this anytime in settings.',
   'onb_diet_sub':
       'Avo uses this to filter recipes and swap ingredients for you. Change it anytime in settings.',
   'onb_goal_sub':
@@ -31,7 +31,7 @@ const Map<String, String> onboardingDe = {
   'onb_recipes_sub':
       'Vegetarisch, vegan, glutenfrei — Avo tauscht Zutaten und füllt deine Liste.',
   'onb_priorities_sub':
-      'Wähle, was passt — Shoply hebt die passenden Bereiche zuerst hervor. Änderbar jederzeit in den Einstellungen.',
+      'Wähle, was passt — Avo hebt die passenden Bereiche zuerst hervor. Änderbar jederzeit in den Einstellungen.',
   'onb_diet_sub':
       'Avo nutzt das, um Rezepte zu filtern und Zutaten zu ersetzen. Änderbar jederzeit in den Einstellungen.',
   'onb_goal_sub':

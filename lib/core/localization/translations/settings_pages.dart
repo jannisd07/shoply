@@ -174,7 +174,7 @@ const Map<String, String> settingsPagesEn = {
   'setp_help_tips_reset': 'Reset tips',
   'setp_help_tips_reset_sub': 'Shows the short explanations in the app again.',
   'setp_help_tips_done': 'Tips reset',
-  'setp_help_guide': 'Guide',
+  'setp_help_guide': 'FAQ',
   'setp_help_version': 'Avo · Version {version}',
 
   // Legal
@@ -435,7 +435,7 @@ const Map<String, String> settingsPagesDe = {
   'setp_help_tips_reset_sub':
       'Zeigt die kurzen Erklärungen in der App noch einmal.',
   'setp_help_tips_done': 'Tipps zurückgesetzt',
-  'setp_help_guide': 'Anleitung',
+  'setp_help_guide': 'Häufige Fragen',
   'setp_help_version': 'Avo · Version {version}',
 
   // Rechtliches

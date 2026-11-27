@@ -1,20 +1,219 @@
 # Was nur Dominik tun kann (Fertig-Phase)
 
 Sitzungen ergänzen diese Liste; erledigte Punkte löschen. Details zu Server-Punkten: `docs/OPEN-ISSUES.md`.
-Stand 27.11.2026.
+Stand 27.11.2026 (F7 Release-Vorbereitung). Reihenfolge = Reihenfolge der Arbeit. Befehle im Ordner `~/shoply-main`.
+Supabase-Projekt: `rtwzzerhgieyxsijemsd`. Apple-Team: `CTBGYBDPP4`. Bundle-ID: `com.dominik.shoply`.
 
-## Jetzt
+## 0. Jetzt
 
 - [ ] Im Simulator **iPhone 17 (iOS 26.5)** in der App anmelden, damit zwei Sitzungen parallel testen können.
-- [ ] Platz schaffen: Xcode-Zwischendateien (22 GB, werden beim nächsten Build neu erzeugt) löschen, wenn gerade keine
+- [ ] Platz schaffen: Xcode-Zwischendateien (werden beim nächsten Build neu erzeugt) löschen, wenn gerade keine
       Sitzung baut: `rm -rf ~/Library/Developer/Xcode/DerivedData/*`
 
-## Vor TestFlight
+## 1. Dringend, unabhängig vom Release: Sicherheitslücken auf dem Server (F7-Scan, 27.11.2026)
 
-- [ ] Avo antwortet nur mit dem Supabase-Secret `ANTHROPIC_API_KEY` (fehlte am 09.11.2026): prüfen mit
-      `supabase secrets list --project-ref rtwzzerhgieyxsijemsd`, sonst setzen und `ai` sowie
-      `extract-shopping-list` neu deployen (OPEN-ISSUES §1).
-- [ ] Push: APNs-Schlüssel (.p8) in Firebase `shoply-92f28` neu hochladen (OPEN-ISSUES §1).
-- [ ] Hochladen: entweder Xcode (Archive → Distribute, CLAUDE.md „TestFlight Upload“) oder die GitHub-Secrets für
-      `.github/workflows/ios-testflight.yml` anlegen (OPEN-ISSUES §3).
-- [ ] Rest kommt aus Paket F7.
+Beide Lücken gibt es schon heute in Produktion, jeder mit einem Konto kann sie ausnutzen (der anon key steckt in jeder
+App und in `web/list.html`). Der Scan stuft sie als **Blocker, sobald andere Menschen als ihr beide echte Daten
+eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F10** (Migration + App-Anpassung,
+`docs/finish/PLAN.md`), anwenden musst du sie.
+
+- [ ] **Geteilte Listen:** Jedes Konto kann alle geteilten Listen samt Code lesen, sich selbst als Mitglied (auch als
+      `owner`) eintragen und danach Artikel ändern, die Liste übernehmen oder löschen und Pushes an die Mitglieder
+      schicken (`list_repository.dart:170-198`, `send-push-notification`).
+- [ ] **Fremde Profile:** `users` ist für andere Konten mit allen Spalten lesbar: E-Mail, Allergien, Ernährung, Alter,
+      Größe, Geschlecht, FCM-Token (`list_repository.dart:252` lädt `users(*)`).
+- [ ] Für F10 einmal die heutigen Regeln auslesen (SQL-Editor im Supabase-Dashboard, nur lesen) und das Ergebnis als
+      Datei `docs/finish/pg_policies-2026-11.md` ablegen oder der F10-Sitzung geben:
+      ```sql
+      select tablename, policyname, cmd, roles, qual, with_check
+      from pg_policies
+      where schemaname = 'public'
+        and tablename in ('users', 'shopping_lists', 'list_members', 'shopping_items')
+      order by tablename, cmd, policyname;
+      ```
+- [ ] Alten Gemini-Key loswerden: Zeile `geminiApiKey` aus `lib/core/config/env.dart` löschen (auf beiden Macs, wird
+      nirgends benutzt; im Release-Build 1.2.0 steckt er nachweislich nicht, aber in alten Builds), den Key in Google AI
+      Studio widerrufen. Falls du die CI nutzt: Secret `ENV_DART_BASE64` neu
+      erzeugen (`base64 -i lib/core/config/env.dart | pbcopy`).
+- [ ] In der Claude Console eine harte Monatsgrenze setzen (OPEN-ISSUES §1).
+
+## 2. Supabase vor TestFlight
+
+- [ ] Secret für Avo prüfen (fehlte am 09.11.2026; ohne es antwortet Avo nicht, Kategorien kommen nur lokal):
+      ```bash
+      supabase secrets list --project-ref rtwzzerhgieyxsijemsd
+      ```
+      Fehlt `ANTHROPIC_API_KEY`, setzen (Schlüssel aus der Claude Console):
+      ```bash
+      supabase secrets set ANTHROPIC_API_KEY=<schlüssel> --project-ref rtwzzerhgieyxsijemsd
+      ```
+- [ ] Edge Functions nach `git pull` neu deployen (Stand im Repo ist neuer als der deployte):
+      ```bash
+      supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd
+      ```
+      ```bash
+      supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd
+      ```
+      ```bash
+      supabase functions deploy send-push-notification --project-ref rtwzzerhgieyxsijemsd
+      ```
+- [ ] Dashboard → Authentication → Providers prüfen: **Apple** hat `com.dominik.shoply` unter „Client IDs“;
+      **Google** hat die iOS-Client-ID `595687303381-0lkcria4dis8m5u36iflej3alosaep1a.apps.googleusercontent.com`
+      (die App meldet sich damit an, `supabase_service.dart:145`).
+- [ ] Dashboard → Authentication → Emails: Vorlagen „Confirm signup“ und „Magic Link“ enthalten `{{ .Token }}`
+      (6-stelliger Code, die App meldet per Code an; Details OPEN-ISSUES §2).
+- [ ] Nicht nötig für TestFlight: die Migrationen `b_trip_checkout*` (die App läuft ohne sie, OPEN-ISSUES §1).
+
+## 3. Firebase (Push)
+
+- [ ] APNs-Schlüssel neu (Push scheitert seit 08.11. mit `BadEnvironmentKeyInToken`): developer.apple.com →
+      Certificates, IDs & Profiles → Keys → „+“ → „Apple Push Notifications service (APNs)“, Umgebung „Sandbox &
+      Production“ → `.p8` laden, Key-ID notieren. Dann Firebase Console → Projekt `shoply-92f28` →
+      Projekteinstellungen → Cloud Messaging → Apple-App `com.dominik.shoply` → APNs-Authentifizierungsschlüssel
+      hochladen (Key-ID, Team-ID `CTBGYBDPP4`).
+- [ ] Analytics passend zu „kein Tracking“ halten: Google Analytics → Verwaltung → Datenerhebung: **Google Signals aus**,
+      keine Google-Ads-Verknüpfung (die App erklärt Apple gegenüber „kein Tracking“).
+
+## 4. Apple Developer und App Store Connect (einmalig)
+
+- [ ] App Store Connect → Business: Vereinbarung **„Paid Apps“** aktiv, Bank- und Steuerangaben ausgefüllt (sonst laden
+      die Abos auch in TestFlight nicht).
+- [ ] App Store Connect → Apps: Gibt es die App mit Bundle-ID `com.dominik.shoply`? Wenn nicht: „+“ → „Neue App“, iOS,
+      Primärsprache Deutsch, Bundle-ID `com.dominik.shoply`, SKU frei wählbar. Der Name im Store muss eindeutig sein
+      (z. B. „Avo – Einkaufsliste“); auf dem Homescreen steht unabhängig davon „Avo“. Heißt der Eintrag noch
+      „Shoply“, unter „App-Informationen“ umbenennen.
+- [ ] App → Abonnements: eine Gruppe mit `shoply_premium_monthly` (2,99 $/Monat) und `shoply_premium_yearly`
+      (29,99 $/Jahr), je mit Einführungsangebot „14 Tage kostenlos“, Status „Bereit zur Einreichung“. In TestFlight
+      laufen Käufe über die Sandbox und kosten nichts.
+- [ ] Nur falls das Archivieren mit einem Signierfehler abbricht: developer.apple.com → Identifiers →
+      `com.dominik.shoply` braucht Push Notifications, Sign in with Apple, App Groups (`group.com.shoply.app`,
+      `group.com.dominik.shoply`), HealthKit, Associated Domains; `com.dominik.shoply.ShoppingListWidget` braucht
+      App Groups. Mit automatischer Signierung legt Xcode das normalerweise selbst an.
+
+## 5. Build 1.2.0 (32) hochladen
+
+- [ ] Stand holen und vorbereiten (die Pods müssen neu installiert werden, weil das Podfile jetzt Privacy Manifests
+      in `share_plus` und `connectivity_plus` einbettet, auf diesem Mac auch in `package_info_plus` und `file_picker`;
+      ohne das lehnt Apple den Upload ab):
+      ```bash
+      cd ~/shoply-main && git pull --rebase origin main
+      ```
+      ```bash
+      flutter clean && flutter pub get
+      ```
+      ```bash
+      cd ios && LANG=en_US.UTF-8 pod install && cd ..
+      ```
+      ```bash
+      flutter build ios --release --config-only
+      ```
+      (Der letzte Befehl schreibt Version 1.2.0 und Build 32 aus `pubspec.yaml` ins Xcode-Projekt.)
+- [ ] `open ios/Runner.xcworkspace` → links „Runner“ → Targets **Runner** und **ShoppingListWidgetExtension** →
+      „Signing & Capabilities“: „Automatically manage signing“ an, Team `CTBGYBDPP4`.
+- [ ] Oben als Ziel „Any iOS Device (arm64)“ wählen → Product → **Archive**.
+- [ ] Im Organizer beim Archiv per Rechtsklick **Generate Privacy Report** ansehen (alle Frameworks sollten ein
+      Manifest haben), dann **Validate App**, dann **Distribute App** → App Store Connect → Upload.
+- [ ] Nach dem Upload die Mail von App Store Connect abwarten (meist unter 30 Minuten). Steht darin `ITMS-90683`,
+      `ITMS-91053` oder `ITMS-91061`, den Build nicht verteilen und den Text einer Sitzung geben.
+- [ ] Danach die Dateien zurücksetzen, die Flutter 3.44.8 und Xcode auf diesem Mac verändern (sonst scheitert das
+      nächste `git pull --rebase`):
+      ```bash
+      git checkout -- pubspec.lock ios/Podfile.lock ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      ```
+- [ ] Meldet App Store Connect „Build 32 schon vorhanden“: in `pubspec.yaml` die Zahl nach `+` erhöhen, den
+      `--config-only`-Befehl wiederholen, neu archivieren.
+- Alternative ohne Xcode-Klicks: die sechs GitHub-Secrets anlegen und den Workflow „iOS TestFlight Deploy“ von Hand
+  starten (OPEN-ISSUES §3).
+
+## 6. TestFlight für Mama
+
+- [ ] App Store Connect → TestFlight: Build 32 erscheint nach 5–30 Minuten. Die Frage zur Exportkonformität kommt
+      nicht (die App erklärt „nur Standard-Verschlüsselung“).
+- [ ] TestFlight → Testinformationen: kurze Beschreibung, Feedback-E-Mail, Datenschutz-URL
+      `https://joinavo.app/privacy`.
+- [ ] **Vorher entscheiden:** Mama erst nach Paket F10 (Migration aus §1 angewendet) starten lassen, oder bewusst
+      vorher. Bis F10 kann jedes Avo-Konto ihr Profil mit E-Mail, Allergien, Alter und Größe lesen und ihre geteilten
+      Listen übernehmen; solange sie keine Liste teilt und nur ihr beide Konten habt, ist das Risiko klein.
+- [ ] Mama als Testerin, **Weg A (sofort, ohne Prüfung durch Apple):** App Store Connect → Benutzer und Zugriff → „+“ →
+      Mama mit Rolle „Marketing“ einladen; nach ihrer Bestätigung TestFlight → Interne Tests → Gruppe → Tester
+      hinzufügen. **Weg B (ohne App-Store-Connect-Zugang):** TestFlight → Externe Tests → neue Gruppe → Mama per E-Mail;
+      die erste Version geht in die Beta-Prüfung (meist 1–2 Tage) und braucht unter „Informationen zur Beta-App-Prüfung“
+      ein Demo-Konto für Apple. Apples Prüfer bekommen keinen Mail-Code, deshalb ein Konto mit Passwort anlegen:
+      Supabase-Dashboard → Authentication → Users → „Add user“ → E-Mail und Passwort, „Auto Confirm User“ an; in der
+      App meldet man sich damit über „Mit Passwort anmelden“ an. Zugangsdaten nur in App Store Connect eintragen.
+- [ ] Auf Mamas iPhone: App „TestFlight“ aus dem App Store laden, Einladung öffnen, „Avo“ installieren, anmelden.
+- Hinweis: Liste per Link teilen geht erst nach Paket F2 (Route `/join` fehlt), Konto löschen erst nach F9.
+
+## 7. Domain und Webseite
+
+- [ ] **`shoplyai.app` ist geparkt** (Werbeseite eines Domain-Parkers, IP `91.195.240.94`, geprüft 27.11.2026): AGB,
+      Anleitung, Teilen-Links und die Support-Adresse dort liefen ins Leere. Ab 1.2.0 nutzt die App nur noch
+      `joinavo.app` (AGB `/terms`, Hilfe `/faq`, Rezept- und Listen-Links) und `contact@joinavo.app` aus dem Impressum
+      als Support-Adresse; alte `shoplyai.app`-Links nimmt sie weiter an. Entscheiden: Domain zurückholen oder
+      aufgeben. Bei „aufgeben“ eine Sitzung `applinks:shoplyai.app`/`www.shoplyai.app` aus den Entitlements und die
+      beiden Hosts aus `AppConfig.acceptedHosts` entfernen lassen (wer die Domain dann hat, könnte sonst Links in die
+      App leiten). Andere Support-Adresse gewünscht: in `lib/core/constants/legal_links.dart` ändern lassen.
+- [ ] Wenn F2 die Route `/join/<CODE>` baut: in der AASA-Datei von joinavo.app
+      (`/.well-known/apple-app-site-association`, Repo der Landingpage) unter `components` ergänzen:
+      `{"/": "/join/*", "comment": "Join a shared list by code"}`. Heute stehen dort `/recipe/*`, `/list/*`, `/invite/*`,
+      `/author/*`.
+- [ ] **Datenschutzerklärung neu schreiben** (heute eine englische Vorlage, an vielen Stellen falsch; vor externen
+      Testern, spätestens vor dem App Store). Was rein muss:
+      - KI-Anbieter ist **Anthropic (Claude)** über Supabase, nicht „Google Cloud AI“; was dorthin geht: Artikelnamen,
+        Speisen, Essensfotos, Fotos/PDFs von Einkaufszetteln, Avo-Chat (auch Sprachtext), Gesundheitsangaben nur mit
+        Einwilligung; keine Nutzer-ID.
+      - Empfänger mit Zweck: Supabase (Speicherung), Anthropic, Google Firebase (Analytics, Push), OpenStreetMap
+        Overpass (Koordinaten beim Einkauf abschließen/Markt wählen), Open Food Facts/Open Prices (Strichcodes,
+        Suchbegriffe), marktguru (Suchbegriff + Postleitzahl für Angebote), Apple (Anmeldung, Abo, Push, Health),
+        Google (Anmeldung); Übermittlung in die USA.
+      - Anmeldung mit **Apple und Google** (nicht Facebook/X); **keine** Telefonnummern.
+      - **Kaufverlauf wird gespeichert** (Einkäufe mit Preisen, Kostenaufteilung, Abo-Status).
+      - **Keine Werbung, kein Remarketing, kein Tracking** (passt sonst nicht zum Privacy Manifest).
+      - Gesundheit: Tagebuch (Essen, Gewicht, Wasser, Workouts, Ziele, Allergien) liegt in Supabase; Avo schreibt
+        Einträge in Apple Health und liest dort nichts; keine Nutzung für Werbung.
+      - Standort nur „beim Verwenden“, Postleitzahl bleibt auf dem Gerät.
+      - Fotos: Profil- und Rezeptbilder sind über Links öffentlich, Essensfotos privat, Einkaufszettel nur zum Auslesen.
+      - Sprache: Audio bleibt auf dem iPhone, nur der Text geht raus.
+      - Konto löschen in der App beschreiben.
+      - Rechtsgrundlage für Analytics prüfen: es startet heute ohne Einwilligung (§ 25 TDDDG).
+
+## 8. Vor dem App Store (nach den ersten TestFlight-Tagen)
+
+- [ ] **Konto löschen:** Die App ruft die Edge Function `delete-account` auf, die es weder im Repo noch in Supabase gibt
+      (geprüft 27.11.2026). Apple verlangt Kontolöschung in der App (Richtlinie 5.1.1(v)). Paket F9 schreibt sie, du
+      deployst sie danach mit `supabase functions deploy delete-account --project-ref rtwzzerhgieyxsijemsd`.
+- [ ] F10-Migration (Listen- und Profil-Rechte) nach Test auf einem Supabase-Branch anwenden.
+- [ ] Abo-Belege serverseitig prüfen (OPEN-ISSUES §2); heute kann sich ein Konto selbst auf Pro setzen.
+- [ ] App Store Connect → App → **App-Datenschutz** ausfüllen. Erste Frage „Daten erheben?“: Ja. Tracking: **Nein**.
+      Ankreuzen (alle „nicht für Tracking“):
+
+      | ✓ | Datentyp | Mit Identität verknüpft | Zwecke |
+      |---|---|---|---|
+      | [ ] | Kontaktinformationen → Name | ja | App-Funktionalität |
+      | [ ] | Kontaktinformationen → E-Mail-Adresse | ja | App-Funktionalität |
+      | [ ] | Gesundheit und Fitness → Gesundheit | ja | App-Funktionalität |
+      | [ ] | Gesundheit und Fitness → Fitness | ja | App-Funktionalität |
+      | [ ] | Standort → Ungefährer Standort | nein | Analysen |
+      | [ ] | Benutzerinhalte → Fotos oder Videos | ja | App-Funktionalität |
+      | [ ] | Benutzerinhalte → Andere Benutzerinhalte | ja | App-Funktionalität |
+      | [ ] | Kennungen → Benutzer-ID | ja | App-Funktionalität |
+      | [ ] | Kennungen → Geräte-ID | ja | App-Funktionalität, Analysen |
+      | [ ] | Käufe → Kaufverlauf | ja | App-Funktionalität, Produktpersonalisierung, Analysen |
+      | [ ] | Nutzungsdaten → Produktinteraktion | ja | App-Funktionalität, Analysen |
+      | [ ] | Diagnose → Andere Diagnosedaten | nein | App-Funktionalität, Analysen |
+      | [ ] | Andere Daten → Andere Datentypen (Alter, Geschlecht; Metadaten von Firebase Messaging) | ja | App-Funktionalität, Analysen |
+
+      Grenzfälle (deine Entscheidung, strengere Auslegung): Telefonnummer und „Andere Nutzungsdaten“ (stehen nur im
+      Manifest des Google-Anmelde-SDK), „Genauer Standort“ (Koordinaten an Overpass, nur in Echtzeit), „Andere
+      Finanzinformationen“ (Kostenaufteilung). Herleitung mit Belegen: [`app-datenschutz.md`](app-datenschutz.md).
+- [ ] App-Informationen: Datenschutz-URL `https://joinavo.app/privacy`, Support-URL `https://joinavo.app/faq`,
+      Kategorie (z. B. „Essen und Trinken“), Altersfreigabe-Fragebogen.
+- [ ] Abos an die Version 1.2.0 anhängen; in die App-Beschreibung einen Link zu den Nutzungsbedingungen
+      (`https://joinavo.app/terms`) aufnehmen (Pflicht bei Abos, Richtlinie 3.1.2).
+- [ ] Screenshots für 6,9 Zoll (iPhone 17 Pro Max). Die App ist heute auch für iPad freigegeben
+      (`TARGETED_DEVICE_FAMILY = 1,2`): entweder iPad-Screenshots (13 Zoll) liefern und auf dem iPad testen, oder
+      entscheiden „nur iPhone“ (dann ändert eine Sitzung das Projekt).
+- [ ] Notizen für die App-Prüfung: Demo-Konto; Apple Health: Avo schreibt nur Essen, Wasser, Gewicht und Workouts
+      hinein und liest nichts, nie für Werbung; KI über Anthropic.
+- [ ] Rechtlich prüfen lassen: Angebote kommen über eine inoffizielle Schnittstelle von marktguru
+      (`offer_price_service.dart:10-17`).

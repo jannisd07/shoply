@@ -649,7 +649,7 @@ class ExpandableRow extends StatelessWidget {
   }
 }
 
-/// A centred footnote at the end of a page ("Avo · Version 1.1.4 (31)").
+/// A centred footnote at the end of a page ("Avo · Version 1.2.0 (32)").
 class SettingsFooter extends StatelessWidget {
   /// Creates a footer.
   const SettingsFooter(this.text, {super.key, this.onLongPress});
