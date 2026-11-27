@@ -61,7 +61,8 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
    Mitteilungen an andere Personen, kein Konto löschen.
 9. **Server:** Keine Supabase-Migrationen anwenden, keine Edge Functions deployen, keine Secrets setzen. Was der Server
    braucht, kommt als Punkt in [`OWNER.md`](OWNER.md) (mit fertigem Befehl bzw. SQL-Datei).
-10. **Prüfen vor dem Merge:** `dart analyze` (0 errors, 0 warnings), `bash tool/design_check.sh` (keine neuen Funde),
+10. **Last begrenzen (27.11.2026, Mac lief mit Last 400 und vollem Swap):** `flutter test` immer mit `-j 2` und nur die betroffenen Testdateien; die ganze Suite nur einmal pro Paket am Ende und nur, wenn `sysctl -n vm.loadavg` unter 40 liegt. Höchstens ein Testlauf und ein Build gleichzeitig pro Sitzung. Subagents schreiben Code, Tests startet nur die Hauptsitzung.
+    **Prüfen vor dem Merge:** `dart analyze` (0 errors, 0 warnings), `bash tool/design_check.sh` (keine neuen Funde),
     betroffene Tests plus `flutter test test/layout` für geänderte Screens, `flutter build ios --simulator --debug` grün,
     Simulator-Screenshot der geänderten Screens. Die ganze Suite `flutter test` einmal im Hintergrund laufen lassen;
     rote Tests, die nicht vom Paket kommen, hier unter „Bekannte rote Tests“ eintragen statt sie zu ignorieren.
