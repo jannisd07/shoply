@@ -83,7 +83,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 
 | Simulator | iOS | Angemeldet | Belegt von |
 |---|---|---|---|
-| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | frei |
+| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | F1 (worktree-f1-liste) |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | offen (App installiert 27.11.2026) | frei |
 | iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | nein | frei |
 
@@ -93,7 +93,7 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 
 | Paket | Stand | Wartet auf | Dateien (grob) |
 |---|---|---|---|
-| F1 Liste und Einkaufsmodus: Bugs und Feinschliff | offen | – | `lib/presentation/screens/lists/{list_detail,shopping_mode,item_editor}_screen.dart`, `screens/lists/widgets/`, `ItemsNotifier`/`ItemRepository`, `widgets/design/avo_toast.dart`, `ios/Runner/NativeChannels/` (Haptik) |
+| F1 Liste und Einkaufsmodus: Bugs und Feinschliff | in Arbeit (worktree-f1-liste, 27.11.2026 17:27) | – | `lib/presentation/screens/lists/{list_detail,shopping_mode,item_editor}_screen.dart`, `screens/lists/widgets/`, `ItemsNotifier`/`ItemRepository`, `widgets/design/avo_toast.dart`, `ios/Runner/NativeChannels/` (Haptik) |
 | F3 Angebote, Einkauf abschließen, Verlauf | offen | – | `lib/presentation/screens/offers/`, `screens/history/`, B8-Dienste und -Provider |
 | F7 Release-Vorbereitung TestFlight | offen | – | `pubspec.yaml` (Version), `ios/Runner/Info.plist`, `ios/Runner/PrivacyInfo.xcprivacy`, App-Name, `core/constants/legal_links.dart`, `docs/finish/OWNER.md` |
 | F2 Listen-Übersicht, Teilen, Beitreten | offen | F1 | `screens/lists/{all_lists,list_settings}_screen.dart`, Teilen-Widgets, `lib/routes/`, `ListRepository`, `web/` (AASA) |
