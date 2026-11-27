@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shoply/core/constants/app_config.dart';
 
 /// Service for handling deep links and universal/app links
 /// Supports both custom scheme (shoply://) and HTTPS universal links
@@ -10,7 +11,7 @@ class DeepLinkService {
   DeepLinkService._();
 
   // Domain for universal links
-  static const String webDomain = 'shoplyai.app';
+  static const String webDomain = AppConfig.webHost;
   static const String webScheme = 'https';
   
   // Custom URL scheme for fallback
@@ -129,6 +130,10 @@ class DeepLinkService {
   String? _extractPath(Uri uri) {
     // Handle HTTPS universal links
     if (uri.scheme == 'https' || uri.scheme == 'http') {
+      if (!AppConfig.isAppHost(uri.host)) {
+        debugPrint('⚠️ [DEEP_LINK] Ignoring link from foreign host: ${uri.host}');
+        return null;
+      }
       return _parseWebPath(uri);
     }
     

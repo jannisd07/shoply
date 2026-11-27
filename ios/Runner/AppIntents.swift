@@ -87,7 +87,7 @@ struct ListNameQuery: EntityQuery {
 @available(iOS 16.0, *)
 struct AddItemToListIntent: AppIntent {
     static var title: LocalizedStringResource = "Artikel zur Einkaufsliste hinzufügen"
-    static var description = IntentDescription("Fügt einen Artikel zu deiner Shoply Einkaufsliste hinzu")
+    static var description = IntentDescription("Fügt einen Artikel zu deiner Einkaufsliste in Avo hinzu")
     static var openAppWhenRun: Bool = true // App öffnen!
     
     @Parameter(title: "Artikelname", requestValueDialog: IntentDialog("Welches Produkt möchtest du hinzufügen?"))
@@ -186,7 +186,7 @@ struct AddItemResultView: View {
 @available(iOS 16.0, *)
 struct CreateListIntent: AppIntent {
     static var title: LocalizedStringResource = "Neue Einkaufsliste erstellen"
-    static var description = IntentDescription("Erstellt eine neue Einkaufsliste in Shoply")
+    static var description = IntentDescription("Erstellt eine neue Einkaufsliste in Avo")
     static var openAppWhenRun: Bool = true // App öffnen!
     
     @Parameter(title: "Listenname")
@@ -217,7 +217,7 @@ struct CreateListIntent: AppIntent {
 @available(iOS 16.0, *)
 struct ShowShoppingListsIntent: AppIntent {
     static var title: LocalizedStringResource = "Einkaufslisten anzeigen"
-    static var description = IntentDescription("Zeigt deine Shoply Einkaufslisten an")
+    static var description = IntentDescription("Zeigt deine Einkaufslisten in Avo an")
     static var openAppWhenRun: Bool = true
     
     func perform() async throws -> some IntentResult & ProvidesDialog {
@@ -259,7 +259,7 @@ struct RecipeQueryQuery: EntityQuery {
 @available(iOS 16.0, *)
 struct SearchRecipesIntent: AppIntent {
     static var title: LocalizedStringResource = "Rezepte suchen"
-    static var description = IntentDescription("Sucht nach Rezepten in Shoply")
+    static var description = IntentDescription("Sucht nach Rezepten in Avo")
     static var openAppWhenRun: Bool = true
     
     @Parameter(title: "Suchbegriff", requestValueDialog: IntentDialog("Wonach möchtest du suchen?"))
@@ -315,7 +315,7 @@ struct SearchRecipeResultView: View {
 @available(iOS 16.0, *)
 struct ShowSavedRecipesIntent: AppIntent {
     static var title: LocalizedStringResource = "Gespeicherte Rezepte anzeigen"
-    static var description = IntentDescription("Zeigt deine gespeicherten Rezepte in Shoply an")
+    static var description = IntentDescription("Zeigt deine gespeicherten Rezepte in Avo an")
     static var openAppWhenRun: Bool = true
     
     @MainActor
@@ -356,7 +356,7 @@ struct SavedRecipesResultView: View {
 @available(iOS 16.0, *)
 struct ShowRecipesIntent: AppIntent {
     static var title: LocalizedStringResource = "Rezepte anzeigen"
-    static var description = IntentDescription("Öffnet die Rezepte-Seite in Shoply")
+    static var description = IntentDescription("Öffnet die Rezepte-Seite in Avo")
     static var openAppWhenRun: Bool = true
     
     func perform() async throws -> some IntentResult & ProvidesDialog {

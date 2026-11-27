@@ -10,9 +10,11 @@ import HealthKit
 /// Nutrient samples inside a food correlation use `<id>.kcal`, `<id>.protein`,
 /// `<id>.carbs`, `<id>.fat`; the workout's energy sample uses `<id>.energy`.
 ///
-/// Reads body mass, height, water, workouts and the date of birth, never the
-/// nutrition other apps wrote (it would be counted twice). Read permission
-/// cannot be queried on iOS: refused reads just return nothing.
+/// Asks to read body mass and workouts only, never the nutrition other apps
+/// wrote (it would be counted twice). `readWater`, `readLatestHeight` and
+/// `readDateOfBirth` stay for the Dart wrapper but have no read permission, so
+/// they return only this app's own samples or nothing. Read permission cannot
+/// be queried on iOS: refused reads just return nothing.
 ///
 /// The system dialog appears only in `requestAuthorization`.
 final class HealthKitChannel: NativeMethodHandler {
@@ -35,10 +37,10 @@ final class HealthKitChannel: NativeMethodHandler {
     energy, protein, carbs, fat, water, bodyMass, activeEnergy, workout,
   ]
 
-  /// No dietary energy or macros here: other apps' food stays out.
-  private static let readTypes: Set<HKObjectType> = [
-    bodyMass, height, water, workout, activeEnergy, HKCharacteristicType(.dateOfBirth),
-  ]
+  /// Only what Dart reads: body mass (`readBodyMass`) and workouts
+  /// (`readWorkouts`, with active energy for the workout's kcal). No dietary
+  /// energy or macros: other apps' food stays out.
+  private static let readTypes: Set<HKObjectType> = [bodyMass, workout, activeEnergy]
 
   private static let millilitre = HKUnit.literUnit(with: .milli)
   private static let kilogram = HKUnit.gramUnit(with: .kilo)

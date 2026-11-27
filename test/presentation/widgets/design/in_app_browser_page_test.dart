@@ -179,7 +179,7 @@ void main() {
       tester,
       InAppBrowserPage(
         title: 'Anleitung',
-        url: Uri.parse('https://shoplyai.app/guide'),
+        url: Uri.parse('https://joinavo.app/faq'),
         loader: _Loader(),
         onOpenExternally: (u) async => opened.add(u),
       ),

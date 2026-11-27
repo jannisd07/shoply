@@ -12,6 +12,7 @@ import 'package:shoply/core/services/shared_preferences_provider.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
+import 'package:shoply/data/services/deep_link_service.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
 import 'package:shoply/data/services/recipe_service.dart';
 import 'package:shoply/presentation/screens/recipes/cooking_mode_screen.dart';
@@ -29,7 +30,7 @@ import 'package:shoply/routes/route_paths.dart';
 
 /// Link that opens a recipe in the app or on the web (Konzept 13 §12.4).
 String recipeShareLink(String recipeId) =>
-    'https://shoplyai.app/recipe/$recipeId';
+    DeepLinkService.getRecipeShareUrl(recipeId);
 
 /// Everything the detail does outside itself. Tests override
 /// [recipeDetailActionsProvider] with a recorder.

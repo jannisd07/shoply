@@ -110,7 +110,7 @@ final settingsExternalActionsProvider = Provider<SettingsExternalActions>(
   (ref) => const DefaultSettingsExternalActions(),
 );
 
-/// The app version as shown in the footer of Hilfe ("1.1.4 (31)"), read once
+/// The app version as shown in the footer of Hilfe ("1.2.0 (32)"), read once
 /// by the profile root; null while unknown.
 final settingsAppVersionProvider = Provider<String?>(
   (ref) => ref.watch(appVersionProvider).valueOrNull,

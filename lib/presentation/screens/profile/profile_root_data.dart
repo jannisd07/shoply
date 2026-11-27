@@ -167,7 +167,7 @@ class ProfileRootData {
   /// The app language in use (`de`, `en`).
   final String languageCode;
 
-  /// "1.1.4 (31)", or null until read.
+  /// "1.2.0 (32)", or null until read.
   final String? version;
 
   final bool offline;
@@ -310,7 +310,8 @@ final profileIdentityProvider = Provider<ProfileIdentity>((ref) {
   );
 });
 
-/// "1.1.4 (31)" from the app bundle, or null.
+/// "1.2.0 (32)" style text, read from the app bundle via `package_info_plus`,
+/// or null.
 final appVersionProvider = FutureProvider<String?>((ref) async {
   try {
     final info = await PackageInfo.fromPlatform();
