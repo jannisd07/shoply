@@ -10,13 +10,20 @@ const int actionItemNameMaxLength = 200;
 /// Longest list name accepted from an action link.
 const int actionListNameMaxLength = 100;
 
-/// Cleans a text from an action link: removes control characters, trims,
-/// cuts to [maxLength] (never in the middle of a surrogate pair). Null when
-/// nothing is left.
+/// Cleans a text from an action link: control characters become spaces,
+/// repeated spaces collapse, invisible direction and zero-width characters
+/// (U+202A-U+202E, U+2066-U+2069, U+200B, U+200E, U+200F, U+FEFF) are removed
+/// (U+200D stays: emoji), trims, cuts to [maxLength] (never in the middle of
+/// a surrogate pair). Null when nothing is left.
 String? sanitizeActionText(String? raw, {required int maxLength}) {
   if (raw == null) return null;
   var text = raw
-      .replaceAll(RegExp(r'[\u0000-\u001F\u007F-\u009F]'), '')
+      .replaceAll(RegExp(r'[\u0000-\u001F\u007F-\u009F]'), ' ')
+      .replaceAll(
+        RegExp(r'[\u202A-\u202E\u2066-\u2069\u200B\u200E\u200F\uFEFF]'),
+        '',
+      )
+      .replaceAll(RegExp(r' {2,}'), ' ')
       .trim();
   if (text.length > maxLength) {
     var end = maxLength;
@@ -177,15 +184,23 @@ class DeepLinkService {
 
   /// Extract the navigation path from a URI
   String? _extractPath(Uri uri) {
+    final path = webPathFor(uri);
+    if (path == null && (uri.scheme == 'https' || uri.scheme == 'http')) {
+      debugPrint('⚠️ [DEEP_LINK] Ignoring link from foreign host: ${uri.host}');
+    }
+    return path;
+  }
+
+  /// The in-app route for [uri], or null: https/http links only from the
+  /// app's own hosts ([AppConfig.isAppHost]), `shoply://` links as before.
+  @visibleForTesting
+  static String? webPathFor(Uri uri) {
     // Handle HTTPS universal links
     if (uri.scheme == 'https' || uri.scheme == 'http') {
-      if (!AppConfig.isAppHost(uri.host)) {
-        debugPrint('⚠️ [DEEP_LINK] Ignoring link from foreign host: ${uri.host}');
-        return null;
-      }
+      if (!AppConfig.isAppHost(uri.host)) return null;
       return _parseWebPath(uri);
     }
-    
+
     // Handle custom scheme (shoply://)
     if (uri.scheme == customScheme) {
       return _parseCustomSchemePath(uri);
@@ -195,7 +210,7 @@ class DeepLinkService {
   }
 
   /// Parse path from web URL (universal/app links)
-  String? _parseWebPath(Uri uri) {
+  static String? _parseWebPath(Uri uri) {
     final segments = uri.pathSegments;
     if (segments.isEmpty) return '/home';
 
@@ -231,7 +246,7 @@ class DeepLinkService {
   }
 
   /// Parse path from custom scheme URL (shoply://)
-  String? _parseCustomSchemePath(Uri uri) {
+  static String? _parseCustomSchemePath(Uri uri) {
     final host = uri.host;
     final segments = uri.pathSegments;
 

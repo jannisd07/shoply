@@ -55,7 +55,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Avo nutzt die Kamera für Fotos von Essen, Rezepten und Einkaufszetteln, für dein Profilbild und zum Scannen von Strichcodes. Beim Scannen speichert Avo keine Bilder.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Avo kann dein Gewicht und deine Workouts (zum Beispiel von der Apple Watch) aus Apple Health lesen, damit du nichts doppelt eintragen musst. Gelesene Werte bleiben auf deinem iPhone.</string>
+	<string>Avo liest im Moment nichts aus Apple Health. Es speichert dort nur, was du in Avo einträgst.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Was du in Avo einträgst, speichert Avo auch in Apple Health: Essen mit Kalorien und Nährwerten, Wasser, Gewicht und Workouts.</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -63,7 +63,13 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Avo wandelt im Sprachmodus deine Stimme direkt auf deinem iPhone in Text um. Der Text wird nur für deine Anfrage an Avo verwendet.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Avo greift auf deine Fotos zu, wenn du ein Bild für dein Profil, ein Rezept oder den Import eines Einkaufszettels aus der Mediathek auswählst.</string>
+	<string>Avo greift auf deine Fotos zu, wenn du ein Bild für dein Profil, ein Rezept, ein Essen oder den Import eines Einkaufszettels aus der Mediathek auswählst.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Avo speichert keine Bilder in deiner Mediathek.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Avo greift nicht auf deine Musik-Mediathek zu.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Avo nutzt deinen Standort nur, während du die App verwendest: für die Postleitzahl der Angebote und um den Markt vorzuschlagen, in dem du gerade bist.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

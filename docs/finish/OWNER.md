@@ -13,15 +13,17 @@ Supabase-Projekt: `rtwzzerhgieyxsijemsd`. Apple-Team: `CTBGYBDPP4`. Bundle-ID: `
 ## 1. Dringend, unabhängig vom Release: Sicherheitslücken auf dem Server (F7-Scan, 27.11.2026)
 
 Beide Lücken gibt es schon heute in Produktion, jeder mit einem Konto kann sie ausnutzen (der anon key steckt in jeder
-App und in `web/list.html`). Behebung baut Paket **F9** (Migration + App-Anpassung), anwenden musst du sie.
+App und in `web/list.html`). Der Scan stuft sie als **Blocker, sobald andere Menschen als ihr beide echte Daten
+eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F10** (Migration + App-Anpassung,
+`docs/finish/PLAN.md`), anwenden musst du sie.
 
 - [ ] **Geteilte Listen:** Jedes Konto kann alle geteilten Listen samt Code lesen, sich selbst als Mitglied (auch als
       `owner`) eintragen und danach Artikel ändern, die Liste übernehmen oder löschen und Pushes an die Mitglieder
       schicken (`list_repository.dart:170-198`, `send-push-notification`).
 - [ ] **Fremde Profile:** `users` ist für andere Konten mit allen Spalten lesbar: E-Mail, Allergien, Ernährung, Alter,
       Größe, Geschlecht, FCM-Token (`list_repository.dart:252` lädt `users(*)`).
-- [ ] Für F9 einmal die heutigen Regeln auslesen (SQL-Editor im Supabase-Dashboard, nur lesen) und das Ergebnis als
-      Datei `docs/finish/pg_policies-2026-11.md` ablegen oder der F9-Sitzung geben:
+- [ ] Für F10 einmal die heutigen Regeln auslesen (SQL-Editor im Supabase-Dashboard, nur lesen) und das Ergebnis als
+      Datei `docs/finish/pg_policies-2026-11.md` ablegen oder der F10-Sitzung geben:
       ```sql
       select tablename, policyname, cmd, roles, qual, with_check
       from pg_policies
@@ -90,7 +92,8 @@ App und in `web/list.html`). Behebung baut Paket **F9** (Migration + App-Anpassu
 ## 5. Build 1.2.0 (32) hochladen
 
 - [ ] Stand holen und vorbereiten (die Pods müssen neu installiert werden, weil das Podfile jetzt Privacy Manifests
-      in `share_plus` und `connectivity_plus` einbettet; ohne das lehnt Apple den Upload ab):
+      in `share_plus` und `connectivity_plus` einbettet, auf diesem Mac auch in `package_info_plus` und `file_picker`;
+      ohne das lehnt Apple den Upload ab):
       ```bash
       cd ~/shoply-main && git pull --rebase origin main
       ```
@@ -107,8 +110,15 @@ App und in `web/list.html`). Behebung baut Paket **F9** (Migration + App-Anpassu
 - [ ] `open ios/Runner.xcworkspace` → links „Runner“ → Targets **Runner** und **ShoppingListWidgetExtension** →
       „Signing & Capabilities“: „Automatically manage signing“ an, Team `CTBGYBDPP4`.
 - [ ] Oben als Ziel „Any iOS Device (arm64)“ wählen → Product → **Archive**.
-- [ ] Im Organizer zuerst **Validate App** (zeigt Fehler wie fehlende Manifeste vor dem Hochladen), dann
-      **Distribute App** → App Store Connect → Upload.
+- [ ] Im Organizer beim Archiv per Rechtsklick **Generate Privacy Report** ansehen (alle Frameworks sollten ein
+      Manifest haben), dann **Validate App**, dann **Distribute App** → App Store Connect → Upload.
+- [ ] Nach dem Upload die Mail von App Store Connect abwarten (meist unter 30 Minuten). Steht darin `ITMS-90683`,
+      `ITMS-91053` oder `ITMS-91061`, den Build nicht verteilen und den Text einer Sitzung geben.
+- [ ] Danach die Dateien zurücksetzen, die Flutter 3.44.8 und Xcode auf diesem Mac verändern (sonst scheitert das
+      nächste `git pull --rebase`):
+      ```bash
+      git checkout -- pubspec.lock ios/Podfile.lock ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      ```
 - [ ] Meldet App Store Connect „Build 32 schon vorhanden“: in `pubspec.yaml` die Zahl nach `+` erhöhen, den
       `--config-only`-Befehl wiederholen, neu archivieren.
 - Alternative ohne Xcode-Klicks: die sechs GitHub-Secrets anlegen und den Workflow „iOS TestFlight Deploy“ von Hand
@@ -120,11 +130,16 @@ App und in `web/list.html`). Behebung baut Paket **F9** (Migration + App-Anpassu
       nicht (die App erklärt „nur Standard-Verschlüsselung“).
 - [ ] TestFlight → Testinformationen: kurze Beschreibung, Feedback-E-Mail, Datenschutz-URL
       `https://joinavo.app/privacy`.
+- [ ] **Vorher entscheiden:** Mama erst nach Paket F10 (Migration aus §1 angewendet) starten lassen, oder bewusst
+      vorher. Bis F10 kann jedes Avo-Konto ihr Profil mit E-Mail, Allergien, Alter und Größe lesen und ihre geteilten
+      Listen übernehmen; solange sie keine Liste teilt und nur ihr beide Konten habt, ist das Risiko klein.
 - [ ] Mama als Testerin, **Weg A (sofort, ohne Prüfung durch Apple):** App Store Connect → Benutzer und Zugriff → „+“ →
       Mama mit Rolle „Marketing“ einladen; nach ihrer Bestätigung TestFlight → Interne Tests → Gruppe → Tester
       hinzufügen. **Weg B (ohne App-Store-Connect-Zugang):** TestFlight → Externe Tests → neue Gruppe → Mama per E-Mail;
       die erste Version geht in die Beta-Prüfung (meist 1–2 Tage) und braucht unter „Informationen zur Beta-App-Prüfung“
-      ein Demo-Konto für Apple.
+      ein Demo-Konto für Apple. Apples Prüfer bekommen keinen Mail-Code, deshalb ein Konto mit Passwort anlegen:
+      Supabase-Dashboard → Authentication → Users → „Add user“ → E-Mail und Passwort, „Auto Confirm User“ an; in der
+      App meldet man sich damit über „Mit Passwort anmelden“ an. Zugangsdaten nur in App Store Connect eintragen.
 - [ ] Auf Mamas iPhone: App „TestFlight“ aus dem App Store laden, Einladung öffnen, „Avo“ installieren, anmelden.
 - Hinweis: Liste per Link teilen geht erst nach Paket F2 (Route `/join` fehlt), Konto löschen erst nach F9.
 
@@ -134,7 +149,9 @@ App und in `web/list.html`). Behebung baut Paket **F9** (Migration + App-Anpassu
       Anleitung, Teilen-Links und die Support-Adresse dort liefen ins Leere. Ab 1.2.0 nutzt die App nur noch
       `joinavo.app` (AGB `/terms`, Hilfe `/faq`, Rezept- und Listen-Links) und `contact@joinavo.app` aus dem Impressum
       als Support-Adresse; alte `shoplyai.app`-Links nimmt sie weiter an. Entscheiden: Domain zurückholen oder
-      aufgeben. Andere Support-Adresse gewünscht: in `lib/core/constants/legal_links.dart` ändern lassen.
+      aufgeben. Bei „aufgeben“ eine Sitzung `applinks:shoplyai.app`/`www.shoplyai.app` aus den Entitlements und die
+      beiden Hosts aus `AppConfig.acceptedHosts` entfernen lassen (wer die Domain dann hat, könnte sonst Links in die
+      App leiten). Andere Support-Adresse gewünscht: in `lib/core/constants/legal_links.dart` ändern lassen.
 - [ ] Wenn F2 die Route `/join/<CODE>` baut: in der AASA-Datei von joinavo.app
       (`/.well-known/apple-app-site-association`, Repo der Landingpage) unter `components` ergänzen:
       `{"/": "/join/*", "comment": "Join a shared list by code"}`. Heute stehen dort `/recipe/*`, `/list/*`, `/invite/*`,
@@ -151,8 +168,8 @@ App und in `web/list.html`). Behebung baut Paket **F9** (Migration + App-Anpassu
       - Anmeldung mit **Apple und Google** (nicht Facebook/X); **keine** Telefonnummern.
       - **Kaufverlauf wird gespeichert** (Einkäufe mit Preisen, Kostenaufteilung, Abo-Status).
       - **Keine Werbung, kein Remarketing, kein Tracking** (passt sonst nicht zum Privacy Manifest).
-      - Gesundheit: Tagebuch (Essen, Gewicht, Wasser, Workouts, Ziele, Allergien) liegt in Supabase; Werte aus Apple
-        Health bleiben auf dem iPhone; Avo schreibt Einträge in Apple Health; keine Nutzung für Werbung.
+      - Gesundheit: Tagebuch (Essen, Gewicht, Wasser, Workouts, Ziele, Allergien) liegt in Supabase; Avo schreibt
+        Einträge in Apple Health und liest dort nichts; keine Nutzung für Werbung.
       - Standort nur „beim Verwenden“, Postleitzahl bleibt auf dem Gerät.
       - Fotos: Profil- und Rezeptbilder sind über Links öffentlich, Essensfotos privat, Einkaufszettel nur zum Auslesen.
       - Sprache: Audio bleibt auf dem iPhone, nur der Text geht raus.
@@ -164,7 +181,7 @@ App und in `web/list.html`). Behebung baut Paket **F9** (Migration + App-Anpassu
 - [ ] **Konto löschen:** Die App ruft die Edge Function `delete-account` auf, die es weder im Repo noch in Supabase gibt
       (geprüft 27.11.2026). Apple verlangt Kontolöschung in der App (Richtlinie 5.1.1(v)). Paket F9 schreibt sie, du
       deployst sie danach mit `supabase functions deploy delete-account --project-ref rtwzzerhgieyxsijemsd`.
-- [ ] F9-Migration (Listen- und Profil-Rechte) nach Test auf einem Supabase-Branch anwenden.
+- [ ] F10-Migration (Listen- und Profil-Rechte) nach Test auf einem Supabase-Branch anwenden.
 - [ ] Abo-Belege serverseitig prüfen (OPEN-ISSUES §2); heute kann sich ein Konto selbst auf Pro setzen.
 - [ ] App Store Connect → App → **App-Datenschutz** ausfüllen. Erste Frage „Daten erheben?“: Ja. Tracking: **Nein**.
       Ankreuzen (alle „nicht für Tracking“):
@@ -183,11 +200,11 @@ App und in `web/list.html`). Behebung baut Paket **F9** (Migration + App-Anpassu
       | [ ] | Käufe → Kaufverlauf | ja | App-Funktionalität, Produktpersonalisierung, Analysen |
       | [ ] | Nutzungsdaten → Produktinteraktion | ja | App-Funktionalität, Analysen |
       | [ ] | Diagnose → Andere Diagnosedaten | nein | App-Funktionalität, Analysen |
-      | [ ] | Andere Daten → Andere Datentypen (Alter, Geschlecht) | ja | App-Funktionalität |
+      | [ ] | Andere Daten → Andere Datentypen (Alter, Geschlecht; Metadaten von Firebase Messaging) | ja | App-Funktionalität, Analysen |
 
       Grenzfälle (deine Entscheidung, strengere Auslegung): Telefonnummer und „Andere Nutzungsdaten“ (stehen nur im
       Manifest des Google-Anmelde-SDK), „Genauer Standort“ (Koordinaten an Overpass, nur in Echtzeit), „Andere
-      Finanzinformationen“ (Kostenaufteilung). Herleitung mit Belegen: F7-Ergebnis in `docs/finish/PLAN.md`.
+      Finanzinformationen“ (Kostenaufteilung). Herleitung mit Belegen: [`app-datenschutz.md`](app-datenschutz.md).
 - [ ] App-Informationen: Datenschutz-URL `https://joinavo.app/privacy`, Support-URL `https://joinavo.app/faq`,
       Kategorie (z. B. „Essen und Trinken“), Altersfreigabe-Fragebogen.
 - [ ] Abos an die Version 1.2.0 anhängen; in die App-Beschreibung einen Link zu den Nutzungsbedingungen
@@ -195,7 +212,7 @@ App und in `web/list.html`). Behebung baut Paket **F9** (Migration + App-Anpassu
 - [ ] Screenshots für 6,9 Zoll (iPhone 17 Pro Max). Die App ist heute auch für iPad freigegeben
       (`TARGETED_DEVICE_FAMILY = 1,2`): entweder iPad-Screenshots (13 Zoll) liefern und auf dem iPad testen, oder
       entscheiden „nur iPhone“ (dann ändert eine Sitzung das Projekt).
-- [ ] Notizen für die App-Prüfung: Demo-Konto; Apple Health nur für Kalorien und Gewicht, nie für Werbung; KI über
-      Anthropic.
+- [ ] Notizen für die App-Prüfung: Demo-Konto; Apple Health: Avo schreibt nur Essen, Wasser, Gewicht und Workouts
+      hinein und liest nichts, nie für Werbung; KI über Anthropic.
 - [ ] Rechtlich prüfen lassen: Angebote kommen über eine inoffizielle Schnittstelle von marktguru
       (`offer_price_service.dart:10-17`).

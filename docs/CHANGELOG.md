@@ -13,7 +13,7 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
   `applinks:joinavo.app` in den Entitlements, alte Links gehen weiter.
 - Sicherheits-Scan: in Release keine Logs mehr (`debugPrint` stumm), Aktionslinks gekürzt und geprüft, Rezept-Quellen nur
   `https`. Server-Lücken (Listen- und Profil-Rechte, `delete-account` fehlt) stehen in `docs/finish/OWNER.md` und als
-  Paket F9.
+  Pakete F9 und F10.
 - `docs/finish/OWNER.md`: abhakbare Liste für Supabase, Firebase, Xcode, App Store Connect und TestFlight.
 
 ## 2026-11-09: Avo-Fehlersuche, Funde aus S6, Pro nach Variante B (Teil B, BS6)

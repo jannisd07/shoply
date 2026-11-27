@@ -1,7 +1,10 @@
 "NSCameraUsageDescription" = "Avo uses the camera for photos of meals, recipes and shopping lists, for your profile picture and for scanning barcodes. Avo does not save any images when scanning.";
 "NSMicrophoneUsageDescription" = "Avo uses the microphone only in voice mode, while you are talking to Avo.";
 "NSSpeechRecognitionUsageDescription" = "In voice mode, Avo turns your speech into text right on your iPhone. The text is only used for your request to Avo.";
-"NSHealthShareUsageDescription" = "Avo can read your weight and your workouts (for example from Apple Watch) from Apple Health so you don't have to enter them twice. Values it reads stay on your iPhone.";
+"NSHealthShareUsageDescription" = "Avo does not read anything from Apple Health right now. It only saves what you log in Avo.";
 "NSHealthUpdateUsageDescription" = "What you log in Avo is also saved to Apple Health: meals with calories and nutrients, water, weight and workouts.";
 "NSLocationWhenInUseUsageDescription" = "Avo uses your location to find your postal code for offers and to suggest the store you are currently in.";
-"NSPhotoLibraryUsageDescription" = "Avo accesses your photos when you pick an image from your library for your profile, a recipe or to import a shopping list.";
+"NSPhotoLibraryUsageDescription" = "Avo accesses your photos when you pick an image from your library for your profile, a recipe, a meal or to import a shopping list.";
+"NSPhotoLibraryAddUsageDescription" = "Avo does not save any images to your photo library.";
+"NSAppleMusicUsageDescription" = "Avo does not access your music library.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Avo uses your location only while you are using the app: to find your postal code for offers and to suggest the store you are in.";

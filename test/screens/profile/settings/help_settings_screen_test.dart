@@ -145,7 +145,7 @@ void main() {
       overrides: settingsOverrides(web: web),
       height: 1600,
     );
-    await tester.tap(find.text('Guide'));
+    await tester.tap(find.text('FAQ'));
     await tester.pumpAndSettle();
     expect(find.byType(InAppBrowserPage), findsOneWidget);
     expect(find.text('So nutzt du Avo'), findsOneWidget);

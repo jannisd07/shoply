@@ -67,9 +67,10 @@ String shareInviteText(
   BuildContext context, {
   required String listName,
   required String code,
-  String? link,
 }) {
-  final url = link ?? AppConfig.generateShareLink(code);
+  // Always built from the code: a stored `share_link` of an older list may
+  // still point to the former domain.
+  final url = AppConfig.generateShareLink(code);
   return '${context.tr('list_ov_invite_message', params: {'name': listName, 'app': AppBrand.name})}'
       '\n$url\n\n'
       '${context.tr('list_ov_invite_code', params: {'code': code})}';
@@ -177,7 +178,6 @@ class _ShareListScreenState extends ConsumerState<ShareListScreen> {
       context,
       listName: name,
       code: code,
-      link: _freshCode == null ? list?.shareLink : null,
     );
     final box = anchor.findRenderObject() as RenderBox?;
     final origin = box != null && box.hasSize

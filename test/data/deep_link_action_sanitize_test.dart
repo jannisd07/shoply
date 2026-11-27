@@ -11,12 +11,26 @@ void main() {
       expect(sanitizeActionText('', maxLength: 200), isNull);
       expect(sanitizeActionText('   \n\t ', maxLength: 200), isNull);
     });
-    test('control characters are removed', () {
+    test('control characters become spaces, repeated spaces collapse', () {
       expect(
         sanitizeActionText('Mi\u0000l\u0007c\nh\u007F', maxLength: 200),
+        'Mi l c h',
+      );
+      expect(sanitizeActionText('Milch\nBrot', maxLength: 200), 'Milch Brot');
+      expect(sanitizeActionText('a  \r\n  b', maxLength: 200), 'a b');
+      expect(sanitizeActionText('\u0001\u0002', maxLength: 200), isNull);
+    });
+    test('direction and zero-width characters are removed, ZWJ stays', () {
+      expect(
+        sanitizeActionText(
+          'Mi\u202Elch\u2066\u2069\u200B\u200E\u200F\uFEFF',
+          maxLength: 200,
+        ),
         'Milch',
       );
-      expect(sanitizeActionText('\u0001\u0002', maxLength: 200), isNull);
+      expect(sanitizeActionText('\u202A\u202B\u200B', maxLength: 200), isNull);
+      const family = '\u{1F468}\u200D\u{1F469}';
+      expect(sanitizeActionText(family, maxLength: 200), family);
     });
     test('too long is cut', () {
       expect(sanitizeActionText('a' * 500, maxLength: 200)!.length, 200);
@@ -37,11 +51,42 @@ void main() {
     });
     test('invalid values -> null', () {
       for (final v in [
-        null, '', 'abc', 'NaN', 'Infinity', '-Infinity', '0', '-1', '1000',
+        null,
+        '',
+        'abc',
+        'NaN',
+        'Infinity',
+        '-Infinity',
+        '0',
+        '-1',
+        '1000',
         '1e999',
       ]) {
         expect(sanitizeActionQuantity(v), isNull, reason: '$v');
       }
+    });
+  });
+
+  group('DeepLinkService.webPathFor', () {
+    String? path(String url) => DeepLinkService.webPathFor(Uri.parse(url));
+
+    test('the app hosts, also www and the former domain', () {
+      expect(path('https://joinavo.app/recipe/1'), '/recipe/1');
+      expect(path('https://www.joinavo.app/list/2'), '/list/2');
+      expect(path('https://shoplyai.app/recipe/3'), '/recipe/3');
+    });
+    test('foreign hosts are rejected', () {
+      expect(path('https://evil.com/recipe/1'), isNull);
+      expect(path('https://joinavo.app.evil.com/x'), isNull);
+      expect(path('https://joinavo.app@evil.com/x'), isNull);
+    });
+    test('custom scheme paths as before', () {
+      expect(path('shoply://recipe/42'), '/recipe/42');
+      expect(path('shoply://list/7'), '/list/7');
+      expect(path('shoply://recipes'), isNotNull);
+    });
+    test('other schemes are ignored', () {
+      expect(path('ftp://joinavo.app/recipe/1'), isNull);
     });
   });
 }

@@ -9,7 +9,7 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 - **Sicherheitslücken in den Tabellenrechten (F7-Scan, 27.11.2026).** Jedes Konto kann alle geteilten Listen samt
   Code lesen und sich per direktem Insert in `list_members` (auch als `owner`) eintragen; `users` ist für fremde Konten
   mit allen Spalten lesbar (E-Mail, Allergien, Alter, Größe, FCM-Token). Belege und Abfrage der heutigen Regeln in
-  `docs/finish/OWNER.md` §1; Migration und App-Anpassung baut Paket F9 (`docs/finish/PLAN.md`).
+  `docs/finish/OWNER.md` §1; Migration und App-Anpassung baut Paket F10 (`docs/finish/PLAN.md`).
 - **Konto löschen geht nicht:** Die App ruft die Edge Function `delete-account` auf, die weder im Repo noch in Supabase
   existiert (geprüft 27.11.2026). Apple-Pflicht vor dem App Store; Paket F9.
 - **`shoplyai.app` ist geparkt** (Werbeseite eines Domain-Parkers). Die App nutzt ab 1.2.0 `joinavo.app`; Domain
