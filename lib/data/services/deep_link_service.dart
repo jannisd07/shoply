@@ -2,6 +2,48 @@ import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shoply/core/constants/app_config.dart';
+
+/// Longest item name accepted from an action link (Siri/Shortcuts).
+const int actionItemNameMaxLength = 200;
+
+/// Longest list name accepted from an action link.
+const int actionListNameMaxLength = 100;
+
+/// Cleans a text from an action link: control characters become spaces,
+/// repeated spaces collapse, invisible direction and zero-width characters
+/// (U+202A-U+202E, U+2066-U+2069, U+200B, U+200E, U+200F, U+FEFF) are removed
+/// (U+200D stays: emoji), trims, cuts to [maxLength] (never in the middle of
+/// a surrogate pair). Null when nothing is left.
+String? sanitizeActionText(String? raw, {required int maxLength}) {
+  if (raw == null) return null;
+  var text = raw
+      .replaceAll(RegExp(r'[\u0000-\u001F\u007F-\u009F]'), ' ')
+      .replaceAll(
+        RegExp(r'[\u202A-\u202E\u2066-\u2069\u200B\u200E\u200F\uFEFF]'),
+        '',
+      )
+      .replaceAll(RegExp(r' {2,}'), ' ')
+      .trim();
+  if (text.length > maxLength) {
+    var end = maxLength;
+    final last = text.codeUnitAt(end - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) end -= 1;
+    text = text.substring(0, end).trim();
+  }
+  return text.isEmpty ? null : text;
+}
+
+/// A quantity from an action link, or null (= default 1) unless it is finite
+/// and 0 < x <= 999. `double.tryParse` also accepts NaN and Infinity.
+double? sanitizeActionQuantity(String? raw) {
+  if (raw == null) return null;
+  final value = double.tryParse(raw.trim());
+  if (value == null || !value.isFinite || value <= 0 || value > 999) {
+    return null;
+  }
+  return value;
+}
 
 /// Service for handling deep links and universal/app links
 /// Supports both custom scheme (shoply://) and HTTPS universal links
@@ -10,7 +52,7 @@ class DeepLinkService {
   DeepLinkService._();
 
   // Domain for universal links
-  static const String webDomain = 'shoplyai.app';
+  static const String webDomain = AppConfig.webHost;
   static const String webScheme = 'https';
   
   // Custom URL scheme for fallback
@@ -65,13 +107,13 @@ class DeepLinkService {
     if (link == _lastLink &&
         _lastLinkAt != null &&
         now.difference(_lastLinkAt!) < _duplicateWindow) {
-      debugPrint('⚠️ [DEEP_LINK] Ignoring duplicate link: $link');
+      debugPrint('⚠️ [DEEP_LINK] Ignoring duplicate link (${_describe(uri)})');
       return;
     }
     _lastLink = link;
     _lastLinkAt = now;
 
-    debugPrint('🔗 [DEEP_LINK] Received link: $uri');
+    debugPrint('🔗 [DEEP_LINK] Received link: ${_describe(uri)}');
 
     // Action-type links (Siri/Shortcuts) perform a data mutation instead of a
     // plain navigation — handle them before the path-based routing below.
@@ -80,7 +122,7 @@ class DeepLinkService {
     // Handle different link types
     final path = _extractPath(uri);
     if (path != null) {
-      debugPrint('🔗 [DEEP_LINK] Navigating to: $path');
+      debugPrint('🔗 [DEEP_LINK] Navigating (${_describe(uri)})');
       _router!.go(path);
     }
   }
@@ -91,13 +133,21 @@ class DeepLinkService {
   bool _handleActionLink(Uri uri) {
     switch (uri.host) {
       case 'add-item':
-        final name = uri.queryParameters['name'];
-        final list = uri.queryParameters['list'];
-        if (name == null || name.isEmpty || list == null || list.isEmpty) {
-          debugPrint('⚠️ [DEEP_LINK] add-item missing name/list: $uri');
+        final name = sanitizeActionText(
+          uri.queryParameters['name'],
+          maxLength: actionItemNameMaxLength,
+        );
+        final list = sanitizeActionText(
+          uri.queryParameters['list'],
+          maxLength: actionListNameMaxLength,
+        );
+        if (name == null || list == null) {
+          debugPrint('⚠️ [DEEP_LINK] add-item missing or empty name/list');
           return true;
         }
-        final quantity = double.tryParse(uri.queryParameters['quantity'] ?? '');
+        final quantity = sanitizeActionQuantity(
+          uri.queryParameters['quantity'],
+        );
         final handler = onAddItemRequested;
         if (handler == null) {
           debugPrint('⚠️ [DEEP_LINK] add-item received before app was ready');
@@ -107,9 +157,12 @@ class DeepLinkService {
         return true;
 
       case 'create-list':
-        final name = uri.queryParameters['name'];
-        if (name == null || name.isEmpty) {
-          debugPrint('⚠️ [DEEP_LINK] create-list missing name: $uri');
+        final name = sanitizeActionText(
+          uri.queryParameters['name'],
+          maxLength: actionListNameMaxLength,
+        );
+        if (name == null) {
+          debugPrint('⚠️ [DEEP_LINK] create-list missing or empty name');
           return true;
         }
         final handler = onCreateListRequested;
@@ -125,13 +178,29 @@ class DeepLinkService {
     }
   }
 
+  /// Log-safe description of a link: scheme and host only, never the path,
+  /// query (names, `?code=` invite codes) or fragment.
+  static String _describe(Uri uri) => '${uri.scheme}://${uri.host}';
+
   /// Extract the navigation path from a URI
   String? _extractPath(Uri uri) {
+    final path = webPathFor(uri);
+    if (path == null && (uri.scheme == 'https' || uri.scheme == 'http')) {
+      debugPrint('⚠️ [DEEP_LINK] Ignoring link from foreign host: ${uri.host}');
+    }
+    return path;
+  }
+
+  /// The in-app route for [uri], or null: https/http links only from the
+  /// app's own hosts ([AppConfig.isAppHost]), `shoply://` links as before.
+  @visibleForTesting
+  static String? webPathFor(Uri uri) {
     // Handle HTTPS universal links
     if (uri.scheme == 'https' || uri.scheme == 'http') {
+      if (!AppConfig.isAppHost(uri.host)) return null;
       return _parseWebPath(uri);
     }
-    
+
     // Handle custom scheme (shoply://)
     if (uri.scheme == customScheme) {
       return _parseCustomSchemePath(uri);
@@ -141,7 +210,7 @@ class DeepLinkService {
   }
 
   /// Parse path from web URL (universal/app links)
-  String? _parseWebPath(Uri uri) {
+  static String? _parseWebPath(Uri uri) {
     final segments = uri.pathSegments;
     if (segments.isEmpty) return '/home';
 
@@ -177,7 +246,7 @@ class DeepLinkService {
   }
 
   /// Parse path from custom scheme URL (shoply://)
-  String? _parseCustomSchemePath(Uri uri) {
+  static String? _parseCustomSchemePath(Uri uri) {
     final host = uri.host;
     final segments = uri.pathSegments;
 

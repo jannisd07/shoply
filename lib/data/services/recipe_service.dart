@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:shoply/data/models/recipe.dart';
+import 'package:shoply/data/services/deep_link_service.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
 import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/recipe_auto_labeler.dart';
@@ -440,7 +441,7 @@ class RecipeService {
 
   /// Get share text with recipe details
   String getShareText(Recipe recipe) {
-    final webLink = 'https://shoplyai.app/recipe/${recipe.id}';
+    final webLink = DeepLinkService.getRecipeShareUrl(recipe.id);
     return '🍳 Check out this recipe: ${recipe.name}\n\n'
         '⏱ Ready in ${recipe.totalTimeMinutes} min\n'
         '⭐ ${recipe.averageRating.toStringAsFixed(1)} rating\n\n'

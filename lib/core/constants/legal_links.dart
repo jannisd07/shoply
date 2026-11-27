@@ -5,7 +5,7 @@ class LegalLinks {
 
   static const String privacy = 'https://joinavo.app/privacy';
   static const String imprint = 'https://joinavo.app/impressum';
-  static const String terms = 'https://shoplyai.app/terms';
-  static const String userGuide = 'https://shoplyai.app/guide';
-  static const String supportEmail = 'support@shoplyai.app';
+  static const String terms = 'https://joinavo.app/terms';
+  static const String userGuide = 'https://joinavo.app/faq';
+  static const String supportEmail = 'contact@joinavo.app';
 }

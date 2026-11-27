@@ -539,12 +539,15 @@ class RecipeSourceFooter extends StatelessWidget {
     super.key,
     required this.source,
     this.license,
-    required this.onOpen,
+    this.onOpen,
   });
 
   final String source;
   final String? license;
-  final VoidCallback onOpen;
+
+  /// Null when the source link is not safe to open: the line stays, but is
+  /// not tappable.
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -558,12 +561,12 @@ class RecipeSourceFooter extends StatelessWidget {
       color: colors.secondaryLabel,
     );
     return Semantics(
-      link: true,
+      link: onOpen != null,
       label: [
         context.tr('recipe_detail_source_footer', params: {'source': source}),
         ?license,
       ].join(', '),
-      hint: context.tr('recipe_detail_source_open'),
+      hint: onOpen != null ? context.tr('recipe_detail_source_open') : null,
       excludeSemantics: true,
       onTap: onOpen,
       child: GestureDetector(

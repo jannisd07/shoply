@@ -2,10 +2,18 @@
 
 Dinge, die Claude nicht selbst erledigen kann oder darf: Backend-Änderungen, Deploys, Secrets und
 Produktentscheidungen. Erledigtes **löschen**, Neues oben in der passenden Gruppe eintragen.
-Stand: 2026-11-08.
+Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md`.
 
 ## 1. Dringend: Dinge, die gerade kaputt sind
 
+- **Sicherheitslücken in den Tabellenrechten (F7-Scan, 27.11.2026).** Jedes Konto kann alle geteilten Listen samt
+  Code lesen und sich per direktem Insert in `list_members` (auch als `owner`) eintragen; `users` ist für fremde Konten
+  mit allen Spalten lesbar (E-Mail, Allergien, Alter, Größe, FCM-Token). Belege und Abfrage der heutigen Regeln in
+  `docs/finish/OWNER.md` §1; Migration und App-Anpassung baut Paket F10 (`docs/finish/PLAN.md`).
+- **Konto löschen geht nicht:** Die App ruft die Edge Function `delete-account` auf, die weder im Repo noch in Supabase
+  existiert (geprüft 27.11.2026). Apple-Pflicht vor dem App Store; Paket F9.
+- **`shoplyai.app` ist geparkt** (Werbeseite eines Domain-Parkers). Die App nutzt ab 1.2.0 `joinavo.app`; Domain
+  zurückholen oder aufgeben, AASA von joinavo.app braucht später `/join/*` (OWNER.md §7).
 - **Avo antwortet nicht: Secret `ANTHROPIC_API_KEY` fehlt in Supabase (BS6, 09.11.2026).** `supabase secrets list`
   zeigt es nicht; jede KI-Anfrage endet mit `502 provider_error` (Log `avo_chat … unexpected error`). Owner:
   `supabase secrets set ANTHROPIC_API_KEY=<Schlüssel aus der Claude Console> --project-ref rtwzzerhgieyxsijemsd`.
@@ -116,15 +124,12 @@ Stand: 2026-11-08.
 | Push-Erlaubnis | Wird beim ersten Start gefragt. Lieber im Onboarding oder beim ersten Teilen fragen? |
 | "Verlauf löschen" | Soll das auch die Kaufstatistik (Grundlage der Empfehlungen) löschen? |
 | Mehrere Geräte | Nur das zuletzt benutzte Gerät bekommt Pushes (`users.fcm_token`). Auf `user_devices` umstellen? |
-| Rechtliche Links | Datenschutz/Impressum auf joinavo.app, AGB/Support noch shoplyai.app (`core/constants/legal_links.dart`). Hat joinavo.app AGB? |
-| Versionsanzeige | Profil/Hilfe zeigen fest "1.0.0". `package_info_plus` direkt einbinden (ist schon transitiv da)? |
 | `macos/`, `web/` | Behalten? `web/` enthält die Deep-Link-Seite und die AASA-Datei. |
 | Eigener Markt pro Liste | „Markt wählen“ bietet „„Bio Kaiser“ als eigenen Markt verwenden“ nur ohne Liste an: `list_store_assignments_b.chain_id` nimmt nur Ketten-IDs. Für eigene Märkte eine Spalte (z. B. `custom_name`) per Migration ergänzen? |
 | Angebots-Einstellungen pro Konto | Die fünf Schalter aus „Preise & Angebote“, Lieblingsmärkte, „Markt automatisch erkennen“, „Diese Woche ausblenden“, „Nicht dieses Angebot“, „Nicht interessiert“ und ausgeblendete Listen liegen pro Konto, aber nur auf diesem Gerät (ein zweites Gerät kennt sie nicht). Migration `user_offer_prefs` (angebote.md Owner-Frage 14) freigeben? |
 | Region pro Gerät statt pro Konto | Postleitzahl, Ort, „Standort verwenden“ und „Region entfernen“ gelten für das Gerät (`offers_zip_manual`, `offers_zip_code_v2`, `offers_region_removed_v1`), nicht für das Konto: Ein zweites Konto auf dem Gerät nutzt die Region des ersten, und „Region entfernen“ wirkt für beide. Die Spec sieht das Konto vor (angebote.md S11, „Speicherort Konto (L4)“). Mit `user_offer_prefs` ins Konto verschieben? |
 | PLZ-Tabelle (Ort zur Postleitzahl) | Ohne Tabelle zeigt „Region“ für eine getippte PLZ nur „PLZ 79098“ (den Ort gibt es nur über den Standort), und „Diese Postleitzahl kennen wir nicht.“ prüft nur Zone 00 und 99999. Quelle und Lizenz einer offenen PLZ-Liste wählen (angebote.md Owner-Frage 11, Lücke L10)? |
 | Angebote für Listen ohne Markt | Laut Spec zeigen Listen ohne festen Markt die Angebote der Lieblingsmärkte in deren Reihenfolge (K12-03, Owner-Frage 7). Die Daten dafür (Abgleich über mehrere Märkte pro Artikel) sind noch nicht gebaut: solche Listen zeigen keine Angebote (die Wochenseite nennt dann Zeilen „Markt für {Liste} wählen, um Angebote zu sehen“ statt „nichts im Angebot“; die Lieblingsmärkte-Regel selbst bleibt offen), und „Lieblingsmärkte“ sagt deshalb nur „Diese Märkte stehen oben, wenn du für eine Liste einen Markt wählst.“ Als Nächstes bauen? |
-| Standort-Abfrage | Text in `Info.plist` (`NSLocationWhenInUseUsageDescription`) wie in angebote.md Owner-Frage 10 setzen: „Avo nutzt deinen Standort, um deine Postleitzahl für Angebote zu finden und den Markt vorzuschlagen, in dem du gerade bist.“ |
 | Essensfotos und Anthropic | S3/S4/S5 sagen „Das Foto wird nur für die Schätzung verwendet und privat gespeichert.“ Passt das zur Aufbewahrung bei der Claude-API (kalorien.md §7.3)? Sonst den Satz anpassen lassen. |
 | „Alle Essensfotos löschen“ | Fotos eines gelöschten Eintrags werden jetzt gelöscht. Ein Knopf für alle Essensfotos kommt erst mit S23 (Einstellungen „Kalorien & Gesundheit“); bis dahin verspricht kein Text diese Einstellung. |
 | Avo: Menge der Essens-Schätzung | Avos Schätzungskarte kennt nur ganze Portionen (Stepper 1–10). B6's Mengen-Eingabe (Vollbild) ist jetzt auf main. So lassen oder „Menge“ auf B6's Seite öffnen lassen? |

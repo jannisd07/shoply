@@ -156,7 +156,7 @@ class SupabaseService {
           throw TimeoutException('Google Sign In timeout', const Duration(seconds: 60));
         },
       );
-      debugPrint('🔵 [GOOGLE] signIn() returned: ${googleUser?.email ?? "null (cancelled)"}');
+      debugPrint('🔵 [GOOGLE] signIn() returned: ${googleUser != null ? "account chosen" : "cancelled"}');
 
       if (googleUser == null) {
         // User cancelled the sign-in

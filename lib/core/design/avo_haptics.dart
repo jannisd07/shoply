@@ -25,8 +25,8 @@ abstract final class AvoHaptics {
   static Future<void> error() =>
       _notification('error', HapticFeedback.heavyImpact);
 
-  /// Uses `UINotificationFeedbackGenerator` on iOS (native channel in
-  /// LiquidGlassViewFactory.swift); falls back to an impact elsewhere or
+  /// Uses `UINotificationFeedbackGenerator` on iOS (native channel
+  /// ios/Runner/NativeChannels/HapticsChannel.swift); falls back to an impact elsewhere or
   /// until the channel is registered.
   static Future<void> _notification(
     String type,

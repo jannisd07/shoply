@@ -14,6 +14,20 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
   von“ eine Zeile mit Unterzeile. „Andere Liste wählen“ öffnet bei großer Schrift wieder.
 - Monatskarte und Home auf `AvoBarChart` und `numberXL`; „Wieder auf die Liste“ über `addItemsSkippingOpen`.
 
+## 2026-11-27: Release-Vorbereitung TestFlight 1.2.0 (32) (Fertig-Phase, F7)
+
+- Version 1.2.0+32. Berechtigungstexte gegen den Code geprüft und auf Deutsch, englisch über `InfoPlist.strings`;
+  ungenutzte Schlüssel (Tracking, Intents, Dynamic Links, Fotos speichern) entfernt, iPhone nur Hochformat,
+  Systemdialoge auf Deutsch (`CFBundleLocalizations`). HealthKit fragt nur noch Gewicht, Workouts und aktive Energie an.
+- Vollständige Privacy Manifests für App und Widget, Manifeste für `share_plus`, `connectivity_plus`,
+  `package_info_plus`, `file_picker` per Podfile-Hook; die wirkungslose Build-Phase „Add Privacy Manifests“ ist weg.
+- `shoplyai.app` ist geparkt: AGB, Hilfe, Support-Adresse, Rezept- und Teilen-Links zeigen auf `joinavo.app`,
+  `applinks:joinavo.app` in den Entitlements, alte Links gehen weiter.
+- Sicherheits-Scan: in Release keine Logs mehr (`debugPrint` stumm), Aktionslinks gekürzt und geprüft, Rezept-Quellen nur
+  `https`. Server-Lücken (Listen- und Profil-Rechte, `delete-account` fehlt) stehen in `docs/finish/OWNER.md` und als
+  Pakete F9 und F10.
+- `docs/finish/OWNER.md`: abhakbare Liste für Supabase, Firebase, Xcode, App Store Connect und TestFlight.
+
 ## 2026-11-09: Avo-Fehlersuche, Funde aus S6, Pro nach Variante B (Teil B, BS6)
 
 - Ursache „Avo ist nicht erreichbar“: das Supabase-Secret `ANTHROPIC_API_KEY` fehlt (OPEN-ISSUES 1.); `ai` meldet das

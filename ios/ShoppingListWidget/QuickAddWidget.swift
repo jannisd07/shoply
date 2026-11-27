@@ -209,7 +209,7 @@ struct QuickAddProvider: AppIntentTimelineProvider {
             date: Date(),
             items: loadRecentItems(),
             listId: targetList?.id ?? "",
-            listName: targetList?.name ?? "Shoply"
+            listName: targetList?.name ?? "Einkaufsliste"
         )
     }
 }

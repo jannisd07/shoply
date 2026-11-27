@@ -21,11 +21,13 @@ ShoppingListModel _list({
   String owner = 'u1',
   String? code,
   String name = 'Wocheneinkauf',
+  String? shareLink,
 }) => ShoppingListModel(
   id: id,
   name: name,
   ownerId: owner,
   shareCode: code,
+  shareLink: shareLink,
   isShared: code != null,
   createdAt: DateTime(2026, 10, 12),
   updatedAt: DateTime(2026, 11, 7),
@@ -126,6 +128,27 @@ void main() {
       expect(calls.texts.single, contains('/join/AB3X9K'));
       expect(calls.texts.single, contains('code AB3X9K'));
       expect(calls.texts.single, isNot(contains('🛒')));
+    });
+
+    testWidgets('an old stored link is not used, the link comes from the code', (
+      tester,
+    ) async {
+      final calls = _ShareCalls();
+      await _pump(
+        tester,
+        const ShareListScreen(listId: 'w', listName: 'Wocheneinkauf'),
+        _overrides(
+          list: _list(
+            code: 'ABC123',
+            shareLink: 'https://shoplyai.app/join/ABC123',
+          ),
+          calls: calls,
+        ),
+      );
+      await tester.tap(find.text('Invite people'));
+      await tester.pump();
+      expect(calls.texts.single, contains('https://joinavo.app/join/ABC123'));
+      expect(calls.texts.single, isNot(contains('shoplyai.app')));
     });
 
     testWidgets('an existing code is kept', (tester) async {
