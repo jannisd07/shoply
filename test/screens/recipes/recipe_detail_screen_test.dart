@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -112,6 +113,7 @@ class _Actions extends RecipeDetailActions {
   final calls = <String>[];
   final cooked = <Recipe>[];
   final toList = <({String id, int servings, bool adapted})>[];
+  final added = <String>[];
   int loads = 0;
 
   @override
@@ -180,6 +182,14 @@ class _Actions extends RecipeDetailActions {
   }) async {
     toList.add((id: recipe.id, servings: servings, adapted: adapted));
   }
+
+  @override
+  Future<void> addIngredient(
+    BuildContext context,
+    Recipe recipe,
+    Ingredient ingredient,
+    ShoppingListModel list,
+  ) async => added.add('${ingredient.name}:${ingredient.amount}:${list.name}');
 
   @override
   Future<void> logRecipe(BuildContext context, Recipe recipe) async =>
@@ -333,6 +343,76 @@ void main() {
       await tester.tap(find.bySemanticsLabel(_en('common_increase')).first);
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('750 g'), findsOneWidget);
+    });
+
+    testWidgets('long press on an ingredient: only it on the list, copy', (
+      tester,
+    ) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final setup = _Setup(user: _user());
+      await _pump(tester, setup, initial: _recipe());
+      // .first: while a menu closes, its lifted preview still shows the
+      // row a second time.
+      final potatoes = find.text('Kartoffeln').first;
+      await _scrollTo(tester, potatoes);
+
+      await tester.longPress(potatoes);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Weekly shop'), findsOneWidget);
+      await tester.tap(find.text(_en('recipe_detail_menu_to_list')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(setup.actions.added, ['Kartoffeln:500.0:Weekly shop']);
+      expect(setup.actions.toList, isEmpty);
+      await tester.pump(const Duration(milliseconds: 600));
+
+      await tester.longPress(potatoes);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text(_en('recipe_detail_copy')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(copied, endsWith(' Kartoffeln'));
+      expect(copied, startsWith('500'));
+    });
+
+    testWidgets('long press on a step copies it', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await _pump(tester, _Setup(user: _user()), initial: _recipe());
+      final step = find.text('Heat the oven.');
+      await _scrollTo(tester, step);
+      await tester.longPress(step);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text(_en('recipe_detail_copy')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(copied, 'Heat the oven.');
     });
 
     testWidgets('author line opens the creator', (tester) async {

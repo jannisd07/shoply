@@ -111,6 +111,13 @@ const Map<String, String> recipesBrowseEn = {
   // Card menu
   'recipe_browse_save': 'Save',
   'recipe_browse_unsave': 'Remove from saved',
+  'recipe_browse_share': 'Share',
+  // First start without a connection
+  'recipe_browse_offline_empty_title': 'Recipes load once you\'re online.',
+  // Search: example for "Try an ingredient" with a one-word query
+  'recipe_browse_example_ingredient': 'feta',
+  // Recent searches: swipe action
+  'recipe_browse_remove_recent': 'Remove',
 };
 
 const Map<String, String> recipesBrowseDe = {
@@ -224,4 +231,11 @@ const Map<String, String> recipesBrowseDe = {
   // Kartenmenü
   'recipe_browse_save': 'Merken',
   'recipe_browse_unsave': 'Nicht mehr merken',
+  'recipe_browse_share': 'Teilen',
+  // Erster Start ohne Verbindung
+  'recipe_browse_offline_empty_title': 'Rezepte laden, sobald du online bist.',
+  // Suche: Beispiel für „Versuch es mit einer Zutat“ bei einem Wort
+  'recipe_browse_example_ingredient': 'Feta',
+  // Zuletzt gesucht: Wischaktion
+  'recipe_browse_remove_recent': 'Entfernen',
 };

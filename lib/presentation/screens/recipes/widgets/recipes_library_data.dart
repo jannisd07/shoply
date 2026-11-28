@@ -421,5 +421,7 @@ String editRecipePath(String recipeId) => Uri(
 String continueDraftPath(String draftId) =>
     Uri(path: '/recipes/add', queryParameters: {'draftId': draftId}).toString();
 
-/// Path of a creator page.
-String creatorPath(String authorId) => '/author/$authorId';
+/// Path of a creator page: inside the Rezepte tab, so the tab bar stays
+/// (`/author/<id>` from links redirects here).
+String creatorPath(String authorId) =>
+    '/recipes/author/${Uri.encodeComponent(authorId)}';

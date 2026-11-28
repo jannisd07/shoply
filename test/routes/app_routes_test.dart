@@ -129,6 +129,8 @@ void main() {
       'popular-recipes': '/recipes/popular',
       'all-recipes': '/recipes/all',
       'category-recipes': '/recipes/category/:categoryId',
+      // P2-8: the creator page lives in the Rezepte tab.
+      'author-profile': '/recipes/author/:authorId',
       'recipe-detail': '/recipes/:recipeId',
       'calories': '/calories',
       'profile': '/profile',
@@ -137,7 +139,8 @@ void main() {
       'list-activities': '/lists/:listId/activities',
       // New in A5: shopping mode above the tab bar.
       'list-shopping': '/lists/:listId/shopping',
-      'author-profile': '/author/:authorId',
+      // Old creator path, kept for links: redirects into the tab.
+      'author-link': '/author/:authorId',
       'diet-preferences': '/diet-preferences',
       'shared-recipe': '/recipe/:recipeId',
       'shared-list': '/list/:listId',
@@ -288,6 +291,35 @@ void main() {
       router.pop();
       await tester.pumpAndSettle();
       expect(find.text('Home'), findsOneWidget);
+    });
+  });
+
+  group('P2-8: the creator page inside the Rezepte tab', () {
+    test('/recipes/author/:id lives in the tab, not read as a recipe', () {
+      final match = _config().findMatch('/recipes/author/a1');
+      expect(match.matches.first, isA<ShellRouteMatch>());
+      expect(match.fullPath, '/recipes/author/:authorId');
+      expect(match.pathParameters['authorId'], 'a1');
+    });
+
+    testWidgets('/author/:id (links, older callers) redirects into the tab', (
+      tester,
+    ) async {
+      await tester.pumpWidget(const SizedBox());
+      final context = tester.element(find.byType(SizedBox));
+      final config = _config();
+      for (final (from, to) in [
+        ('/author/a1', '/recipes/author/a1'),
+        ('/author/a%20b', '/recipes/author/a%20b'),
+      ]) {
+        final result = await config.redirect(
+          context,
+          config.findMatch(from),
+          redirectHistory: [],
+        );
+        expect(result.uri.toString(), to);
+        expect(result.fullPath, '/recipes/author/:authorId');
+      }
     });
   });
 

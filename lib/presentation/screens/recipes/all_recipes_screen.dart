@@ -59,19 +59,21 @@ class _AllRecipesScreenState extends ConsumerState<AllRecipesScreen>
     final all = catalogue.recipes;
 
     void open(Recipe r) => openBrowseRecipe(context, r);
-    void menu(BuildContext anchor, Recipe r) =>
-        showRecipeCardMenu(anchor, ref, r);
+    void menu(BuildContext anchor, Recipe r, Widget preview) =>
+        showRecipeCardMenu(anchor, ref, r, preview: preview);
 
     if (widget.popularOnly) {
       final ids = ref.watch(
         recipesBrowsePrefsProvider.select((p) => p.highlights?.popularIds),
       );
       final ranked = popularRecipes(all, ids ?? const []);
+      final title = context.tr('recipe_browse_popular');
       return RecipesBrowsePage(
+        title: title,
         onBack: () => context.pop(),
         onRefresh: () => refreshRecipeCatalogue(ref),
         content: RecipesBrowsePageContent(
-          title: context.tr('recipe_browse_popular'),
+          title: title,
           subtitle: context.tr('recipe_browse_popular_meta'),
           loading: !catalogue.known,
           total: ranked.length,
@@ -98,13 +100,15 @@ class _AllRecipesScreenState extends ConsumerState<AllRecipesScreen>
       applyListFilters(all, _active, fits: fits),
       _sort,
     );
+    final title = context.tr('recipe_browse_all_title');
     return RecipesBrowsePage(
+      title: title,
       onBack: () => context.pop(),
       sort: _sort,
       onSort: (s) => setState(() => _sort = s),
       onRefresh: () => refreshRecipeCatalogue(ref),
       content: RecipesBrowsePageContent(
-        title: context.tr('recipe_browse_all_title'),
+        title: title,
         loading: !catalogue.known,
         total: all.length,
         recipes: shown,

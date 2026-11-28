@@ -1,7 +1,10 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shoply/data/models/dietary_preference.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/models/recipe_draft.dart';
+import 'package:shoply/data/services/allergen_matcher.dart';
+import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/author_avatar.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_author.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_creators.dart';
@@ -10,6 +13,7 @@ import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_mine
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_saved.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_scaffold.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
+import 'package:shoply/presentation/widgets/design/skeleton.dart';
 
 import '../../layout/layout_matrix.dart';
 
@@ -150,24 +154,43 @@ void main() {
 
   layoutMatrix(
     'Creator page head and grid',
-    (context) => Column(
-      children: [
-        const CreatorHeader(
-          name: 'Mara Köhler-Brandtwellershoff',
-          meta: '24 Rezepte · Ø 4,6',
-        ),
-        CreatorRecipesSection(
-          phase: LibraryPhase.ready,
-          recipes: _recipes,
-          creatorName: 'Mara Köhler',
-          onSort: (_) {},
-          allergensOf: (r) =>
-              r.id == '1' ? const ['Erdnüsse', 'Milch'] : const [],
-          onOpen: (_) {},
-        ),
-      ],
+    (context) => SizedBox(
+      height: kLayoutHeight,
+      child: CustomScrollView(
+        slivers: [
+          const SliverToBoxAdapter(
+            child: CreatorHeader(
+              name: 'Mara Köhler-Brandtwellershoff',
+              meta: '24 Rezepte · Ø 4,6',
+            ),
+          ),
+          CreatorRecipesSection(
+            phase: LibraryPhase.ready,
+            recipes: _recipes,
+            creatorName: 'Mara Köhler',
+            onSort: (_) {},
+            fits: const {
+              '1': RecipeFit(
+                unsafeAllergens: [
+                  AllergenMatch(
+                    allergy: 'peanuts',
+                    type: AllergyType.peanuts,
+                    matchedText: 'erdnuss',
+                  ),
+                  AllergenMatch(
+                    allergy: 'milk',
+                    type: AllergyType.milk,
+                    matchedText: 'milch',
+                  ),
+                ],
+              ),
+            },
+            onMenu: (_, _, _) {},
+            onOpen: (_) {},
+          ),
+        ],
+      ),
     ),
-    scrollable: true,
     checkTapTargets: true,
     cases: [
       for (final s in kLayoutTextScales) LayoutCase(width: 320, scale: s),
@@ -181,28 +204,43 @@ void main() {
 
   layoutMatrix(
     'Creator page states',
-    (context) => Column(
-      children: [
-        const CreatorHeader(name: 'Deniz Aydın', following: true),
-        const CreatorHeader(name: 'Ich', isSelf: true),
-        CreatorRecipesSection(
-          phase: LibraryPhase.ready,
-          recipes: const [],
-          creatorName: 'Deniz Aydın',
-          onOpen: (_) {},
-        ),
-        CreatorRecipesSection(
-          phase: LibraryPhase.loading,
-          recipes: const [],
-          creatorName: 'Deniz Aydın',
-          failed: true,
-          onRetry: () {},
-          onOpen: (_) {},
-        ),
-      ],
+    (context) => SizedBox(
+      height: kLayoutHeight,
+      child: CustomScrollView(
+        slivers: [
+          const SliverToBoxAdapter(
+            child: CreatorHeader(name: 'Deniz Aydın', following: true),
+          ),
+          const SliverToBoxAdapter(
+            child: CreatorHeader(name: 'Ich', isSelf: true),
+          ),
+          CreatorRecipesSection(
+            phase: LibraryPhase.ready,
+            recipes: const [],
+            creatorName: 'Deniz Aydın',
+            onOpen: (_) {},
+          ),
+          CreatorRecipesSection(
+            phase: LibraryPhase.loading,
+            recipes: const [],
+            creatorName: 'Deniz Aydın',
+            failed: true,
+            onRetry: () {},
+            onOpen: (_) {},
+          ),
+          // Offline before anything loaded: the offline state, no skeleton.
+          CreatorRecipesSection(
+            phase: LibraryPhase.loading,
+            recipes: const [],
+            creatorName: 'Deniz Aydın',
+            offline: true,
+            onRetry: () {},
+            onOpen: (_) {},
+          ),
+        ],
+      ),
     ),
     cases: _stateCases,
-    scrollable: true,
   );
 
   layoutMatrix(
@@ -296,6 +334,124 @@ void main() {
     cases: _stateCases,
     scrollable: true,
   );
+
+  layoutMatrix(
+    'Library content as slivers (lazy rows, same look)',
+    (context) => SizedBox(
+      height: kLayoutHeight,
+      child: CustomScrollView(
+        slivers: [
+          MyRecipesContent(
+            asSliver: true,
+            phase: LibraryPhase.ready,
+            recipes: _recipes,
+            now: _now,
+            draftCount: 2,
+            onOpen: (_) {},
+            onEdit: (_) {},
+            onShare: (_, _) {},
+            confirmDelete: (_) async => true,
+            onDelete: (_) {},
+            onOpenDrafts: () {},
+          ),
+          SavedRecipesContent(
+            asSliver: true,
+            phase: LibraryPhase.ready,
+            recipes: _recipes,
+            allergensOf: (r) => r.id == '1' ? const ['Erdnüsse'] : const [],
+            onOpen: (_) {},
+            onRemove: (_) {},
+          ),
+          CreatorsContent(
+            asSliver: true,
+            phase: LibraryPhase.ready,
+            following: _following,
+            popular: _popular,
+            onOpen: (_) {},
+            onUnfollow: (_) {},
+          ),
+        ],
+      ),
+    ),
+  );
+
+  layoutMatrix(
+    'MyRecipesContent offline before anything loaded',
+    (context) => MyRecipesContent(
+      phase: LibraryPhase.loading,
+      recipes: const [],
+      now: _now,
+      offline: true,
+      onRetry: () {},
+      onOpen: (_) {},
+      onEdit: (_) {},
+      onShare: (_, _) {},
+      confirmDelete: (_) async => true,
+      onDelete: (_) {},
+    ),
+    cases: _stateCases,
+    scrollable: true,
+  );
+
+  testWidgets('offline with nothing loaded: no endless skeleton, a retry', (
+    tester,
+  ) async {
+    var retried = 0;
+    await tester.pumpWidget(
+      layoutHarness(
+        const LayoutCase(width: 390, scale: 1),
+        SingleChildScrollView(
+          child: MyRecipesContent(
+            phase: LibraryPhase.loading,
+            recipes: const [],
+            now: _now,
+            offline: true,
+            onRetry: () => retried++,
+            onOpen: (_) {},
+            onEdit: (_) {},
+            onShare: (_, _) {},
+            confirmDelete: (_) async => true,
+            onDelete: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('No connection.'), findsOneWidget);
+    expect(find.byType(SkeletonSection), findsNothing);
+    await tester.tap(find.text('Try again'));
+    expect(retried, 1);
+  });
+
+  testWidgets('as slivers only the rows on screen are built', (tester) async {
+    final many = [for (var i = 0; i < 200; i++) _recipe('m$i', 'Rezept $i')];
+    await tester.pumpWidget(
+      layoutHarness(
+        const LayoutCase(width: 390, scale: 1),
+        SizedBox(
+          height: kLayoutHeight,
+          child: CustomScrollView(
+            slivers: [
+              SavedRecipesContent(
+                asSliver: true,
+                phase: LibraryPhase.ready,
+                recipes: many,
+                onOpen: (_) {},
+                onRemove: (_) {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Rezept 0'), findsOneWidget);
+    expect(find.text('Rezept 199', skipOffstage: false), findsNothing);
+    expect(
+      find.byType(LibrarySwipe, skipOffstage: false).evaluate().length,
+      lessThan(40),
+    );
+  });
 
   layoutMatrix(
     'RecipeDraftsContent',

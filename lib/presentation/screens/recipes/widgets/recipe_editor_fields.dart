@@ -118,32 +118,3 @@ class RecipeEditorError extends StatelessWidget {
     );
   }
 }
-
-/// The red "Löschen" behind a row swiped to the left.
-class RecipeEditorDeleteBackground extends StatelessWidget {
-  const RecipeEditorDeleteBackground({super.key, required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    return ColoredBox(
-      color: colors.red,
-      child: Align(
-        alignment: AlignmentDirectional.centerEnd,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.l),
-          child: Text(
-            label,
-            style: context.text(
-              AvoTextStyle.body,
-              color: colors.onTint,
-              weight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}

@@ -104,6 +104,10 @@ GoRouter browseRouter({String initial = '/recipes'}) => GoRouter(
           ),
         ),
         GoRoute(
+          path: 'author/:id',
+          builder: (context, state) => BrowseProbe(state.uri.toString()),
+        ),
+        GoRoute(
           path: ':rest',
           builder: (context, state) => BrowseProbe(state.uri.toString()),
         ),

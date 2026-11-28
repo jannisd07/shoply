@@ -28,6 +28,10 @@ const Tolerance _pageTolerance = Tolerance(distance: 0.5, velocity: 10);
 /// A draft is saved this long after the last change (Konzept 13 §17.1).
 const Duration _draftDelay = Duration(seconds: 1);
 
+/// An edge swipe released faster than this (points per second) decides by
+/// its direction alone; slower ones by how far the page was pulled.
+const double _backFlingVelocity = 300;
+
 /// The recipe editor (R-15, Konzept 13 §17): four steps (photo and name,
 /// times and servings, ingredients, preparation and visibility), full
 /// screen in the [FullScreenEditor] style.
@@ -79,10 +83,18 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
   final Set<RecipeEditorIssue> _shown = {};
 
   late PageController _pages = PageController();
-  late final AnimationController _pageSpring = AnimationController.unbounded(
-    vsync: this,
-  );
+  late final AnimationController _pageSpring;
   bool _springing = false;
+
+  /// A finger is dragging the page back from the left edge.
+  bool _dragging = false;
+
+  /// What the screen draws from the form besides the steps (the "Mehr"
+  /// menu): rebuilt only when it changes, not per keystroke.
+  bool _hasContent = false;
+
+  /// The route's entrance animation, until it has finished.
+  Animation<double>? _routeAnimation;
 
   late final StateController<AvoScreenContext?> _avoContext;
   AvoScreenContext? _previousContext;
@@ -95,6 +107,7 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
   @override
   void initState() {
     super.initState();
+    _pageSpring = AnimationController.unbounded(vsync: this);
     _form.addListener(_onFormChanged);
     _pageSpring.addListener(() {
       if (_pages.hasClients) _pages.jumpTo(_pageSpring.value);
@@ -102,8 +115,16 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
     _avoContext = ref.read(avoScreenContextProvider.notifier);
     _previousContext = _avoContext.state;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _avoContext.state = _ownContext;
-      if (!_loading && mounted) _form.nameFocus.requestFocus();
+      if (!mounted) return;
+      _avoContext.state = _ownContext;
+      // The keyboard comes up once the cover has landed, not during it.
+      final animation = ModalRoute.of(context)?.animation;
+      if (animation == null || animation.status == AnimationStatus.completed) {
+        _onSettled();
+      } else {
+        _routeAnimation = animation;
+        animation.addStatusListener(_onRouteStatus);
+      }
     });
     if (widget.recipeId != null) {
       unawaited(_loadRecipe(widget.recipeId!));
@@ -112,8 +133,21 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
     }
   }
 
+  void _onRouteStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    _routeAnimation = null;
+    _onSettled();
+  }
+
+  /// The route is in place: focus the name of a new recipe.
+  void _onSettled() {
+    if (mounted && !_loading && _step == 0) _form.nameFocus.requestFocus();
+  }
+
   @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
     _saveTimer?.cancel();
     _form
       ..removeListener(_onFormChanged)
@@ -176,16 +210,28 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
 
   // ------------------------------------------------------------ the draft
 
+  /// Every change (also each keystroke). Rebuilds the screen only when
+  /// something it draws changes: a fixed issue, a stale status, the first
+  /// or last content. The steps follow the form themselves
+  /// ([RecipeEditorForm.structure] and the row controllers).
   void _onFormChanged() {
     if (!mounted) return;
-    setState(() {
-      _shown.removeWhere(
-        (issue) => !_currentIssues(issue.step).contains(issue),
-      );
-      if (_status == _Status.publishFailed || _status == _Status.offline) {
-        _status = _Status.none;
-      }
-    });
+    final fixed = _shown.isEmpty
+        ? const <RecipeEditorIssue>[]
+        : [
+            for (final issue in _shown)
+              if (!_currentIssues(issue.step).contains(issue)) issue,
+          ];
+    final staleStatus =
+        _status == _Status.publishFailed || _status == _Status.offline;
+    final hasContent = _form.hasContent;
+    if (fixed.isNotEmpty || staleStatus || hasContent != _hasContent) {
+      setState(() {
+        _shown.removeAll(fixed);
+        if (staleStatus) _status = _Status.none;
+        _hasContent = hasContent;
+      });
+    }
     if (_loading || _editing || _discarded) return;
     _saveTimer?.cancel();
     _saveTimer = Timer(_draftDelay, () => unawaited(_saveDraft()));
@@ -219,6 +265,8 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
           _draftId = null;
           _draftImagePath = null;
           _keptPhotoSource = null;
+          // The menu's "Discard draft" depends on the draft id.
+          if (mounted) setState(() {});
         }
         return;
       }
@@ -301,14 +349,20 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
 
   // ------------------------------------------------------------ navigation
 
-  void _goTo(int step) {
+  /// [velocity]: the page's speed in points per second when a finger hands
+  /// it over (edge swipe), so the spring carries on without a seam.
+  void _goTo(int step, {double velocity = 0}) {
     final target = step.clamp(0, kEditorStepCount - 1);
     if (target == _step) return;
     FocusScope.of(context).unfocus();
     setState(() => _step = target);
     if (context.reduceMotion || !_pages.hasClients) return;
+    _springPage(target * _pages.position.viewportDimension, velocity);
+  }
+
+  /// Springs the pages from where they are now to [to].
+  void _springPage(double to, double velocity) {
     final position = _pages.position;
-    final to = target * position.viewportDimension;
     _springing = true;
     _pageSpring.value = position.pixels;
     // Completes only when it lands (an interrupted spring never does).
@@ -318,7 +372,7 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
             AvoMotion.standard,
             position.pixels,
             to,
-            0,
+            velocity,
             tolerance: _pageTolerance,
             snapToEnd: true,
           ),
@@ -327,6 +381,58 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
           _springing = false;
           if (mounted && _pages.hasClients) _pages.jumpTo(to);
         });
+  }
+
+  // The edge swipe back: the page follows the finger 1:1 and lands on the
+  // standard spring with the finger's speed (Reduce Motion: a quick swipe
+  // fades back one step, as before).
+
+  bool get _canDragPages =>
+      !context.reduceMotion && _pages.hasClients && _step > 0;
+
+  void _backDragStart() {
+    if (!_canDragPages) return;
+    _pageSpring.stop();
+    _springing = true; // keeps onPageChanged from switching mid-drag
+    _dragging = true;
+  }
+
+  void _backDragUpdate(double dx) {
+    if (!_dragging || !_pages.hasClients) return;
+    final position = _pages.position;
+    final width = position.viewportDimension;
+    final pixels = (position.pixels - dx)
+        .clamp((_step - 1) * width, _step * width)
+        .toDouble();
+    _pages.jumpTo(pixels);
+  }
+
+  void _backDragEnd(double velocity) {
+    if (!_dragging) {
+      // Reduce Motion (no pages to drag): a quick swipe goes back.
+      if (context.reduceMotion && velocity > _backFlingVelocity) _back();
+      return;
+    }
+    _dragging = false;
+    if (!_pages.hasClients) {
+      _springing = false;
+      return;
+    }
+    final position = _pages.position;
+    final width = position.viewportDimension;
+    final pulled = (_step * width - position.pixels) / width;
+    final bool back;
+    if (velocity.abs() > _backFlingVelocity) {
+      back = velocity > 0;
+    } else {
+      back = pulled + AvoMotion.project(velocity) / width > 0.5;
+    }
+    // Finger to the right = pages towards the start = pixels shrinking.
+    if (back) {
+      _goTo(_step - 1, velocity: -velocity);
+    } else {
+      _springPage(_step * width, -velocity);
+    }
   }
 
   void _next() {
@@ -692,9 +798,13 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
 
   Widget _body(BuildContext context) {
     if (_loading) {
-      return ListView(
-        padding: const EdgeInsets.only(top: AvoSpacing.l),
-        children: const [SkeletonSection(rows: 4, withImage: false)],
+      return Builder(
+        builder: (context) => ListView(
+          padding: EdgeInsets.only(
+            top: RecipeEditorFrame.contentTopOf(context),
+          ),
+          children: const [SkeletonSection(rows: 4, withImage: false)],
+        ),
       );
     }
     if (_status == _Status.loadFailed) return const SizedBox.expand();
@@ -743,7 +853,9 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
         onNext: blocked ? null : _next,
         working: _publishing,
         status: _statusRow(),
-        onSwipeBack: _step > 0 && !blocked ? _back : null,
+        onBackDragStart: _backDragStart,
+        onBackDragUpdate: _step > 0 && !blocked ? _backDragUpdate : null,
+        onBackDragEnd: _backDragEnd,
         menuItems: [
           if (!blocked)
             AvoMenuItem(
@@ -754,7 +866,7 @@ class _MultiStepRecipeScreenState extends ConsumerState<MultiStepRecipeScreen>
               ),
               icon: AvoIcons.trash,
               destructive: true,
-              enabled: _editing || _form.hasContent || _draftId != null,
+              enabled: _editing || _hasContent || _draftId != null,
               onSelected: () => unawaited(_discard()),
             ),
         ],

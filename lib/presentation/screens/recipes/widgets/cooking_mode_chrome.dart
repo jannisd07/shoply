@@ -25,6 +25,7 @@ const double _capsuleSide = 18; // D2 text capsule padding
 const double _capsuleVertical = 11; // (44 - 22) / 2
 const double _capsuleIcon = 20;
 const double _finishedScale = 1.08; // Konzept 13 §16.3
+const double _closeGlyph = 18; // D2 X-Essen, as in FullScreenEditor
 
 /// Caps the text size of the floating glass at xxxL.
 class _ChromeScale extends StatelessWidget {
@@ -90,9 +91,10 @@ class _GlassCapsule extends StatelessWidget {
   }
 }
 
-/// The toolbar of the cooking mode: close (chevron down), the recipe name
-/// and where one is ("Schritt 3 von 5"), the servings capsule and the
-/// overview.
+/// The toolbar of the cooking mode: close (`xmark`, like a full-screen
+/// editor: there is no swipe down), the recipe name and where one is
+/// ("Schritt 3 von 5"), the servings capsule (back to "Zutaten", where the
+/// servings stepper is) and the overview.
 class CookingTopBar extends StatelessWidget {
   const CookingTopBar({
     super.key,
@@ -135,7 +137,7 @@ class CookingTopBar extends StatelessWidget {
             child: Row(
               children: [
                 GlassIconButton(
-                  icon: const AvoIcon(AvoIcons.chevronDown),
+                  icon: const AvoIcon(AvoIcons.xmark, size: _closeGlyph),
                   semanticLabel: context.tr('recipe_cook_close'),
                   onPressed: onClose,
                 ),
@@ -338,15 +340,13 @@ class CookingTimerCapsule extends StatefulWidget {
 
 class _CookingTimerCapsuleState extends State<CookingTimerCapsule>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _grow = AnimationController.unbounded(
-    vsync: this,
-    value: 0,
-  );
+  late final AnimationController _grow;
   final Set<int> _grown = {};
 
   @override
   void initState() {
     super.initState();
+    _grow = AnimationController.unbounded(vsync: this, value: 0);
     widget.timers.addListener(_changed);
   }
 

@@ -4,6 +4,7 @@ import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_cards.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_page.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
@@ -14,31 +15,31 @@ import 'package:shoply/presentation/widgets/design/filter_chip.dart';
 import 'package:shoply/presentation/widgets/design/home_card.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
 import 'package:shoply/presentation/widgets/design/settings_rows.dart';
+import 'package:shoply/presentation/widgets/design/swipe_actions.dart';
 
 const double _kSectionTop = AvoSpacing.xl; // D2 section margin 20
 const double _kHeaderGap = 10; // D2 header to content
 
-/// A fallback ingredient for "Versuch es mit einer Zutat" when the query is
-/// a single word.
-const String _kExampleIngredient = 'Feta';
-
-/// Display name of a diet label of the search chips.
-String recipeDietLabelName(BuildContext context, String label) =>
-    context.tr(switch (label) {
-      'vegetarian' => 'recipe_browse_filter_vegetarian',
-      'vegan' => 'recipe_browse_filter_vegan',
-      'gluten-free' => 'recipe_browse_filter_gluten_free',
-      'low-carb' => 'recipe_browse_filter_low_carb',
-      'healthy' => 'recipe_browse_filter_healthy',
-      _ => label,
-    });
+/// Display name of a diet label of the search chips; an unknown label
+/// never shows as its raw id (it reads like its category page).
+String recipeDietLabelName(BuildContext context, String label) {
+  final key = switch (label) {
+    'vegetarian' => 'recipe_browse_filter_vegetarian',
+    'vegan' => 'recipe_browse_filter_vegan',
+    'gluten-free' => 'recipe_browse_filter_gluten_free',
+    'low-carb' => 'recipe_browse_filter_low_carb',
+    'healthy' => 'recipe_browse_filter_healthy',
+    _ => null,
+  };
+  return key == null ? recipeCategoryTitle(context, label) : context.tr(key);
+}
 
 /// The search state of the Rezepte tab (Konzept 13 §4) as one sliver.
 ///
-/// Before the first letter: "Zuletzt gesucht" and the diet chips. With text:
-/// "Rezepte" (the D2 grid, local hits at once), "Mit Zutat", "Kategorien",
-/// "Ernährung" and "Ersteller"; empty sections are left out. Pure: data in,
-/// callbacks out.
+/// Before the first letter: "Zuletzt gesucht" (swipe a row to remove it)
+/// and the diet chips. With text: "Rezepte" (the D2 grid, local hits at
+/// once), "Mit Zutat", "Kategorien", "Ernährung" and "Ersteller"; empty
+/// sections are left out. Pure: data in, callbacks out.
 class RecipesBrowseSearch extends StatelessWidget {
   const RecipesBrowseSearch({
     super.key,
@@ -113,10 +114,16 @@ class RecipesBrowseSearch extends StatelessWidget {
                       AvoSpacing.l + _iconBox(context) + AvoSpacing.m,
                   children: [
                     for (final r in recent)
-                      Dismissible(
+                      SwipeActions(
                         key: ValueKey('recent-$r'),
-                        direction: DismissDirection.endToStart,
-                        onDismissed: (_) => onRemoveRecent(r),
+                        trailingActions: [
+                          SwipeAction(
+                            label: context.tr('recipe_browse_remove_recent'),
+                            icon: AvoIcons.trash,
+                            destructive: true,
+                            onPressed: () => onRemoveRecent(r),
+                          ),
+                        ],
                         child: NavRow(
                           title: r,
                           leading: const _RowIcon(AvoIcons.clock),
@@ -170,7 +177,9 @@ class RecipesBrowseSearch extends StatelessWidget {
     final r = results;
     if (r.isEmpty) {
       final words = q.split(RegExp(r'[\s-]+')).where((w) => w.isNotEmpty);
-      final example = words.length > 1 ? words.first : _kExampleIngredient;
+      final example = words.length > 1
+          ? words.first
+          : context.tr('recipe_browse_example_ingredient');
       return [
         SliverToBoxAdapter(
           child: Padding(

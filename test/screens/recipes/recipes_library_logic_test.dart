@@ -228,7 +228,9 @@ void main() {
     test('editor paths carry the ids', () {
       expect(editRecipePath('r1'), '/recipes/add?recipeId=r1');
       expect(continueDraftPath('draft_1'), '/recipes/add?draftId=draft_1');
-      expect(creatorPath('mara'), '/author/mara');
+      // Inside the Rezepte tab, so the tab bar stays (P2-8).
+      expect(creatorPath('mara'), '/recipes/author/mara');
+      expect(creatorPath('a b'), '/recipes/author/a%20b');
     });
   });
 
@@ -332,6 +334,20 @@ void main() {
         expect(libraryAllergenNames(context, recipe, ['milk']), isEmpty);
         expect(libraryAllergenNames(context, recipe, const []), isEmpty);
       });
+    });
+
+    test('one matcher per allergy list, not per recipe and build', () {
+      final a = libraryAllergenMatcher(['peanuts', 'milk']);
+      expect(libraryAllergenMatcher(['peanuts', 'milk']), same(a));
+      final b = libraryAllergenMatcher(['peanuts']);
+      expect(b, isNot(same(a)));
+      expect(b.matches('Erdnussbutter'), isNotEmpty);
+      expect(b.matches('Milch'), isEmpty);
+      // A list changed in place afterwards does not reuse the old matcher.
+      final list = ['milk'];
+      final c = libraryAllergenMatcher(list);
+      list.add('peanuts');
+      expect(libraryAllergenMatcher(list), isNot(same(c)));
     });
   });
 

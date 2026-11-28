@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -78,9 +79,7 @@ List<Override> _overrides({
   cookingKeepAwakeProvider.overrideWithValue(awake ?? _Awake()),
   cookingTimerAlertsProvider.overrideWithValue(alerts ?? _Alerts()),
   cookingClockProvider.overrideWithValue((clock ?? _Clock()).call),
-  cookingRateRecipeProvider.overrideWithValue(
-    (id, r) async => ratings?.add(r),
-  ),
+  cookingRateRecipeProvider.overrideWithValue((id, r) async => ratings?.add(r)),
   cookingShareRecipeProvider.overrideWithValue((_) async {}),
   authUserIdProvider.overrideWithValue('me'),
   moduleEnabledProvider.overrideWith((ref, module) => false),
@@ -337,19 +336,15 @@ void main() {
     expect(find.text('open'), findsOneWidget);
   });
 
-  _cookTest('servings open full screen; checks stay', (tester) async {
+  _cookTest('servings change inline on "Zutaten"; checks stay', (tester) async {
     await tester.pumpWidget(_app(_overrides(), const _Host()));
     await tester.tap(find.text('open'));
     await _settle(tester);
     await tester.tap(find.text('Kartoffeln'));
     await _settle(tester);
 
-    await tester.tap(find.bySemanticsLabel('2 servings'));
-    await _settle(tester);
-    expect(find.text('Servings'), findsWidgets);
-    await tester.tap(find.bySemanticsLabel(RegExp('Increase|Erhöhen|Mehr')).last);
-    await _settle(tester);
-    await tester.tap(find.bySemanticsLabel('Done'));
+    // No servings screen of its own: the stepper sits on the page.
+    await tester.tap(find.bySemanticsLabel(RegExp('Increase|Erhöhen')).last);
     await _settle(tester);
 
     expect(find.text('for 3 servings'), findsOneWidget);
@@ -360,11 +355,47 @@ void main() {
       ),
     );
     expect(potatoes.checked, isTrue);
+
+    // From a step, the servings capsule goes back to "Zutaten".
+    await _next(tester);
+    expect(find.text('Step 1'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('3 servings'));
+    await _settle(tester);
+    expect(find.text('Get your ingredients ready'), findsOneWidget);
   });
 
-  _cookTest('the done page rates and closes; progress is gone', (
-    tester,
-  ) async {
+  _cookTest('a long press on a step offers "Copy"', (tester) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(_app(_overrides(), const _Host()));
+    await tester.tap(find.text('open'));
+    await _settle(tester);
+    await _next(tester);
+    final step = find.byWidgetPredicate(
+      (w) => w is RichText && w.text.toPlainText() == _recipe.instructions[0],
+    );
+    await tester.longPress(step.first);
+    await _settle(tester);
+    await tester.tap(find.text('Copy'));
+    await _settle(tester);
+    expect(copied, _recipe.instructions[0]);
+  });
+
+  _cookTest('the done page rates and closes; progress is gone', (tester) async {
     final ratings = <int>[];
     await tester.pumpWidget(_app(_overrides(ratings: ratings), const _Host()));
     await tester.tap(find.text('open'));
@@ -408,9 +439,7 @@ void main() {
     expect(context.colors.background, AvoColors.dark.background);
   });
 
-  _cookTest('tells Avo where one is and restores it on close', (
-    tester,
-  ) async {
+  _cookTest('tells Avo where one is and restores it on close', (tester) async {
     late WidgetRef ref;
     await tester.pumpWidget(
       _app(

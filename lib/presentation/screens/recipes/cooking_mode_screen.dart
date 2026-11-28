@@ -3,7 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -148,10 +149,12 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
   late final CookingTimers _timers;
   String _timerShape = '';
   late PageController _pages = PageController();
-  late final AnimationController _pageSpring = AnimationController.unbounded(
-    vsync: this,
-  );
+  late final AnimationController _pageSpring;
   bool _springing = false;
+
+  /// Measured heights of the glass bars (null until the first layout).
+  final _chromeTop = ValueNotifier<double?>(null);
+  final _chromeBottom = ValueNotifier<double?>(null);
 
   late final CookingKeepAwake _keepAwake;
   bool _awake = false;
@@ -173,6 +176,7 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
   @override
   void initState() {
     super.initState();
+    _pageSpring = AnimationController.unbounded(vsync: this);
     WidgetsBinding.instance.addObserver(this);
     _container = ProviderScope.containerOf(context, listen: false);
     _timers = CookingTimers(
@@ -206,6 +210,8 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
       ..dispose();
     _pageSpring.dispose();
     _pages.dispose();
+    _chromeTop.dispose();
+    _chromeBottom.dispose();
     final controller = _avoContext;
     final previous = _previousContext;
     scheduleMicrotask(() {
@@ -489,8 +495,9 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
     }
   }
 
+  /// Checks or unchecks an ingredient. The haptic comes from the check
+  /// circle, or from the row when its text was tapped (never both).
   void _toggle(int index) {
-    unawaited(AvoHaptics.light());
     setState(() {
       if (!_checked.remove(index)) _checked.add(index);
     });
@@ -509,14 +516,14 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
     unawaited(_save());
   }
 
-  Future<void> _openServings() async {
-    final next = await openCookingServings(
-      context,
-      recipe: widget.recipe,
-      servings: _servings,
-    );
-    if (next == null || !mounted || next == _servings) return;
-    // Checked ingredients stay checked (Konzept 13 §16.3).
+  /// The servings capsule: back to "Zutaten", where the stepper is.
+  void _openServings() => _goTo(0);
+
+  /// The stepper on "Zutaten". Checked ingredients stay checked (Konzept 13
+  /// §16.3).
+  void _changeServings(int value) {
+    final next = value.clamp(kCookingMinServings, kCookingMaxServings);
+    if (next == _servings) return;
     setState(() => _servings = next);
     unawaited(_save());
   }
@@ -648,6 +655,7 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
             ),
         ],
         servings: _servings,
+        onServings: _changeServings,
         checked: _checked,
         onToggle: _toggle,
         onToggleAll: _toggleAll,
@@ -737,6 +745,42 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
     };
   }
 
+  /// The pages fill the screen and scroll under the glass bars; their text
+  /// starts and ends clear of the bars (the measured heights, as
+  /// `MediaQuery` padding for [_PageScroll]).
+  Widget _pagesUnderChrome(
+    BuildContext context,
+    double topGuess,
+    double bottomGuess,
+  ) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([_chromeTop, _chromeBottom]),
+      builder: (context, _) {
+        final media = MediaQuery.of(context);
+        return MediaQuery(
+          data: media.copyWith(
+            padding: media.padding.copyWith(
+              top: _chromeTop.value ?? topGuess,
+              bottom: _chromeBottom.value ?? bottomGuess,
+            ),
+          ),
+          child: Semantics(
+            customSemanticsActions: _semanticActions(context),
+            child: _buildPages(context),
+          ),
+        );
+      },
+    );
+  }
+
+  void _setChromeTop(double height) {
+    if (mounted) _chromeTop.value = height;
+  }
+
+  void _setChromeBottom(double height) {
+    if (mounted) _chromeBottom.value = height;
+  }
+
   @override
   Widget build(BuildContext context) {
     // Watched here, not in the page builder (which runs during layout).
@@ -747,7 +791,86 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
       child: Builder(
         builder: (context) {
           final colors = context.colors;
-          final bottomSafe = MediaQuery.paddingOf(context).bottom;
+          final bottomSafe = math.max(
+            MediaQuery.paddingOf(context).bottom,
+            AvoSpacing.l,
+          );
+          final topOffset = GlassToolbar.topOffset(context);
+          final banner = _resumedAt != null || _showHint;
+          final top = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(height: topOffset),
+              CookingTopBar(
+                recipeName: widget.recipe.name,
+                pageLabel: _pageLabel(context, short: false),
+                shortPageLabel: _pageLabel(context, short: true),
+                servings: _servings,
+                onClose: () => unawaited(_close()),
+                onServings: _openServings,
+                onOverview: () => unawaited(_openOverview()),
+              ),
+              // Text below the glass sits on the background, so the pages
+              // never run under it (it is there until the first page turn).
+              _Banner(
+                on: banner,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: AvoSpacing.m),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AvoSpacing.screen,
+                      ),
+                      child: ProgressLine(
+                        value: _progress,
+                        semanticLabel: context.tr('common_progress'),
+                        semanticValue: _pageLabel(context, short: false),
+                      ),
+                    ),
+                    if (_resumedAt != null)
+                      _ResumeRow(step: _resumedAt!, onStartOver: _startOver)
+                    else if (_showHint)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AvoSpacing.screen,
+                          AvoSpacing.s,
+                          AvoSpacing.screen,
+                          AvoSpacing.xs,
+                        ),
+                        child: Text(
+                          context.tr('recipe_cook_first_hint'),
+                          style: context.text(
+                            AvoTextStyle.footnote,
+                            color: colors.secondaryLabel,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+          final bottom = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: AvoSpacing.s),
+              CookingBottomBar(
+                onBack: _page > 0 ? _back : null,
+                nextLabel: _nextLabel(),
+                onNext: _next,
+                nextIsPro: _proLocked,
+                nextKey: _nextKey,
+                timer: _timers.isEmpty
+                    ? null
+                    : CookingTimerCapsule(timers: _timers, onTap: _onTimerTap),
+              ),
+              SizedBox(height: bottomSafe),
+            ],
+          );
           return PopScope<Object?>(
             canPop: false,
             onPopInvokedWithResult: (didPop, _) {
@@ -755,96 +878,71 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
             },
             child: ColoredBox(
               color: colors.background,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Stack(
                 children: [
-                  SizedBox(height: GlassToolbar.topOffset(context)),
-                  CookingTopBar(
-                    recipeName: widget.recipe.name,
-                    pageLabel: _pageLabel(context, short: false),
-                    shortPageLabel: _pageLabel(context, short: true),
-                    servings: _servings,
-                    onClose: () => unawaited(_close()),
-                    onServings: () => unawaited(_openServings()),
-                    onOverview: () => unawaited(_openOverview()),
-                  ),
-                  const SizedBox(height: AvoSpacing.m),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AvoSpacing.screen,
-                    ),
-                    child: ProgressLine(
-                      value: _progress,
-                      semanticLabel: context.tr('common_progress'),
-                      semanticValue: _pageLabel(context, short: false),
-                    ),
-                  ),
-                  if (_resumedAt != null)
-                    _ResumeRow(step: _resumedAt!, onStartOver: _startOver)
-                  else if (_showHint)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AvoSpacing.screen,
-                        AvoSpacing.s,
-                        AvoSpacing.screen,
-                        0,
-                      ),
-                      child: Text(
-                        context.tr('recipe_cook_first_hint'),
-                        style: context.text(
-                          AvoTextStyle.footnote,
-                          color: colors.secondaryLabel,
-                        ),
+                  Positioned.fill(
+                    child: Semantics(
+                      container: true,
+                      sortKey: const OrdinalSortKey(1),
+                      child: _pagesUnderChrome(
+                        context,
+                        topOffset + AvoSizes.toolbarButton + AvoSpacing.m,
+                        AvoSpacing.s + AvoSizes.toolbarButton + bottomSafe,
                       ),
                     ),
-                  Expanded(
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: Semantics(
-                            customSemanticsActions: _semanticActions(context),
-                            child: _buildPages(context),
-                          ),
+                  ),
+                  // The scroll edges under the glass: solid behind the
+                  // status bar and the home indicator, fading towards the
+                  // page.
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: ScrollEdgeFade(color: colors.background),
+                  ),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: ValueListenableBuilder<double?>(
+                      valueListenable: _chromeBottom,
+                      builder: (context, height, _) => RotatedBox(
+                        quarterTurns: 2,
+                        child: ScrollEdgeFade(
+                          height:
+                              (height ??
+                                  AvoSpacing.s +
+                                      AvoSizes.toolbarButton +
+                                      bottomSafe) +
+                              AvoSpacing.xl,
+                          color: colors.background,
                         ),
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: ScrollEdgeFade(
-                            height: AvoSpacing.xl,
-                            color: colors.background,
-                          ),
-                        ),
-                        Positioned(
-                          bottom: 0,
-                          left: 0,
-                          right: 0,
-                          child: RotatedBox(
-                            quarterTurns: 2,
-                            child: ScrollEdgeFade(
-                              height: AvoSpacing.xl,
-                              color: colors.background,
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: AvoSpacing.s),
-                  CookingBottomBar(
-                    onBack: _page > 0 ? _back : null,
-                    nextLabel: _nextLabel(),
-                    onNext: _next,
-                    nextIsPro: _proLocked,
-                    nextKey: _nextKey,
-                    timer: _timers.isEmpty
-                        ? null
-                        : CookingTimerCapsule(
-                            timers: _timers,
-                            onTap: _onTimerTap,
-                          ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: Semantics(
+                      container: true,
+                      sortKey: const OrdinalSortKey(0),
+                      child: _ReportHeight(onHeight: _setChromeTop, child: top),
+                    ),
                   ),
-                  SizedBox(height: math.max(bottomSafe, AvoSpacing.l)),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: Semantics(
+                      container: true,
+                      sortKey: const OrdinalSortKey(2),
+                      child: _ReportHeight(
+                        onHeight: _setChromeBottom,
+                        child: bottom,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -852,6 +950,61 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
         },
       ),
     );
+  }
+}
+
+/// The screen background behind [child] while [on].
+class _Banner extends StatelessWidget {
+  const _Banner({required this.on, required this.child});
+
+  final bool on;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // Always a ColoredBox, so the progress line below keeps its state (and
+    // its spring) when the banner goes away.
+    final background = context.colors.background;
+    return ColoredBox(
+      color: on ? background : background.withValues(alpha: 0),
+      child: child,
+    );
+  }
+}
+
+/// Reports the laid-out height of [child] after the frame (the pages need
+/// the height of the glass bars for their insets).
+class _ReportHeight extends SingleChildRenderObjectWidget {
+  const _ReportHeight({required this.onHeight, required super.child});
+
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderReportHeight(onHeight);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderReportHeight renderObject,
+  ) {
+    renderObject.onHeight = onHeight;
+  }
+}
+
+class _RenderReportHeight extends RenderProxyBox {
+  _RenderReportHeight(this.onHeight);
+
+  ValueChanged<double> onHeight;
+  double? _reported;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == _reported) return;
+    _reported = height;
+    SchedulerBinding.instance.addPostFrameCallback((_) => onHeight(height));
   }
 }
 

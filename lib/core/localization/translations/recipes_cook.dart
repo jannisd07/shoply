@@ -8,7 +8,7 @@ const Map<String, String> recipesCookEn = {
   'recipe_cook_overview': 'Overview',
   'recipe_cook_servings': '{n} servings',
   'recipe_cook_servings_one': '1 serving',
-  'recipe_cook_servings_hint': 'Change servings',
+  'recipe_cook_servings_hint': 'Goes to the ingredients, where you change them',
   'recipe_cook_previous': 'Previous step',
   'recipe_cook_next': 'Next',
   'recipe_cook_next_step': 'Next step',
@@ -68,12 +68,11 @@ const Map<String, String> recipesCookEn = {
   'recipe_cook_minutes_short': '{n} min',
   'recipe_cook_hours_short': '{n} hr',
   'recipe_cook_seconds_short': '{n} sec',
-  // Cooking mode: overview and servings
+  // Cooking mode: overview, copying a step
   'recipe_cook_here': 'You are here',
   'recipe_cook_seen': 'Seen',
-  'recipe_cook_servings_title': 'Servings',
-  'recipe_cook_servings_footer': 'Checked ingredients stay checked.',
-  'recipe_cook_servings_preview': 'For example',
+  'recipe_cook_copy': 'Copy',
+  'recipe_cook_copied': 'Step copied',
 
   // Recipe editor: frame
   'recipe_editor_step_photo': 'Photo and name',
@@ -169,7 +168,7 @@ const Map<String, String> recipesCookDe = {
   'recipe_cook_overview': 'Übersicht',
   'recipe_cook_servings': '{n} Portionen',
   'recipe_cook_servings_one': '1 Portion',
-  'recipe_cook_servings_hint': 'Portionen ändern',
+  'recipe_cook_servings_hint': 'Zur Seite Zutaten, dort änderst du sie',
   'recipe_cook_previous': 'Vorheriger Schritt',
   'recipe_cook_next': 'Weiter',
   'recipe_cook_next_step': 'Nächster Schritt',
@@ -196,7 +195,8 @@ const Map<String, String> recipesCookDe = {
   'recipe_cook_gather_title': 'Zutaten bereitlegen',
   'recipe_cook_for_servings': 'für {n} Portionen',
   'recipe_cook_for_servings_one': 'für 1 Portion',
-  'recipe_cook_no_ingredients': 'Für dieses Rezept sind keine Zutaten angegeben.',
+  'recipe_cook_no_ingredients':
+      'Für dieses Rezept sind keine Zutaten angegeben.',
   'recipe_cook_check_all': 'Alle abhaken',
   'recipe_cook_reset_all': 'Alle zurücksetzen',
   'recipe_cook_needed': 'Dafür',
@@ -232,12 +232,11 @@ const Map<String, String> recipesCookDe = {
   'recipe_cook_minutes_short': '{n} Min',
   'recipe_cook_hours_short': '{n} Std.',
   'recipe_cook_seconds_short': '{n} Sek.',
-  // Kochmodus: Übersicht und Portionen
+  // Kochmodus: Übersicht, Schritt kopieren
   'recipe_cook_here': 'Hier bist du',
   'recipe_cook_seen': 'Gesehen',
-  'recipe_cook_servings_title': 'Portionen',
-  'recipe_cook_servings_footer': 'Abgehakte Zutaten bleiben abgehakt.',
-  'recipe_cook_servings_preview': 'Zum Beispiel',
+  'recipe_cook_copy': 'Kopieren',
+  'recipe_cook_copied': 'Schritt kopiert',
 
   // Rezept-Editor: Rahmen
   'recipe_editor_step_photo': 'Foto und Name',

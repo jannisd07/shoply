@@ -1,7 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/semantics.dart';
 import 'package:shoply/core/design/design.dart';
+import 'package:shoply/core/localization/app_translations.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/cooking_mode_logic.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipe_editor_fields.dart';
@@ -9,8 +9,10 @@ import 'package:shoply/presentation/screens/recipes/widgets/recipe_editor_form.d
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
+import 'package:shoply/presentation/widgets/design/picker_row.dart';
 import 'package:shoply/presentation/widgets/design/segmented_control.dart';
 import 'package:shoply/presentation/widgets/design/settings_rows.dart';
+import 'package:shoply/presentation/widgets/design/swipe_actions.dart';
 import 'package:shoply/presentation/widgets/design/value_stepper.dart';
 
 /// Glyph of the empty photo area (Konzept 13 §17.3: 48 pt light).
@@ -60,7 +62,10 @@ class RecipeEditorPhotoNameStep extends StatelessWidget {
   final String? nameError;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: form.structure, builder: _build);
+
+  Widget _build(BuildContext context, Widget? _) {
     final error = nameError;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -129,10 +134,19 @@ class _PhotoArea extends StatelessWidget {
           builder: (context, constraints) {
             final minHeight = constraints.maxWidth / _photoAspect;
             if (has) {
+              // Decoded at the drawn size, not the camera's 12 MP.
+              final width = constraints.maxWidth;
+              final cacheWidth = width.isFinite
+                  ? (width * MediaQuery.devicePixelRatioOf(context)).round()
+                  : null;
               final image = file != null
-                  ? Image.file(file, fit: BoxFit.cover)
+                  ? Image.file(file, fit: BoxFit.cover, cacheWidth: cacheWidth)
                   : Image(
-                      image: CachedNetworkImageProvider(url!),
+                      image: ResizeImage.resizeIfNeeded(
+                        cacheWidth,
+                        null,
+                        CachedNetworkImageProvider(url!),
+                      ),
                       fit: BoxFit.cover,
                     );
               return AspectRatio(aspectRatio: _photoAspect, child: image);
@@ -176,39 +190,55 @@ class _PhotoArea extends StatelessWidget {
 
 // --------------------------------------------------------------- step 2
 
-/// Step 2 "Zeiten und Portionen": steppers (no sliders), the total in the
+/// Step 2 "Zeiten und Portionen": the two times as inline duration wheels
+/// (hours and minutes, like the iOS timer; tapping the row unfolds them,
+/// never a sheet or a slider), the servings as a stepper, the total in the
 /// footnote, the difficulty as a segmented control (it becomes a pull-down
 /// by itself when the labels do not fit).
-class RecipeEditorTimesStep extends StatelessWidget {
+class RecipeEditorTimesStep extends StatefulWidget {
   const RecipeEditorTimesStep({super.key, required this.form});
 
   final RecipeEditorForm form;
 
   @override
-  Widget build(BuildContext context) {
+  State<RecipeEditorTimesStep> createState() => _RecipeEditorTimesStepState();
+}
+
+enum _TimeRow { prep, cook }
+
+class _RecipeEditorTimesStepState extends State<RecipeEditorTimesStep> {
+  /// The time row whose wheels are open; one at a time.
+  _TimeRow? _open;
+
+  void _toggle(_TimeRow row, bool open) =>
+      setState(() => _open = open ? row : null);
+
+  @override
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: widget.form.structure, builder: _build);
+
+  Widget _build(BuildContext context, Widget? _) {
+    final form = widget.form;
     final lang = Localizations.localeOf(context).languageCode;
-    final minutes = context.tr('recipe_editor_minutes_unit');
-    final total = Duration(minutes: form.prepMinutes + form.cookMinutes);
+    final total = form.prepMinutes + form.cookMinutes;
     return InsetSection(
       footer: context.tr(
         'recipe_editor_total_time',
-        params: {'time': formatDurationLabel(total, lang)},
+        params: {'time': editorMinutesLabel(total, lang)},
       ),
       children: [
-        _StepperRow(
+        _durationRow(
+          context,
+          row: _TimeRow.prep,
           title: context.tr('recipe_editor_prep_time'),
-          value: form.prepMinutes,
-          min: 0,
-          max: kEditorMaxMinutes,
-          unit: minutes,
+          minutes: form.prepMinutes,
           onChanged: (v) => form.prepMinutes = v,
         ),
-        _StepperRow(
+        _durationRow(
+          context,
+          row: _TimeRow.cook,
           title: context.tr('recipe_editor_cook_time'),
-          value: form.cookMinutes,
-          min: 0,
-          max: kEditorMaxMinutes,
-          unit: minutes,
+          minutes: form.cookMinutes,
           onChanged: (v) => form.cookMinutes = v,
         ),
         _StepperRow(
@@ -246,6 +276,95 @@ class RecipeEditorTimesStep extends StatelessWidget {
       ],
     );
   }
+
+  Widget _durationRow(
+    BuildContext context, {
+    required _TimeRow row,
+    required String title,
+    required int minutes,
+    required ValueChanged<int> onChanged,
+  }) {
+    final lang = Localizations.localeOf(context).languageCode;
+    return PickerRow(
+      title: title,
+      value: editorMinutesLabel(minutes, lang),
+      expanded: _open == row,
+      onExpandedChanged: (open) => _toggle(row, open),
+      picker: RecipeEditorDurationPicker(
+        minutes: minutes,
+        semanticLabel: title,
+        onChanged: onChanged,
+      ),
+    );
+  }
+}
+
+/// "0 Min", "45 Min", "1 Std. 15 Min".
+String editorMinutesLabel(int minutes, String languageCode) => minutes <= 0
+    ? AppTranslations.get(
+        'recipe_cook_minutes_short',
+        languageCode,
+        params: {'n': '0'},
+      )
+    : formatDurationLabel(Duration(minutes: minutes), languageCode);
+
+/// A duration from 0 to [kEditorMaxMinutes] as an hours wheel and a minutes
+/// wheel (iOS timer); from AX3 on a number field in minutes with the digit
+/// keypad, because the wheels would be too small to read.
+class RecipeEditorDurationPicker extends StatelessWidget {
+  const RecipeEditorDurationPicker({
+    super.key,
+    required this.minutes,
+    required this.onChanged,
+    required this.semanticLabel,
+  });
+
+  final int minutes;
+  final ValueChanged<int> onChanged;
+
+  /// What VoiceOver calls the field at AX sizes ("Vorbereitung").
+  final String semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = minutes.clamp(0, kEditorMaxMinutes);
+    if (pickerUsesField(context)) {
+      return PickerNumberField(
+        value: value,
+        min: 0,
+        max: kEditorMaxMinutes,
+        unit: context.tr('recipe_editor_minutes_unit'),
+        semanticLabel: semanticLabel,
+        onChanged: onChanged,
+      );
+    }
+    final hours = value ~/ 60;
+    final rest = value % 60;
+    void set(int h, int m) =>
+        onChanged((h * 60 + m).clamp(0, kEditorMaxMinutes));
+    return PickerWheel(
+      columns: [
+        WheelColumn(
+          labels: [
+            for (var h = 0; h <= kEditorMaxMinutes ~/ 60; h++)
+              context.tr('recipe_cook_hours_short', params: {'n': '$h'}),
+          ],
+          selectedIndex: hours,
+          onSelected: (h) => set(h, rest),
+          semanticLabel: context.tr('setp_picker_hours'),
+        ),
+        WheelColumn(
+          labels: [
+            for (var m = 0; m < 60; m++)
+              context.tr('recipe_cook_minutes_short', params: {'n': '$m'}),
+          ],
+          selectedIndex: rest,
+          onSelected: (m) => set(hours, m),
+          semanticLabel: context.tr('setp_picker_minutes'),
+        ),
+      ],
+    );
+  }
 }
 
 class _StepperRow extends StatelessWidget {
@@ -255,14 +374,12 @@ class _StepperRow extends StatelessWidget {
     required this.min,
     required this.max,
     required this.onChanged,
-    this.unit,
   });
 
   final String title;
   final int value;
   final int min;
   final int max;
-  final String? unit;
   final ValueChanged<int> onChanged;
 
   @override
@@ -272,7 +389,6 @@ class _StepperRow extends StatelessWidget {
       value: value,
       min: min,
       max: max,
-      unit: unit,
       semanticLabel: title,
       onChanged: onChanged,
     );
@@ -305,7 +421,7 @@ class _StepperRow extends StatelessWidget {
 
 /// Step 3 "Zutaten": one field per ingredient, read by the add-item parser
 /// ("200 g Feta" → "200 g · Feta"); Return adds the next row, a swipe to
-/// the left deletes with undo.
+/// the left reveals "Löschen" (a full swipe deletes at once), with undo.
 class RecipeEditorIngredientsStep extends StatelessWidget {
   const RecipeEditorIngredientsStep({
     super.key,
@@ -325,7 +441,10 @@ class RecipeEditorIngredientsStep extends StatelessWidget {
   final String? error;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: form.structure, builder: _build);
+
+  Widget _build(BuildContext context, Widget? _) {
     final error = this.error;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -335,6 +454,7 @@ class RecipeEditorIngredientsStep extends StatelessWidget {
           children: [
             for (final line in form.ingredients)
               _Deletable(
+                key: ValueKey('ingredient-${line.id}'),
                 line: line,
                 onDelete: onDelete,
                 child: _IngredientRow(
@@ -355,8 +475,11 @@ class RecipeEditorIngredientsStep extends StatelessWidget {
   }
 }
 
+/// A row with the iOS swipe action "Löschen" (destructive, a full swipe
+/// runs it); also a VoiceOver custom action.
 class _Deletable extends StatelessWidget {
   const _Deletable({
+    super.key,
     required this.line,
     required this.onDelete,
     required this.child,
@@ -367,21 +490,17 @@ class _Deletable extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final label = context.tr('recipe_editor_delete');
-    return Semantics(
-      customSemanticsActions: {
-        CustomSemanticsAction(label: label): () => onDelete(line),
-      },
-      child: Dismissible(
-        key: ValueKey('line-${line.id}'),
-        direction: DismissDirection.endToStart,
-        background: RecipeEditorDeleteBackground(label: label),
-        onDismissed: (_) => onDelete(line),
-        child: ColoredBox(color: context.colors.surface, child: child),
+  Widget build(BuildContext context) => SwipeActions(
+    trailingActions: [
+      SwipeAction(
+        label: context.tr('recipe_editor_delete'),
+        icon: AvoIcons.trash,
+        destructive: true,
+        onPressed: () => onDelete(line),
       ),
-    );
-  }
+    ],
+    child: ColoredBox(color: context.colors.surface, child: child),
+  );
 }
 
 class _IngredientRow extends StatelessWidget {
@@ -397,38 +516,6 @@ class _IngredientRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.colors;
-    final lang = Localizations.localeOf(context).languageCode;
-    final parsed = parseIngredientLine(line.text, lang);
-    final secondary = context.text(
-      AvoTextStyle.subhead,
-      color: colors.secondaryLabel,
-    );
-    Widget? summary;
-    if (parsed != null) {
-      summary = parsed.hasName
-          ? Text(ingredientSummary(parsed, lang), style: secondary)
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: AvoSpacing.xxs),
-                  child: AvoIcon(
-                    AvoIcons.questionmarkCircle,
-                    size: context.typography.sizeOf(AvoTextStyle.subhead),
-                    color: colors.secondaryLabel,
-                  ),
-                ),
-                const SizedBox(width: AvoSpacing.xs),
-                Expanded(
-                  child: Text(
-                    context.tr('recipe_editor_name_missing'),
-                    style: secondary,
-                  ),
-                ),
-              ],
-            );
-    }
     return Padding(
       padding: _rowPadding,
       child: Column(
@@ -443,12 +530,50 @@ class _IngredientRow extends StatelessWidget {
             onSubmitted: (_) => onSubmitted(),
             onChanged: (_) => onChanged(),
           ),
-          if (summary != null) ...[
-            const SizedBox(height: AvoSpacing.xxs),
-            ExcludeSemantics(child: summary),
-          ],
+          // Only the line under the field follows the typing.
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: line.controller,
+            builder: (context, value, _) => _summary(context, value.text),
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _summary(BuildContext context, String text) {
+    final colors = context.colors;
+    final lang = Localizations.localeOf(context).languageCode;
+    final parsed = parseIngredientLine(text, lang);
+    if (parsed == null) return const SizedBox.shrink();
+    final secondary = context.text(
+      AvoTextStyle.subhead,
+      color: colors.secondaryLabel,
+    );
+    final Widget summary = parsed.hasName
+        ? Text(ingredientSummary(parsed, lang), style: secondary)
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: AvoSpacing.xxs),
+                child: AvoIcon(
+                  AvoIcons.questionmarkCircle,
+                  size: context.typography.sizeOf(AvoTextStyle.subhead),
+                  color: colors.secondaryLabel,
+                ),
+              ),
+              const SizedBox(width: AvoSpacing.xs),
+              Expanded(
+                child: Text(
+                  context.tr('recipe_editor_name_missing'),
+                  style: secondary,
+                ),
+              ),
+            ],
+          );
+    return Padding(
+      padding: const EdgeInsets.only(top: AvoSpacing.xxs),
+      child: ExcludeSemantics(child: summary),
     );
   }
 }
@@ -501,7 +626,10 @@ class RecipeEditorInstructionsStep extends StatelessWidget {
   final String? authorError;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: form.structure, builder: _build);
+
+  Widget _build(BuildContext context, Widget? _) {
     final colors = context.colors;
     final stepsError = this.stepsError;
     final authorError = this.authorError;
@@ -514,6 +642,7 @@ class RecipeEditorInstructionsStep extends StatelessWidget {
           children: [
             for (var i = 0; i < form.steps.length; i++)
               _Deletable(
+                key: ValueKey('step-${form.steps[i].id}'),
                 line: form.steps[i],
                 onDelete: onDelete,
                 child: _StepRow(number: i + 1, line: form.steps[i]),
@@ -592,7 +721,6 @@ class _StepRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final lang = Localizations.localeOf(context).languageCode;
-    final times = detectStepTimes(line.text);
     final number = Text(
       '${this.number}',
       style: context.text(
@@ -615,37 +743,48 @@ class _StepRow extends StatelessWidget {
           ),
           textInputAction: TextInputAction.newline,
         ),
-        if (times.isNotEmpty) ...[
-          const SizedBox(height: AvoSpacing.xxs),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: AvoSpacing.xxs),
-                child: AvoIcon(
-                  AvoIcons.clock,
-                  size: context.typography.sizeOf(AvoTextStyle.subhead),
-                  color: colors.secondaryLabel,
-                ),
-              ),
-              const SizedBox(width: AvoSpacing.xs),
-              Expanded(
-                child: Text(
-                  context.tr(
-                    'recipe_editor_step_timer',
-                    params: {
-                      'time': formatDurationLabel(times.first.duration, lang),
-                    },
+        // Only the timer hint follows the typing.
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: line.controller,
+          builder: (context, value, _) {
+            final times = detectStepTimes(value.text);
+            if (times.isEmpty) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: AvoSpacing.xxs),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: AvoSpacing.xxs),
+                    child: AvoIcon(
+                      AvoIcons.clock,
+                      size: context.typography.sizeOf(AvoTextStyle.subhead),
+                      color: colors.secondaryLabel,
+                    ),
                   ),
-                  style: context.text(
-                    AvoTextStyle.subhead,
-                    color: colors.secondaryLabel,
+                  const SizedBox(width: AvoSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      context.tr(
+                        'recipe_editor_step_timer',
+                        params: {
+                          'time': formatDurationLabel(
+                            times.first.duration,
+                            lang,
+                          ),
+                        },
+                      ),
+                      style: context.text(
+                        AvoTextStyle.subhead,
+                        color: colors.secondaryLabel,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
-        ],
+            );
+          },
+        ),
       ],
     );
     return Padding(

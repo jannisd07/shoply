@@ -83,6 +83,7 @@ class _CategoryRecipesScreenState extends ConsumerState<CategoryRecipesScreen>
     final title = recipeCategoryTitle(context, widget.categoryId);
 
     return RecipesBrowsePage(
+      title: title,
       onBack: () => context.pop(),
       sort: _sort,
       onSort: (s) => setState(() => _sort = s),
@@ -102,7 +103,8 @@ class _CategoryRecipesScreenState extends ConsumerState<CategoryRecipesScreen>
         fits: fits,
         showCalories: calories,
         onOpen: (Recipe r) => openBrowseRecipe(context, r),
-        onMenu: (anchor, r) => showRecipeCardMenu(anchor, ref, r),
+        onMenu: (anchor, r, preview) =>
+            showRecipeCardMenu(anchor, ref, r, preview: preview),
         emptyTitle: context.tr(
           'recipe_browse_category_empty_title',
           params: {'name': title},

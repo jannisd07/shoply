@@ -3,6 +3,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:shoply/core/constants/legal_links.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipe_detail_sections.dart'
+    show RecipeRowPress;
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/full_screen_editor.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
@@ -69,8 +71,7 @@ class _RecipeReportScreenState extends State<RecipeReportScreen> {
                   label: recipeReportReasonText(context, r),
                   excludeSemantics: true,
                   onTap: () => setState(() => _reason = r),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  child: RecipeRowPress(
                     onTap: () => setState(() => _reason = r),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(

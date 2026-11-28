@@ -15,6 +15,8 @@ import 'package:shoply/presentation/screens/offers/offer_text.dart';
 import 'package:shoply/presentation/screens/offers/store_menu.dart';
 import 'package:shoply/presentation/screens/offers/widgets/offer_price_tag.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipe_detail_data.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipe_detail_sections.dart'
+    show RecipeRowPress;
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
 
@@ -217,8 +219,7 @@ class _RecipeOfferSummaryState extends ConsumerState<RecipeOfferSummary> {
       hint: context.tr('offer_recipe_row_hint_a11y'),
       onTap: open,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: RecipeRowPress(
         onTap: open,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: _kRowMin),

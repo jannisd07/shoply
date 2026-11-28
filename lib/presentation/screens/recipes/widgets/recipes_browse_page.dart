@@ -20,7 +20,6 @@ const double kRecipesTitleGap = 8; // D2
 
 const double _kMetaToChips = AvoSpacing.xs;
 const double _kChipsToGrid = AvoSpacing.m;
-const double _kSkeletonTileAspect = 4 / 3; // D2 grid photo
 
 /// Category label ids and the translation keys of their names, including
 /// the diet ids the search links here (`gluten-free`, `low-carb`).
@@ -43,7 +42,8 @@ const Map<String, String> _kCategoryNameKeys = {
 };
 
 /// Title of a category page: the category's name, "Rezepte mit Feta" for an
-/// ingredient, else the id in title case.
+/// ingredient. An id without a translation never shows raw (an English
+/// label id): the page is then simply "Rezepte".
 String recipeCategoryTitle(BuildContext context, String categoryId) {
   final ingredient = ingredientOfCategory(categoryId);
   if (ingredient != null) {
@@ -57,11 +57,7 @@ String recipeCategoryTitle(BuildContext context, String categoryId) {
     final name = context.tr(key);
     if (name != key) return name;
   }
-  return categoryId
-      .replaceAll(RegExp(r'[_-]'), ' ')
-      .split(' ')
-      .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
-      .join(' ');
+  return context.tr('common_tab_recipes');
 }
 
 /// Label of a list filter chip.
@@ -169,7 +165,7 @@ class RecipesBrowsePageContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final slivers = <Widget>[SliverToBoxAdapter(child: _header(context))];
     if (loading) {
-      slivers.add(const SliverToBoxAdapter(child: _GridSkeleton()));
+      slivers.add(const SliverToBoxAdapter(child: RecipeGridSkeleton()));
     } else if (total == 0) {
       slivers.add(
         SliverToBoxAdapter(
@@ -324,62 +320,23 @@ class RecipesBrowsePageContent extends StatelessWidget {
   }
 }
 
-/// Grid placeholders for the very first load: calm `fill` tiles.
-class _GridSkeleton extends StatelessWidget {
-  const _GridSkeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    final fill = context.colors.fill;
-    Widget tile() => AspectRatio(
-      aspectRatio: _kSkeletonTileAspect,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(AvoRadii.card),
-        ),
-      ),
-    );
-    final row = recipeGridColumns(context) == 1
-        ? tile()
-        : Row(
-            children: [
-              Expanded(child: tile()),
-              const SizedBox(width: AvoSpacing.m),
-              Expanded(child: tile()),
-            ],
-          );
-    return Semantics(
-      container: true,
-      label: context.tr('loading'),
-      child: ExcludeSemantics(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
-          child: Column(
-            children: [
-              row,
-              const SizedBox(height: AvoSpacing.xl),
-              row,
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// A pushed recipes page (category, "Alle", "Beliebt"): the plain D2
 /// background, the scrolling [content] under the glass toolbar with back
-/// and, when [sort] is set, the sort menu (Konzept 13 §5.1).
-class RecipesBrowsePage extends StatelessWidget {
+/// and, when [sort] is set, the sort menu (Konzept 13 §5.1). Once the large
+/// title has scrolled under the toolbar, [title] shows inline in it.
+class RecipesBrowsePage extends StatefulWidget {
   const RecipesBrowsePage({
     super.key,
+    required this.title,
     required this.content,
     required this.onBack,
     this.sort,
     this.onSort,
     this.onRefresh,
   });
+
+  /// The page's title, the same as the large title of [content].
+  final String title;
 
   /// One sliver, usually a [RecipesBrowsePageContent].
   final Widget content;
@@ -391,15 +348,50 @@ class RecipesBrowsePage extends StatelessWidget {
   final Future<void> Function()? onRefresh;
 
   @override
+  State<RecipesBrowsePage> createState() => _RecipesBrowsePageState();
+}
+
+class _RecipesBrowsePageState extends State<RecipesBrowsePage> {
+  final _scroll = ScrollController();
+  final _inline = ValueNotifier<bool>(false);
+
+  /// Scroll offset after which the inline title shows: the large title's
+  /// line height (read in build, it follows Dynamic Type).
+  double _threshold = double.infinity;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scroll
+      ..removeListener(_onScroll)
+      ..dispose();
+    _inline.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    final show = _scroll.hasClients && _scroll.offset > _threshold;
+    if (_inline.value != show) _inline.value = show;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final background = context.colors.backgroundPlain;
-    final refresh = onRefresh;
-    final current = sort;
+    final refresh = widget.onRefresh;
+    final current = widget.sort;
+    final onSort = widget.onSort;
+    _threshold = context.typography.lineHeightOf(AvoTextStyle.largeTitle);
     return ColoredBox(
       color: background,
       child: Stack(
         children: [
           CustomScrollView(
+            controller: _scroll,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             physics: const AlwaysScrollableScrollPhysics(
               parent: BouncingScrollPhysics(),
@@ -415,7 +407,7 @@ class RecipesBrowsePage extends StatelessWidget {
                       kRecipesTitleGap,
                   bottom: ShellInsets.bottom(context),
                 ),
-                sliver: content,
+                sliver: widget.content,
               ),
             ],
           ),
@@ -429,35 +421,39 @@ class RecipesBrowsePage extends StatelessWidget {
             top: GlassToolbar.topOffset(context),
             left: 0,
             right: 0,
-            child: GlassToolbar(
-              leading: GlassIconButton(
-                icon: const AvoIcon(AvoIcons.chevronBack),
-                semanticLabel: context.tr('back'),
-                onPressed: onBack,
-              ),
-              trailing: [
-                if (current != null && onSort != null)
-                  Builder(
-                    builder: (anchor) => GlassIconButton(
-                      icon: const AvoIcon(AvoIcons.arrowUpArrowDown),
-                      semanticLabel:
-                          '${context.tr('recipe_browse_sort')}, '
-                          '${recipeSortLabel(context, current)}',
-                      onPressed: () => showAvoMenu(
-                        anchor,
-                        semanticLabel: context.tr('recipe_browse_sort'),
-                        items: [
-                          for (final s in RecipeSort.values)
-                            AvoMenuItem(
-                              label: recipeSortLabel(context, s),
-                              checked: s == current,
-                              onSelected: () => onSort?.call(s),
-                            ),
-                        ],
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _inline,
+              builder: (context, show, _) => GlassToolbar(
+                leading: GlassIconButton(
+                  icon: const AvoIcon(AvoIcons.chevronBack),
+                  semanticLabel: context.tr('back'),
+                  onPressed: widget.onBack,
+                ),
+                title: show ? widget.title : null,
+                trailing: [
+                  if (current != null && onSort != null)
+                    Builder(
+                      builder: (anchor) => GlassIconButton(
+                        icon: const AvoIcon(AvoIcons.arrowUpArrowDown),
+                        semanticLabel:
+                            '${context.tr('recipe_browse_sort')}, '
+                            '${recipeSortLabel(context, current)}',
+                        onPressed: () => showAvoMenu(
+                          anchor,
+                          semanticLabel: context.tr('recipe_browse_sort'),
+                          items: [
+                            for (final s in RecipeSort.values)
+                              AvoMenuItem(
+                                label: recipeSortLabel(context, s),
+                                checked: s == current,
+                                onSelected: () => onSort(s),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

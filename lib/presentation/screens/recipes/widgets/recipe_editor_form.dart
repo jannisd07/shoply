@@ -13,8 +13,9 @@ const int kEditorDefaultServings = 2;
 const int kEditorMinServings = 1;
 const int kEditorMaxServings = 20;
 
-/// Longest preparation or cooking time the steppers offer (10 h).
-const int kEditorMaxMinutes = 600;
+/// Longest preparation or cooking time the duration wheels offer
+/// (10 h 59 min: an hours wheel 0–10 and a minutes wheel 0–59).
+const int kEditorMaxMinutes = 10 * 60 + 59;
 
 /// Difficulty labels, the same ids as the recipe filters (Konzept 13 §5.1).
 const List<String> kEditorDifficulties = ['easy', 'medium', 'advanced'];
@@ -160,9 +161,16 @@ enum RecipeEditorIssue {
   };
 }
 
+/// A listenable that fires on request.
+class _Signal extends ChangeNotifier {
+  void fire() => notifyListeners();
+}
+
 /// Everything the recipe editor edits, independent of widgets and services.
 /// Notifies on every change (text, numbers, rows, photo), which drives the
-/// automatic draft and the change detection.
+/// automatic draft and the change detection. [structure] fires only for
+/// what the steps draw outside the text fields (rows added, removed or
+/// moved, numbers, difficulty, photo), so typing rebuilds only its own row.
 class RecipeEditorForm extends ChangeNotifier {
   RecipeEditorForm() {
     name.addListener(notifyListeners);
@@ -193,6 +201,12 @@ class RecipeEditorForm extends ChangeNotifier {
 
   /// Rows removed with undo; disposed with the form.
   final List<RecipeEditorLine> _removed = [];
+
+  final _Signal _structure = _Signal();
+
+  /// Fires when rows, numbers, difficulty or the photo change, never for
+  /// typing (that is [RecipeEditorLine.controller] and the form itself).
+  Listenable get structure => _structure;
 
   bool _disposed = false;
 
@@ -235,6 +249,11 @@ class RecipeEditorForm extends ChangeNotifier {
 
   void _set(VoidCallback change) {
     change();
+    _changedStructure();
+  }
+
+  void _changedStructure() {
+    _structure.fire();
     notifyListeners();
   }
 
@@ -256,7 +275,7 @@ class RecipeEditorForm extends ChangeNotifier {
       ..controller.addListener(notifyListeners);
     final index = after == null ? lines.length : lines.indexOf(after) + 1;
     lines.insert(index.clamp(0, lines.length), line);
-    notifyListeners();
+    _changedStructure();
     return line;
   }
 
@@ -272,7 +291,7 @@ class RecipeEditorForm extends ChangeNotifier {
       filler = RecipeEditorLine()..controller.addListener(notifyListeners);
       lines.add(filler);
     }
-    notifyListeners();
+    _changedStructure();
     return () {
       if (_disposed || lines.contains(line)) return;
       if (filler != null && lines.length == 1 && filler.text.isEmpty) {
@@ -281,7 +300,7 @@ class RecipeEditorForm extends ChangeNotifier {
       }
       lines.insert(index.clamp(0, lines.length), line);
       _removed.remove(line);
-      notifyListeners();
+      _changedStructure();
     };
   }
 
@@ -398,7 +417,7 @@ class RecipeEditorForm extends ChangeNotifier {
         ].where((p) => p.isNotEmpty).join(' '),
     ]);
     _replaceRows(steps, draft.instructions);
-    notifyListeners();
+    _changedStructure();
   }
 
   /// Fills the form from a published recipe (edit mode).
@@ -421,7 +440,7 @@ class RecipeEditorForm extends ChangeNotifier {
       for (final i in recipe.ingredients) ingredientInputText(i, languageCode),
     ]);
     _replaceRows(steps, recipe.instructions);
-    notifyListeners();
+    _changedStructure();
   }
 
   /// The draft to save; [imagePath] is the photo copy in the drafts folder.
@@ -481,6 +500,7 @@ class RecipeEditorForm extends ChangeNotifier {
     for (final l in [...ingredients, ...steps, ..._removed]) {
       l.dispose();
     }
+    _structure.dispose();
     super.dispose();
   }
 }

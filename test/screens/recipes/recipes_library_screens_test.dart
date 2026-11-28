@@ -161,6 +161,8 @@ Future<void> _pump(
   List<RecipeDraft> drafts = const [],
   List<Recipe>? byAuthor,
   bool failDelete = false,
+  bool offline = false,
+  List<Recipe>? catalog,
 }) async {
   tester.view.physicalSize = const Size(390 * 3, 844 * 3);
   tester.view.devicePixelRatio = 3;
@@ -169,11 +171,11 @@ Future<void> _pump(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        libraryCatalogProvider.overrideWithValue(_catalog),
+        libraryCatalogProvider.overrideWithValue(catalog ?? _catalog),
         libraryCatalogFailedProvider.overrideWithValue(false),
         libraryAllergiesProvider.overrideWithValue(const []),
         librarySavedProvider.overrideWith((ref) => ref.watch(_savedState)),
-        isOfflineProvider.overrideWithValue(false),
+        isOfflineProvider.overrideWithValue(offline),
         authUserIdProvider.overrideWithValue('me'),
         creatorFollowBackendProvider.overrideWithValue(_FakeBackend()),
         recipeLibraryActionsProvider.overrideWith(
@@ -326,7 +328,21 @@ void main() {
         byAuthor: const [],
       );
       expect(find.text('This page is no longer available.'), findsOneWidget);
-      expect(find.text('Go to recipes'), findsOneWidget);
+      // Goes back where the person came from (P3-27), not to the tab.
+      expect(find.text('Back'), findsOneWidget);
+    });
+
+    testWidgets('offline with nothing loaded says so instead of loading', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        const RecipeAuthorPage(authorId: 'gone', authorName: 'Kim'),
+        byAuthor: const [],
+        offline: true,
+      );
+      expect(find.text('No connection.'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
     });
   });
 
@@ -417,6 +433,21 @@ void main() {
         findsOneWidget,
       );
       await _settleToast(tester);
+    });
+
+    testWidgets('offline with nothing loaded: offline state with retry', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        const MyRecipesScreen(),
+        offline: true,
+        catalog: const [],
+      );
+      expect(find.text('No connection.'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(find.text('No connection.'), findsOneWidget);
     });
 
     testWidgets('no recipes: empty state with "Write a recipe"', (

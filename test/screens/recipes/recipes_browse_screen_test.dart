@@ -5,10 +5,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_screen.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipe_detail_data.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_state.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/select_list_bottom_sheet.dart';
+import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
 import 'package:shoply/presentation/widgets/design/filter_chip.dart';
+import 'package:shoply/presentation/widgets/design/glass_toolbar.dart';
 import 'package:shoply/presentation/widgets/design/recipe_card.dart';
+import 'package:shoply/presentation/widgets/design/search_field.dart';
 import 'package:shoply/presentation/widgets/design/segmented_control.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 import 'package:shoply/presentation/widgets/tips/tip_row.dart';
@@ -215,16 +220,75 @@ void main() {
     expect(find.text('dal'), findsWidgets);
   });
 
-  testWidgets('hero action opens the detail with "to list"', (tester) async {
+  testWidgets('hero action opens "Add ingredients to list" at once (P1-1)', (
+    tester,
+  ) async {
     final router = browseRouter();
-    await pumpBrowse(
-      tester,
-      _ready(listItems: [nameStems('Tomaten'), nameStems('Feta')]),
-      router: router,
-    );
+    await pumpBrowse(tester, [
+      ..._ready(listItems: [nameStems('Tomaten'), nameStems('Feta')]),
+      currentUserProvider.overrideWith((ref) async => null),
+      recipeTargetListsProvider.overrideWithValue(const []),
+      recipeTargetListProvider.overrideWith((ref, id) => null),
+      recipeListOpenItemsProvider.overrideWith((ref, id) => null),
+    ], router: router);
     await tester.tap(find.text('Add ingredients to list'));
     await tester.pumpAndSettle();
-    expect(find.text('at /recipes/shakshuka?action=to-list'), findsOneWidget);
+    // The full screen itself, not the detail first.
+    expect(find.byType(RecipeToListScreen), findsOneWidget);
+    expect(find.textContaining('at /recipes/shakshuka'), findsNothing);
+  });
+
+  testWidgets('first start offline: one empty state with a retry (P2-10)', (
+    tester,
+  ) async {
+    await pumpBrowse(
+      tester,
+      browseOverrides(seed: null, fresh: const [], offline: true),
+    );
+    await tester.pump();
+    expect(find.text('Recipes load once you\'re online.'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+    expect(find.text('Offline. You\'re seeing saved recipes.'), findsNothing);
+    expect(find.text('No recipes in this language yet.'), findsNothing);
+    expect(find.text('Write the first recipe'), findsNothing);
+  });
+
+  testWidgets('the large title shows inline once scrolled away (P2-2)', (
+    tester,
+  ) async {
+    await pumpBrowse(tester, _ready());
+    final toolbar = find.byType(GlassToolbar);
+    String? inline() => tester.widget<GlassToolbar>(toolbar).title;
+    expect(inline(), isNull);
+    await tester.drag(
+      find.byType(CustomScrollView).first,
+      const Offset(0, -300),
+    );
+    await tester.pumpAndSettle();
+    expect(inline(), 'Recipes');
+  });
+
+  testWidgets('the active search field stays under the hits (P2-4)', (
+    tester,
+  ) async {
+    await pumpBrowse(tester, _ready());
+    await tester.tap(find.byType(EditableText));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.enterText(find.byType(EditableText), 'a');
+    await tester.pump(const Duration(milliseconds: 600));
+    final before = tester.getTopLeft(find.byType(AvoSearchField)).dy;
+    await tester.drag(
+      find.byType(CustomScrollView).first,
+      const Offset(0, -400),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byType(AvoSearchField)).dy, before);
+    // Still the same field with its text; scrolling the hits only lowers
+    // the keyboard, as in iOS search.
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      'a',
+    );
   });
 
   testWidgets('"All" of popular opens the popular page', (tester) async {

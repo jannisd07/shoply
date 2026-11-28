@@ -8,6 +8,8 @@ import 'perf_harness.dart';
 /// cold image cache (new photo URLs each run, decoded cache emptied); the
 /// photos load and decode while the tab scrolls down and back up.
 /// Target: 90th percentile ≤ 8.3 ms; limit: ≤ 16 ms.
+///
+/// S5b types a query into the search with ~300 recipes in the catalogue.
 void main() {
   perfBinding();
   late PerfImageServer images;
@@ -32,6 +34,41 @@ void main() {
     await measure('s5_recipes_tab', () async {
       await flingSeries(tester, tab, down: true, times: 5);
       await flingSeries(tester, tab, down: false, times: 5);
+    });
+  });
+
+  // S5b "Suche tippen": ~300 recipes, the query typed letter by letter;
+  // every letter searches the whole catalogue (names, ingredients, labels,
+  // creators) and rebuilds the hits. Same budget as S5.
+  testWidgets('S5b recipes search typing, large catalogue', (tester) async {
+    coldImageCache();
+    final recipes = perfLargeRecipeCatalogue(images);
+    await tester.pumpWidget(
+      perfApp(
+        overrides: recipesTabOverrides(recipes),
+        router: recipesTabRouter(),
+      ),
+    );
+    await idle(tester, const Duration(milliseconds: 300));
+    await tester.tap(find.byType(EditableText));
+    await idle(tester, const Duration(milliseconds: 300));
+
+    const query = 'Linsen Kokos';
+    await measure('s5b_recipes_search_typing', () async {
+      for (var i = 1; i <= query.length; i++) {
+        await tester.enterText(
+          find.byType(EditableText),
+          query.substring(0, i),
+        );
+        await idle(tester, const Duration(milliseconds: 120));
+      }
+      for (var i = query.length - 1; i >= 0; i--) {
+        await tester.enterText(
+          find.byType(EditableText),
+          query.substring(0, i),
+        );
+        await idle(tester, const Duration(milliseconds: 120));
+      }
     });
   });
 }

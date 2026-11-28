@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/core/constants/recipe_categories.dart';
 import 'package:shoply/data/models/dietary_preference.dart';
+import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/models/user_model.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_state.dart';
@@ -278,6 +279,51 @@ void main() {
     test('nothing found', () {
       expect(_search('Halloumi-Burger').isEmpty, isTrue);
       expect(_search('  ').isEmpty, isTrue);
+    });
+
+    test('one catalogue is indexed once; a new catalogue is searched anew '
+        '(P2-9)', () {
+      final catalogue = browseCatalogue();
+      RecipeSearchResults search(List<Recipe> list, String q) =>
+          searchRecipes(list, q, categoryName: (c) => c.id, dietName: (d) => d);
+      List<String> ids(RecipeSearchResults r) => [
+        for (final x in r.recipes) x.id,
+      ];
+      // Letter by letter on the same list: the same hits as a fresh search.
+      for (final q in ['f', 'fe', 'fet', 'feta', 'kurbis', 'deniz']) {
+        expect(ids(search(catalogue, q)), ids(_search(q)), reason: q);
+        expect(
+          search(catalogue, q).authors.map((a) => a.id),
+          _search(q).authors.map((a) => a.id),
+          reason: q,
+        );
+      }
+      // The server's answer is a new list: it is searched, not the old one.
+      final fresh = [...catalogue, browseRecipe('feta2', name: 'Feta-Bowl')];
+      expect(ids(search(fresh, 'feta')), contains('feta2'));
+      expect(ids(search(catalogue, 'feta')), isNot(contains('feta2')));
+    });
+
+    test('quick filters and categories are kept per catalogue', () {
+      final catalogue = browseCatalogue();
+      expect(
+        identical(
+          availableQuickFilters(catalogue),
+          availableQuickFilters(catalogue),
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          categoriesWithRecipes(catalogue),
+          categoriesWithRecipes(catalogue),
+        ),
+        isTrue,
+      );
+      expect(
+        categoriesWithRecipes([...catalogue]).map((c) => c.id),
+        categoriesWithRecipes(catalogue).map((c) => c.id),
+      );
     });
   });
 

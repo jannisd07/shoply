@@ -28,11 +28,6 @@ const double _kSectionTop = AvoSpacing.xl; // D2 20
 const double _kHeaderToGrid = 10; // D2
 const double _kStatusGap = AvoSpacing.s;
 
-/// Photo placeholders of the first load (Konzept 13 §3.3): the hero and two
-/// rows of grid tiles as calm `fill` shapes.
-const int _kSkeletonRows = 2;
-const double _kSkeletonTileAspect = 4 / 3; // D2 grid photo
-
 /// Which part of the tab shows.
 enum RecipesSegment { discover, plan }
 
@@ -88,6 +83,8 @@ class RecipesBrowseContent extends StatelessWidget {
     this.onQuerySubmitted,
     this.searching = false,
     this.searchSliver,
+    this.topInset = 0,
+    this.toolbarHeight = 0,
     this.offline = false,
     this.refreshFailed = false,
     this.onRetry,
@@ -129,6 +126,15 @@ class RecipesBrowseContent extends StatelessWidget {
   /// the large title folds away.
   final bool searching;
   final Widget? searchSliver;
+
+  /// Space above the toolbar row (`GlassToolbar.topOffset`). While searching
+  /// it moves into the pinned field's layer, so the field sits in the
+  /// toolbar's row.
+  final double topInset;
+
+  /// The toolbar row and the gap below it; folds away with the large title
+  /// while searching.
+  final double toolbarHeight;
 
   final bool offline;
 
@@ -181,15 +187,57 @@ class RecipesBrowseContent extends StatelessWidget {
 
   bool get _plan => showPlanSegment && segment == RecipesSegment.plan;
 
+  /// Searching in Entdecken: the field is pinned at the top.
+  bool get _searchingHere => searching && !_plan;
+
+  /// First start without a connection and nothing stored (P2-10): one empty
+  /// state that says so, no "Erstes Rezept schreiben".
+  bool get _offlineEmpty => offline && catalogueEmpty && !searching;
+
   @override
-  Widget build(BuildContext context) {
-    final slivers = <Widget>[SliverToBoxAdapter(child: _header(context))];
+  Widget build(BuildContext context) =>
+      _FieldKeyScope(builder: (fieldKey) => _build(context, fieldKey));
+
+  Widget _build(BuildContext context, GlobalKey fieldKey) {
+    final slivers = <Widget>[
+      SliverToBoxAdapter(key: const ValueKey('head'), child: _header(context)),
+    ];
+    if (!_plan) slivers.add(_field(context, fieldKey));
+    final after = _afterField(context);
+    if (after != null) {
+      slivers.add(
+        SliverToBoxAdapter(key: const ValueKey('after'), child: after),
+      );
+    }
     if (_plan) {
       slivers.add(planContent ?? const SliverToBoxAdapter());
     } else if (searching) {
       slivers.add(searchSliver ?? const SliverToBoxAdapter());
     } else if (loading) {
-      slivers.add(const SliverToBoxAdapter(child: _BrowseSkeleton()));
+      slivers.add(
+        const SliverToBoxAdapter(
+          child: RecipeGridSkeleton(
+            heroHeight: RecipeHeroCard.browseHeight,
+            heroGap: _kSectionTop + _kHeaderToGrid,
+            top: _kChipsToHero,
+          ),
+        ),
+      );
+    } else if (_offlineEmpty) {
+      slivers.add(
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(top: AvoSpacing.xxxl),
+            child: EmptyState(
+              title: context.tr('recipe_browse_offline_empty_title'),
+              actionLabel: onRetry == null
+                  ? null
+                  : context.tr('common_try_again'),
+              onAction: onRetry,
+            ),
+          ),
+        ),
+      );
     } else if (catalogueEmpty) {
       slivers.add(
         SliverToBoxAdapter(
@@ -210,33 +258,49 @@ class RecipesBrowseContent extends StatelessWidget {
     return SliverMainAxisGroup(slivers: slivers);
   }
 
+  /// Above the search field: the toolbar space, the large title, the status
+  /// (not while searching), the tip and the segment.
   Widget _header(BuildContext context) {
-    final colors = context.colors;
+    final searchingHere = _searchingHere;
     final children = <Widget>[
-      // Folds away while searching (Konzept 13 §4.1); the field below keeps
-      // its element, so focus survives.
+      // While searching the field takes the toolbar's row, so this space
+      // moves into its pinned layer.
+      if (!searchingHere && topInset > 0)
+        SizedBox(key: const ValueKey('inset'), height: topInset),
+      // Folds away while searching (Konzept 13 §4.1) on the standard spring;
+      // Reduce Motion: no movement. The field keeps its element, so focus
+      // survives.
       AnimatedSize(
         key: const ValueKey('title'),
-        duration: context.reduceMotion ? Duration.zero : AvoMotion.fadeReduced,
+        duration: context.reduceMotion
+            ? Duration.zero
+            : AvoMotion.standardSettle,
+        curve: AvoMotion.standardCurve,
         alignment: Alignment.topCenter,
-        child: searching
+        child: searchingHere
             ? const SizedBox(width: double.infinity)
-            : Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AvoSpacing.screen,
-                ),
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    context.tr('common_tab_recipes'),
-                    style: context.text(AvoTextStyle.largeTitle),
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (toolbarHeight > 0) SizedBox(height: toolbarHeight),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AvoSpacing.screen,
+                    ),
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        context.tr('common_tab_recipes'),
+                        style: context.text(AvoTextStyle.largeTitle),
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
       ),
     ];
 
-    final status = _status(context);
+    final status = searchingHere ? null : _status(context);
     if (status != null) {
       children.add(
         Padding(
@@ -289,25 +353,75 @@ class RecipesBrowseContent extends StatelessWidget {
       );
     }
 
-    if (!_plan) {
-      children.add(
-        Padding(
-          key: const ValueKey('search'),
-          padding: EdgeInsets.fromLTRB(
-            AvoSpacing.screen,
-            searching ? 0 : _kTitleToSearch,
-            AvoSpacing.screen,
-            0,
-          ),
-          child: AvoSearchField(
-            controller: searchController,
-            focusNode: searchFocus,
-            hint: context.tr('recipe_browse_search_hint'),
-            onChanged: onQueryChanged,
-            onSubmitted: onQuerySubmitted,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
+    );
+  }
+
+  /// The search field: below the large title, scrolling with the page; while
+  /// searching pinned in the toolbar's row on the plain background, so it
+  /// (with "Abbrechen") stays while the hits scroll under it (P2-4). The
+  /// [fieldKey] moves the same field between both places, so focus and
+  /// keyboard stay.
+  Widget _field(BuildContext context, GlobalKey fieldKey) {
+    final field = KeyedSubtree(
+      key: fieldKey,
+      child: AvoSearchField(
+        controller: searchController,
+        focusNode: searchFocus,
+        hint: context.tr('recipe_browse_search_hint'),
+        onChanged: onQueryChanged,
+        onSubmitted: onQuerySubmitted,
+      ),
+    );
+    if (_searchingHere) {
+      return PinnedHeaderSliver(
+        key: const ValueKey('field-pinned'),
+        child: ColoredBox(
+          color: context.colors.backgroundPlain,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              AvoSpacing.screen,
+              topInset,
+              AvoSpacing.screen,
+              AvoSpacing.xxs,
+            ),
+            child: field,
           ),
         ),
       );
+    }
+    return SliverToBoxAdapter(
+      key: const ValueKey('field'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AvoSpacing.screen,
+          _kTitleToSearch,
+          AvoSpacing.screen,
+          0,
+        ),
+        child: field,
+      ),
+    );
+  }
+
+  /// Below the search field: the status while searching, the chips and the
+  /// older diet hint. Null when there is nothing.
+  Widget? _afterField(BuildContext context) {
+    final children = <Widget>[];
+    final colors = context.colors;
+    if (_searchingHere) {
+      final status = _status(context);
+      if (status != null) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(top: _kStatusGap),
+            child: status,
+          ),
+        );
+      }
     }
 
     final showChips =
@@ -359,7 +473,7 @@ class RecipesBrowseContent extends StatelessWidget {
         ),
       );
     }
-
+    if (children.isEmpty) return null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -368,6 +482,7 @@ class RecipesBrowseContent extends StatelessWidget {
   }
 
   Widget? _status(BuildContext context) {
+    if (_offlineEmpty) return null;
     if (offline) {
       return StatusRow(
         kind: StatusKind.offline,
@@ -542,7 +657,7 @@ class RecipesBrowseContent extends StatelessWidget {
         excludeFromSemantics: true,
         onLongPress: () {
           AvoHaptics.light();
-          menu(anchor, hero);
+          menu(anchor, hero, recipeMenuPreview(anchor, card));
         },
         child: card,
       ),
@@ -550,66 +665,20 @@ class RecipesBrowseContent extends StatelessWidget {
   }
 }
 
-/// The first load without any local recipes: the hero and grid tiles as
-/// calm tone shapes, no shimmer, no spinner (Konzept 13 §3.3). One VoiceOver
-/// element, "Wird geladen".
-class _BrowseSkeleton extends StatelessWidget {
-  const _BrowseSkeleton();
+/// Holds the search field's [GlobalKey] for [RecipesBrowseContent], which is
+/// otherwise stateless.
+class _FieldKeyScope extends StatefulWidget {
+  const _FieldKeyScope({required this.builder});
+
+  final Widget Function(GlobalKey fieldKey) builder;
 
   @override
-  Widget build(BuildContext context) {
-    final fill = context.colors.fill;
-    Widget tile() => AspectRatio(
-      aspectRatio: _kSkeletonTileAspect,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(AvoRadii.card),
-        ),
-      ),
-    );
-    final columns = recipeGridColumns(context);
-    return Semantics(
-      container: true,
-      label: context.tr('loading'),
-      child: ExcludeSemantics(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AvoSpacing.screen,
-            _kChipsToHero,
-            AvoSpacing.screen,
-            0,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                height: RecipeHeroCard.browseHeight,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: fill,
-                    borderRadius: BorderRadius.circular(AvoRadii.group),
-                  ),
-                ),
-              ),
-              const SizedBox(height: _kSectionTop + _kHeaderToGrid),
-              for (var row = 0; row < _kSkeletonRows; row++) ...[
-                if (row > 0) const SizedBox(height: AvoSpacing.xl),
-                if (columns == 1)
-                  tile()
-                else
-                  Row(
-                    children: [
-                      Expanded(child: tile()),
-                      const SizedBox(width: AvoSpacing.m),
-                      Expanded(child: tile()),
-                    ],
-                  ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  State<_FieldKeyScope> createState() => _FieldKeyScopeState();
+}
+
+class _FieldKeyScopeState extends State<_FieldKeyScope> {
+  final _fieldKey = GlobalKey(debugLabel: 'recipesSearchField');
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_fieldKey);
 }
