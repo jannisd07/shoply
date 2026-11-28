@@ -3,6 +3,7 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shoply/core/constants/app_config.dart';
+import 'package:shoply/routes/deep_links.dart';
 
 /// Longest item name accepted from an action link (Siri/Shortcuts).
 const int actionItemNameMaxLength = 200;
@@ -222,8 +223,10 @@ class DeepLinkService {
         return '/recipes';
         
       case 'list':
+        // With a valid `?code=` it joins, like `mapCustomSchemeLink`.
         if (segments.length >= 2) {
-          return '/list/${segments[1]}';
+          return joinPathFor(uri.queryParameters['code']) ??
+              '/list/${segments[1]}';
         }
         return '/home';
         
@@ -232,14 +235,22 @@ class DeepLinkService {
           return '/author/${segments[1]}';
         }
         return '/recipes';
-        
-      case 'invite':
-        // Handle list invite links
+
+      case 'join':
+        // The share link the app builds (`AppConfig.generateShareLink`).
         if (segments.length >= 2) {
-          return '/invite/${segments[1]}';
+          return joinPathFor(segments[1]) ?? '/home';
         }
         return '/home';
-        
+
+      case 'invite':
+        // A list invite; with a valid `?code=` it joins by that code.
+        if (segments.length >= 2) {
+          return joinPathFor(uri.queryParameters['code']) ??
+              '/invite/${segments[1]}';
+        }
+        return '/home';
+
       default:
         return '/home';
     }
@@ -262,6 +273,13 @@ class DeepLinkService {
           return '/list/${segments[0]}';
         }
         return '/home';
+
+      // `shoply://join/<CODE>` and `shoply://invite/<id>?code=`: the same
+      // targets as the router's redirect (`mapCustomSchemeLink`), so the two
+      // deliveries of one link never disagree.
+      case 'join':
+      case 'invite':
+        return mapCustomSchemeLink(uri);
 
       case 'lists':
         // No standalone "all lists" screen — Home is the lists overview.

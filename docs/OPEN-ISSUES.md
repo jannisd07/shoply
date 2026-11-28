@@ -10,8 +10,9 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   Code lesen und sich per direktem Insert in `list_members` (auch als `owner`) eintragen; `users` ist für fremde Konten
   mit allen Spalten lesbar (E-Mail, Allergien, Alter, Größe, FCM-Token). Belege und Abfrage der heutigen Regeln in
   `docs/finish/OWNER.md` §1; Migration und App-Anpassung baut Paket F10 (`docs/finish/PLAN.md`).
-- **Konto löschen geht nicht:** Die App ruft die Edge Function `delete-account` auf, die weder im Repo noch in Supabase
-  existiert (geprüft 27.11.2026). Apple-Pflicht vor dem App Store; Paket F9.
+- **Konto löschen wartet auf deinen Deploy:** Edge Function `delete-account` und SQL-Funktion `public.delete_account`
+  (F9) liegen im Repo, sind aber weder angewendet noch deployt. Ohne beides schlägt „Konto löschen“ in der App fehl
+  (Apple-Pflicht vor dem App Store). Schritte in `docs/finish/OWNER.md` §8.
 - **`shoplyai.app` ist geparkt** (Werbeseite eines Domain-Parkers). Die App nutzt ab 1.2.0 `joinavo.app`; Domain
   zurückholen oder aufgeben, AASA von joinavo.app braucht später `/join/*` (OWNER.md §7).
 - **Avo antwortet nicht: Secret `ANTHROPIC_API_KEY` fehlt in Supabase (BS6, 09.11.2026).** `supabase secrets list`
@@ -132,7 +133,6 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 | Akzentfarbe | `accentColorProvider` wirkt nirgends. Ins Theme einbauen oder samt Avo-Tool "Akzentfarbe ändern" entfernen? |
 | Zuletzt geöffnete Liste beim Start öffnen | Wird jetzt pro Nutzer lokal gespeichert, aber nicht mehr automatisch geöffnet. Gewünscht? |
 | Listen-Hintergründe | Menüpunkt entfernt, weil Hintergründe nie angezeigt wurden. Im Redesign wieder einbauen? |
-| Teilen per Link | Der Link fügt Empfänger keiner Liste hinzu. Eine Route `/join/:code` bauen oder Link-Teilen entfernen? |
 | Push-Erlaubnis | Wird beim ersten Start gefragt. Lieber im Onboarding oder beim ersten Teilen fragen? |
 | "Verlauf löschen" | Soll das auch die Kaufstatistik (Grundlage der Empfehlungen) löschen? |
 | Mehrere Geräte | Nur das zuletzt benutzte Gerät bekommt Pushes (`users.fcm_token`). Auf `user_devices` umstellen? |

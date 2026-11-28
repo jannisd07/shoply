@@ -18,6 +18,7 @@ import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_home.
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_page.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_search.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_state.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_data.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
@@ -63,6 +64,24 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
   final _search = TextEditingController();
   final _focus = FocusNode();
   final _moreKey = GlobalKey();
+  final _scroll = ScrollController();
+
+  /// The large title has scrolled under the toolbar: it shows inline there.
+  final _inline = ValueNotifier<bool>(false);
+
+  /// Scroll offset after which the inline title shows: the large title's
+  /// line height (read in build, it follows Dynamic Type).
+  double _threshold = double.infinity;
+
+  /// The last search, kept while catalogue, query and language stay (the
+  /// tab rebuilds for focus, prefs and the toast as well).
+  ({List<Recipe> catalogue, String query, String? language})? _searchKey;
+  RecipeSearchResults _searchResults = const RecipeSearchResults();
+
+  /// The resolved sections, kept while catalogue, ids and chip stay.
+  ({List<Recipe> catalogue, RecipesHomeIds ids, RecipeQuickFilter filter})?
+  _homeKey;
+  RecipesHomeView _home = const RecipesHomeView();
 
   String _query = '';
   bool _focused = false;
@@ -82,6 +101,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
     super.initState();
     _segment = widget.initialSegment ?? RecipesSegment.discover;
     _focus.addListener(_onFocus);
+    _scroll.addListener(_onScroll);
     _highlights = ref.read(recipesBrowsePrefsProvider).highlights;
     _hadStoredHighlights = _highlights != null;
     final q = widget.initialQuery;
@@ -128,11 +148,69 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
       ..removeListener(_onFocus)
       ..dispose();
     _search.dispose();
+    _scroll
+      ..removeListener(_onScroll)
+      ..dispose();
+    _inline.dispose();
     super.dispose();
   }
 
   void _onFocus() {
     if (_focus.hasFocus != _focused) setState(() => _focused = _focus.hasFocus);
+  }
+
+  void _onScroll() {
+    final show = _scroll.hasClients && _scroll.offset > _threshold;
+    if (_inline.value != show) _inline.value = show;
+  }
+
+  /// [searchRecipes] for this build, from the last result when nothing it
+  /// depends on changed.
+  RecipeSearchResults _searchFor(List<Recipe> catalogue, String? language) {
+    final key = _searchKey;
+    if (key != null &&
+        identical(key.catalogue, catalogue) &&
+        key.query == _query &&
+        key.language == language) {
+      return _searchResults;
+    }
+    _searchKey = (catalogue: catalogue, query: _query, language: language);
+    return _searchResults = searchRecipes(
+      catalogue,
+      _query,
+      categoryName: (c) => context.tr(c.nameKey),
+      dietName: (d) => recipeDietLabelName(context, d),
+    );
+  }
+
+  /// The sections of [ids] resolved against [catalogue], from the last
+  /// build when nothing changed.
+  RecipesHomeView _homeFor(
+    List<Recipe> catalogue,
+    RecipesHomeIds ids,
+    RecipeQuickFilter filter,
+  ) {
+    final key = _homeKey;
+    if (key != null &&
+        identical(key.catalogue, catalogue) &&
+        identical(key.ids, ids) &&
+        key.filter == filter) {
+      return _home;
+    }
+    _homeKey = (catalogue: catalogue, ids: ids, filter: filter);
+    final heroId = ids.heroId;
+    return _home = RecipesHomeView(
+      hero: heroId == null
+          ? null
+          : resolveRecipes(catalogue, [heroId]).firstOrNull,
+      heroKind: ids.heroKind,
+      popular: resolveRecipes(catalogue, ids.popularIds),
+      newest: resolveRecipes(catalogue, ids.newestIds),
+      poolCount: ids.poolCount,
+      categories: filter == RecipeQuickFilter.forYou
+          ? categoriesWithRecipes(catalogue)
+          : const [],
+    );
   }
 
   Future<void> _loadHighlights({bool apply = false}) async {
@@ -214,10 +292,12 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
       items: [
         AvoMenuItem(
           label: context.tr('recipe_browse_my_recipes'),
+          icon: AvoIcons.book,
           onSelected: () => context.push('${RoutePaths.recipes}/my'),
         ),
         AvoMenuItem(
           label: context.tr('recipe_browse_drafts'),
+          icon: AvoIcons.listBullet,
           onSelected: () => context.push('${RoutePaths.recipes}/drafts'),
         ),
         AvoMenuItem(
@@ -283,39 +363,26 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
     final ids = catalogue.known && profileKnown
         ? (_frozen[filter] ??= compute())
         : compute();
-    final heroId = ids.heroId;
-    final home = RecipesHomeView(
-      hero: heroId == null
-          ? null
-          : resolveRecipes(recipes, [heroId]).firstOrNull,
-      heroKind: ids.heroKind,
-      popular: resolveRecipes(recipes, ids.popularIds),
-      newest: resolveRecipes(recipes, ids.newestIds),
-      poolCount: ids.poolCount,
-      categories: filter == RecipeQuickFilter.forYou
-          ? categoriesWithRecipes(recipes)
-          : const [],
-    );
+    final home = _homeFor(recipes, ids, filter);
 
     final searching = _focused || _query.trim().isNotEmpty;
     final segment = planOn ? _segment : RecipesSegment.discover;
+    // The field (and so the search) only exists in Entdecken.
+    final searchingHere = searching && segment == RecipesSegment.discover;
+    _threshold = context.typography.lineHeightOf(AvoTextStyle.largeTitle);
 
     Widget? searchSliver;
     if (searching) {
       searchSliver = RecipesBrowseSearch(
         query: _query,
-        results: searchRecipes(
-          recipes,
-          _query,
-          categoryName: (c) => context.tr(c.nameKey),
-          dietName: (d) => recipeDietLabelName(context, d),
-        ),
+        results: _searchFor(recipes, language),
         recent: prefs.recentSearches,
         hasProfile: profile.hasProfile,
         fits: fits,
         showCalories: calories,
         onOpen: _open,
-        onMenu: (anchor, r) => showRecipeCardMenu(anchor, ref, r),
+        onMenu: (anchor, r, preview) =>
+            showRecipeCardMenu(anchor, ref, r, preview: preview),
         onRecent: _setQuery,
         onRemoveRecent: (q) =>
             ref.read(recipesBrowsePrefsProvider.notifier).removeRecentSearch(q),
@@ -340,7 +407,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
         },
         onAuthor: (a) {
           _remember(_query);
-          context.push('/author/${a.id}', extra: {'authorName': a.name});
+          context.push(creatorPath(a.id), extra: {'authorName': a.name});
         },
         onAllCreators: () => context.push('${RoutePaths.recipes}/creators'),
         onCreate: (_) => openRecipeEditor(context),
@@ -375,6 +442,8 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
       onQuerySubmitted: _remember,
       searching: searching,
       searchSliver: searchSliver,
+      topInset: GlassToolbar.topOffset(context),
+      toolbarHeight: AvoSizes.toolbarButton + kRecipesTitleGap,
       offline: offline,
       refreshFailed: catalogue.refreshFailed,
       onRetry: _refresh,
@@ -396,7 +465,8 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
         ref.read(tipServiceProvider).markDone(TipId.recipeToList);
         openRecipeToList(context, r);
       },
-      onMenu: (anchor, r) => showRecipeCardMenu(anchor, ref, r),
+      onMenu: (anchor, r, preview) =>
+          showRecipeCardMenu(anchor, ref, r, preview: preview),
       onLink: (link) => _link(link, filter, profile.hasProfile),
       onCategory: (id) => openRecipeCategory(context, id),
       onCreate: () => openRecipeEditor(context),
@@ -426,14 +496,32 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
                 right: 0,
                 child: ScrollEdgeFade(color: background),
               ),
+              // While searching the pinned field takes the toolbar's row
+              // (with "Abbrechen"), so the toolbar fades out and takes no
+              // taps; the inline title shows once the large title is gone.
               Positioned(
                 top: GlassToolbar.topOffset(context),
                 left: 0,
                 right: 0,
-                child: GlassToolbar(
-                  trailing: plan
-                      ? buildPlanToolbarActions(context)
-                      : [_discoverActions(context)],
+                child: IgnorePointer(
+                  ignoring: searchingHere,
+                  child: AnimatedOpacity(
+                    opacity: searchingHere ? 0 : 1,
+                    duration: AvoMotion.fadeReduced,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _inline,
+                      builder: (context, inline, _) => GlassToolbar(
+                        title: inline && !searchingHere
+                            ? context.tr('common_tab_recipes')
+                            : null,
+                        trailing: searchingHere
+                            ? const []
+                            : plan
+                            ? buildPlanToolbarActions(context)
+                            : [_discoverActions(context)],
+                      ),
+                    ),
+                  ),
                 ),
               ),
               if (planBar != null)
@@ -448,20 +536,17 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen>
         );
       },
       child: CustomScrollView(
+        controller: _scroll,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
         slivers: [
           if (!searching) CupertinoSliverRefreshControl(onRefresh: _refresh),
+          // The toolbar's space is part of [content]: while searching it
+          // moves into the pinned field.
           SliverPadding(
-            padding: EdgeInsets.only(
-              top:
-                  GlassToolbar.topOffset(context) +
-                  AvoSizes.toolbarButton +
-                  kRecipesTitleGap,
-              bottom: ShellInsets.bottom(context),
-            ),
+            padding: EdgeInsets.only(bottom: ShellInsets.bottom(context)),
             sliver: content,
           ),
         ],

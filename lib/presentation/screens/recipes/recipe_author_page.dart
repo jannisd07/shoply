@@ -7,6 +7,8 @@ import 'package:go_router/go_router.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
+import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_actions.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_author.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_data.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_follow.dart';
@@ -41,6 +43,12 @@ class _RecipeAuthorPageState extends ConsumerState<RecipeAuthorPage>
   List<Recipe>? _loaded;
   bool _failed = false;
   CreatorSort _sort = CreatorSort.newest;
+
+  /// The allergen warnings of the last build, kept while its recipes and
+  /// the allergies stay the same (sorting does not change them).
+  List<Recipe>? _fitsSource;
+  List<String>? _fitsAllergies;
+  Map<String, RecipeFit> _fits = const {};
 
   @override
   void initState() {
@@ -83,6 +91,31 @@ class _RecipeAuthorPageState extends ConsumerState<RecipeAuthorPage>
     );
   }
 
+  /// Every allergen of the person found in [recipes] (never hidden, as in
+  /// the rest of the library), by recipe id, for the "Enthält …" line of
+  /// the cards. [recipes] come from [source] (the loaded list or the
+  /// catalogue).
+  Map<String, RecipeFit> _fitsFor(
+    List<Recipe> source,
+    List<Recipe> recipes,
+    List<String> allergies,
+  ) {
+    if (identical(source, _fitsSource) &&
+        identical(allergies, _fitsAllergies)) {
+      return _fits;
+    }
+    _fitsSource = source;
+    _fitsAllergies = allergies;
+    if (allergies.isEmpty) return _fits = const {};
+    final matcher = libraryAllergenMatcher(allergies);
+    return _fits = {
+      for (final r in recipes)
+        if (matcher.matchesAll(r.ingredients.map((i) => i.name)) case final hits
+            when hits.isNotEmpty)
+          r.id: RecipeFit(unsafeAllergens: hits),
+    };
+  }
+
   List<Recipe> _recipes(List<Recipe>? catalog) {
     final loaded = _loaded;
     if (loaded != null) return loaded;
@@ -117,13 +150,21 @@ class _RecipeAuthorPageState extends ConsumerState<RecipeAuthorPage>
   @override
   Widget build(BuildContext context) {
     syncAvoContext(context);
+    // Back online with nothing loaded: load by itself.
+    ref.listen<bool>(isOfflineProvider, (was, offline) {
+      if (was == true && !offline && _loaded == null) unawaited(_load());
+    });
     final catalog = ref.watch(libraryCatalogProvider);
     final follows = ref.watch(creatorFollowsProvider);
     final offline = ref.watch(isOfflineProvider);
     final userId = ref.watch(authUserIdProvider);
     final allergies = ref.watch(libraryAllergiesProvider);
 
-    final recipes = sortCreatorRecipes(_recipes(catalog), _sort);
+    // From the creator's full list once loaded, else from the catalogue
+    // (identical while neither changes, so the fits are kept).
+    final source = _loaded ?? catalog ?? const <Recipe>[];
+    final own = _recipes(catalog);
+    final recipes = sortCreatorRecipes(own, _sort);
     final followed = follows.followed[widget.authorId];
     final fromRecipes = recipes.isEmpty ? null : recipes.first;
     final knownName = [
@@ -169,29 +210,32 @@ class _RecipeAuthorPageState extends ConsumerState<RecipeAuthorPage>
       collapseAfter: CreatorHeader.collapseAfter(context),
       onRefresh: _load,
       slivers: [
-        SliverToBoxAdapter(
-          child: gone
-              ? EmptyState(
-                  title: context.tr('recipe_lib_creator_gone'),
-                  actionLabel: context.tr('recipe_lib_to_recipes'),
-                  onAction: () => context.go(RoutePaths.recipes),
-                )
-              : CreatorRecipesSection(
-                  phase: phase,
-                  recipes: recipes,
-                  creatorName: name,
-                  sort: _sort,
-                  onSort: (s) => setState(() => _sort = s),
-                  offline: offline,
-                  failed: _failed && recipes.isEmpty,
-                  onRetry: _load,
-                  allergensOf: (r) =>
-                      libraryAllergenNames(context, r, allergies),
-                  // Top-level recipe route: this page sits outside the tab
-                  // shell today.
-                  onOpen: (r) => context.push('/recipe/${r.id}', extra: r),
-                ),
-        ),
+        if (gone)
+          SliverToBoxAdapter(
+            child: EmptyState(
+              title: context.tr('recipe_lib_creator_gone'),
+              actionLabel: context.tr('back'),
+              // Back where the person came from; to the tab only when
+              // a link opened this page on its own.
+              onAction: () => unawaited(libraryBack(context)),
+            ),
+          )
+        else
+          CreatorRecipesSection(
+            phase: phase,
+            recipes: recipes,
+            creatorName: name,
+            sort: _sort,
+            onSort: (s) => setState(() => _sort = s),
+            offline: offline,
+            failed: _failed && recipes.isEmpty,
+            onRetry: _load,
+            fits: _fitsFor(source, own, allergies),
+            onMenu: (anchor, r, preview) =>
+                showRecipeCardMenu(anchor, ref, r, preview: preview),
+            // Inside the Rezepte tab, like this page.
+            onOpen: (r) => context.push(RoutePaths.recipe(r.id), extra: r),
+          ),
       ],
     );
   }

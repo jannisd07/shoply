@@ -182,7 +182,8 @@ class _TypoHeader extends StatelessWidget {
 
 /// The floating toolbar: back on the left; on the right "Merken" (or
 /// "Bearbeiten" for an own recipe), "Teilen" and "Mehr" in one glass
-/// capsule. [title] appears inline once the photo has scrolled away.
+/// capsule. [title] appears inline once the large title has scrolled
+/// under it.
 class RecipeDetailToolbar extends StatelessWidget {
   const RecipeDetailToolbar({
     super.key,
@@ -299,6 +300,10 @@ class RecipeDetailTitle extends StatelessWidget {
   /// "aus Wikibooks Kochbuch" instead of the author.
   final String? sourceLine;
 
+  /// Space above the title (below the photo); the detail uses it to show
+  /// the inline title only once the large one is under the toolbar.
+  static const double topPadding = AvoSpacing.xl;
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
@@ -308,7 +313,7 @@ class RecipeDetailTitle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AvoSpacing.screen,
-        AvoSpacing.xl,
+        topPadding,
         AvoSpacing.screen,
         0,
       ),

@@ -3,14 +3,15 @@ import 'package:flutter/widgets.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/data/models/recipe.dart';
+import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/author_avatar.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipes_browse_cards.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_data.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_scaffold.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
-import 'package:shoply/presentation/widgets/design/recipe_card.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 
 /// Profile head (E-17): avatar 64, name 22/28 bold, meta line.
@@ -19,15 +20,14 @@ const double _kNameTop = AvoSpacing.m;
 const double _kMetaTop = AvoSpacing.xxs;
 const double _kButtonTop = AvoSpacing.l;
 
-/// D2-Rezepte grid: 12 between columns, 20 between rows, the section title
-/// 20 above and 10 below.
-const double _kColumnGap = AvoSpacing.m; // D2
-const double _kRowGap = AvoSpacing.xl; // D2
+/// D2-Rezepte: the section title above the grid and 10 below it.
 const double _kSectionTop = AvoSpacing.xxxl;
 const double _kGridTop = 10; // D2
 
-/// Height of the sort button's chevron next to its label.
-const double _kSortChevron = 14;
+/// The sort button's chevron next to its body label: footnote size (13 at
+/// the default text size), so it grows with Dynamic Type.
+double _sortChevron(BuildContext context) =>
+    context.typography.sizeOf(AvoTextStyle.footnote);
 
 /// Order of a creator's recipes (Konzept 13 §8.1 item 5).
 enum CreatorSort { newest, popular }
@@ -177,8 +177,10 @@ class CreatorHeader extends StatelessWidget {
   }
 }
 
-/// "Rezepte" with the sort menu and the two-column grid of [RecipeCard]s
-/// (one column from AX1), or the states of the page.
+/// "Rezepte" with the sort menu and the D2-Rezepte grid of the Rezepte tab
+/// ([RecipeGridSliver]: two columns, one from AX1, built lazily, long press
+/// opens [onMenu]), or the states of the page. A sliver: put it straight
+/// into the page's slivers.
 class CreatorRecipesSection extends StatelessWidget {
   const CreatorRecipesSection({
     super.key,
@@ -188,7 +190,8 @@ class CreatorRecipesSection extends StatelessWidget {
     required this.onOpen,
     this.sort = CreatorSort.newest,
     this.onSort,
-    this.allergensOf,
+    this.fits = const {},
+    this.onMenu,
     this.offline = false,
     this.failed = false,
     this.onRetry,
@@ -203,25 +206,36 @@ class CreatorRecipesSection extends StatelessWidget {
   final CreatorSort sort;
   final ValueChanged<CreatorSort>? onSort;
 
-  /// Names of the person's allergens in a recipe (never hidden).
-  final List<String> Function(Recipe recipe)? allergensOf;
+  /// How each recipe fits the person, by id (allergen warnings are never
+  /// hidden), as on the cards of the Rezepte tab.
+  final Map<String, RecipeFit> fits;
+
+  /// The long-press menu of a card.
+  final RecipeMenuOpener? onMenu;
   final bool offline;
   final bool failed;
   final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
-    final children = <Widget>[
-      LibraryStatus(
-        offline: offline,
-        failed: failed,
-        hasContent: recipes.isNotEmpty,
-        onRetry: onRetry,
-      ),
+    // Offline before anything arrived (no cache): say so, not a skeleton
+    // that never ends.
+    final offlineEmpty =
+        recipes.isEmpty && offline && phase == LibraryPhase.loading;
+    final head = <Widget>[
+      if (!offlineEmpty)
+        LibraryStatus(
+          offline: offline,
+          failed: failed,
+          hasContent: recipes.isNotEmpty,
+          onRetry: onRetry,
+        ),
     ];
     if (recipes.isEmpty) {
-      if (phase == LibraryPhase.loading) {
-        children.add(
+      if (offlineEmpty) {
+        head.add(LibraryOfflineEmpty(onRetry: onRetry));
+      } else if (phase == LibraryPhase.loading) {
+        head.add(
           Padding(
             padding: const EdgeInsets.only(top: _kSectionTop),
             child: SkeletonSection(
@@ -231,7 +245,7 @@ class CreatorRecipesSection extends StatelessWidget {
           ),
         );
       } else if (phase == LibraryPhase.ready && !offline && !failed) {
-        children.add(
+        head.add(
           EmptyState(
             title: context.tr('recipe_lib_creator_empty_title'),
             message: context.tr(
@@ -241,50 +255,56 @@ class CreatorRecipesSection extends StatelessWidget {
           ),
         );
       }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: children,
+      return SliverToBoxAdapter(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: head,
+        ),
       );
     }
-    children
-      ..add(
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AvoSpacing.screen,
-            _kSectionTop,
-            AvoSpacing.screen,
-            _kGridTop,
-          ),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: AvoSpacing.s,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  context.tr('recipe_lib_creator_recipes'),
-                  style: context.text(AvoTextStyle.title3),
-                ),
+    head.add(
+      Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AvoSpacing.screen,
+          _kSectionTop,
+          AvoSpacing.screen,
+          _kGridTop,
+        ),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AvoSpacing.s,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                context.tr('recipe_lib_creator_recipes'),
+                style: context.text(AvoTextStyle.title3),
               ),
-              if (onSort != null && recipes.length > 1)
-                _SortButton(sort: sort, onSort: onSort!),
-            ],
+            ),
+            if (onSort != null && recipes.length > 1)
+              _SortButton(sort: sort, onSort: onSort!),
+          ],
+        ),
+      ),
+    );
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: head,
           ),
         ),
-      )
-      ..add(
-        LibraryRecipeGrid(
+        RecipeGridSliver(
           recipes: recipes,
+          fits: fits,
           onOpen: onOpen,
-          allergensOf: allergensOf,
+          onMenu: onMenu,
         ),
-      );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: children,
+      ],
     );
   }
 }
@@ -329,7 +349,7 @@ class _SortButton extends StatelessWidget {
                 const SizedBox(width: AvoSpacing.xs),
                 AvoIcon(
                   AvoIcons.chevronDown,
-                  size: _kSortChevron,
+                  size: _sortChevron(context),
                   color: colors.tint,
                 ),
               ],
@@ -351,73 +371,6 @@ class _SortButton extends StatelessWidget {
             onSelected: () => onSort(s),
           ),
       ],
-    );
-  }
-}
-
-/// Recipes as D2-Rezepte grid tiles, two per row (one from AX1), each row
-/// as tall as its tallest tile.
-class LibraryRecipeGrid extends StatelessWidget {
-  const LibraryRecipeGrid({
-    super.key,
-    required this.recipes,
-    required this.onOpen,
-    this.allergensOf,
-  });
-
-  final List<Recipe> recipes;
-  final ValueChanged<Recipe> onOpen;
-  final List<String> Function(Recipe recipe)? allergensOf;
-
-  @override
-  Widget build(BuildContext context) {
-    final columns = context.isAccessibilityText ? 1 : 2;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final width =
-              (constraints.maxWidth - _kColumnGap * (columns - 1)) / columns;
-          final rows = <Widget>[];
-          for (var i = 0; i < recipes.length; i += columns) {
-            if (rows.isNotEmpty) rows.add(const SizedBox(height: _kRowGap));
-            rows.add(
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var c = 0; c < columns; c++) ...[
-                    if (c > 0) const SizedBox(width: _kColumnGap),
-                    Expanded(
-                      child: i + c < recipes.length
-                          ? _tile(context, recipes[i + c], width)
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
-                ],
-              ),
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: rows,
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _tile(BuildContext context, Recipe recipe, double width) {
-    final names = allergensOf?.call(recipe) ?? const <String>[];
-    final meta = recipeCardMeta(context, recipe);
-    return RecipeCard(
-      key: ValueKey<String>('grid-${recipe.id}'),
-      image: LibraryCardPhoto(url: recipe.imageUrl, width: width),
-      title: recipe.name,
-      meta: meta.isEmpty ? null : meta,
-      badge: names.isEmpty ? null : LibraryAllergenBadge(names: names),
-      semanticLabel: recipeCardVoice(context, recipe),
-      onTap: () => onOpen(recipe),
     );
   }
 }

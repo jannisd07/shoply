@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
@@ -65,8 +65,8 @@ AvoResultSection avoNutritionStatusSection(
     semanticLabel: '$title, $sub',
     trailingTitle: over
         ? ExcludeSemantics(
-            child: Icon(
-              CupertinoIcons.exclamationmark_triangle,
+            child: AvoIcon(
+              AvoIcons.exclamationmarkTriangle,
               size: _warnGlyph,
               color: context.colors.warning,
             ),
@@ -151,7 +151,7 @@ List<Widget> avoChallengeSections(
     return [
       AvoResultSection(
         title: context.tr('avo_chal_empty'),
-        leading: const AvoSymbolTile(icon: Icon(CupertinoIcons.flag)),
+        leading: const AvoSymbolTile(icon: AvoIcon(AvoIcons.flag)),
         onOpen: () => _calories(context),
       ),
     ];
@@ -176,7 +176,7 @@ List<Widget> avoChallengeSections(
                 ),
           if (c.checkedInToday) context.tr('avo_chal_checked'),
         ].join(' · '),
-        leading: const AvoSymbolTile(icon: Icon(CupertinoIcons.flag)),
+        leading: const AvoSymbolTile(icon: AvoIcon(AvoIcons.flag)),
         onOpen: () => _calories(context),
         actions: [
           AvoCardAction(
@@ -222,7 +222,7 @@ class AvoGoalPreviewSection extends StatelessWidget {
           context.tr('avo_goal_was', params: {'kcal': avoInt(context, was)}),
         context.tr('avo_guide_value'),
       ].join(' · '),
-      leading: const AvoSymbolTile(icon: Icon(CupertinoIcons.flag)),
+      leading: const AvoSymbolTile(icon: AvoIcon(AvoIcons.flag)),
       // Every field "Übernehmen" changes, the weight entry too (N3).
       maxCollapsed: changes.length,
       details: [

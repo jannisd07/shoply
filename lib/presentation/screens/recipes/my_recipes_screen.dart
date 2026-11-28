@@ -120,8 +120,7 @@ class _MyRecipesScreenState extends ConsumerState<MyRecipesScreen>
 
   Future<void> _delete(Recipe r) async {
     setState(() => _deleting.add(r.id));
-    // Let the row leave the tree first: a swiped row that came back in the
-    // same frame would still be dismissed.
+    // Let the row leave the tree before the slow part starts.
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
     final toastContext = context;
@@ -156,6 +155,10 @@ class _MyRecipesScreenState extends ConsumerState<MyRecipesScreen>
     syncAvoContext(context);
     // The editor and the detail announce changes through this trigger.
     ref.listen<int>(recipeRefreshTriggerProvider, (_, _) => _load());
+    // Back online with nothing loaded: load by itself.
+    ref.listen<bool>(isOfflineProvider, (was, offline) {
+      if (was == true && !offline && _recipes == null) unawaited(_load());
+    });
     final catalog = ref.watch(libraryCatalogProvider);
     final userId = ref.watch(authUserIdProvider);
     final offline = ref.watch(isOfflineProvider);
@@ -182,23 +185,22 @@ class _MyRecipesScreenState extends ConsumerState<MyRecipesScreen>
         ),
       ],
       slivers: [
-        SliverToBoxAdapter(
-          child: MyRecipesContent(
-            phase: phase,
-            recipes: recipes,
-            now: DateTime.now(),
-            draftCount: _draftCount,
-            offline: offline,
-            failed: _failed && recipes.isEmpty,
-            onRetry: _load,
-            onOpen: (r) => context.push(RoutePaths.recipe(r.id), extra: r),
-            onEdit: _edit,
-            onShare: _share,
-            confirmDelete: _confirmDelete,
-            onDelete: _delete,
-            onOpenDrafts: _openDrafts,
-            onWrite: _write,
-          ),
+        MyRecipesContent(
+          asSliver: true,
+          phase: phase,
+          recipes: recipes,
+          now: DateTime.now(),
+          draftCount: _draftCount,
+          offline: offline,
+          failed: _failed && recipes.isEmpty,
+          onRetry: _load,
+          onOpen: (r) => context.push(RoutePaths.recipe(r.id), extra: r),
+          onEdit: _edit,
+          onShare: _share,
+          confirmDelete: _confirmDelete,
+          onDelete: _delete,
+          onOpenDrafts: _openDrafts,
+          onWrite: _write,
         ),
       ],
     );

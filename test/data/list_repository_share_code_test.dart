@@ -1,0 +1,205 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shoply/data/repositories/list_repository.dart';
+import 'package:shoply/data/services/supabase_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// A tiny PostgREST for `shopping_lists` and `list_members`: GET with
+/// `col=eq.value` filters and DELETE (which answers the removed rows).
+/// Every request is recorded as "METHOD table?query".
+class _Postgrest {
+  final List<Map<String, dynamic>> lists = [];
+  final List<Map<String, dynamic>> members = [];
+  final List<String> requests = [];
+
+  Future<http.Response> handle(http.Request request) async {
+    final table = request.url.pathSegments.last;
+    requests.add('${request.method} $table?${request.url.query}');
+    http.Response ok(Object body) => http.Response(
+      jsonEncode(body),
+      200,
+      headers: {'content-type': 'application/json'},
+      request: request,
+    );
+    final rows = switch (table) {
+      'shopping_lists' => lists,
+      'list_members' => members,
+      _ => <Map<String, dynamic>>[],
+    };
+    final filters = <String, String>{
+      for (final e in request.url.queryParameters.entries)
+        if (e.value.startsWith('eq.')) e.key: e.value.substring(3),
+    };
+    bool matches(Map<String, dynamic> row) =>
+        filters.entries.every((f) => '${row[f.key]}' == f.value);
+    final found = rows.where(matches).toList();
+    if (request.method == 'DELETE') rows.removeWhere(matches);
+    return ok(found);
+  }
+
+  int count(String prefix) =>
+      requests.where((r) => r.startsWith(prefix)).length;
+}
+
+class _FakeSupabase implements SupabaseService {
+  _FakeSupabase(this.client, {this.userId = 'owner'});
+
+  @override
+  final SupabaseClient client;
+
+  final String? userId;
+
+  @override
+  User? get currentUser => userId == null
+      ? null
+      : User(
+          id: userId!,
+          appMetadata: const {},
+          userMetadata: const {},
+          aud: 'authenticated',
+          createdAt: '2026-11-28T00:00:00Z',
+        );
+
+  @override
+  PostgrestQueryBuilder from(String table) => client.from(table);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  group('normalizeShareCode', () {
+    test('upper-cases and drops spaces and dashes', () {
+      expect(ListRepository.normalizeShareCode('ab3x9k'), 'AB3X9K');
+      expect(ListRepository.normalizeShareCode('  ab3 x9k '), 'AB3X9K');
+      expect(ListRepository.normalizeShareCode('AB3-X9K'), 'AB3X9K');
+      expect(ListRepository.normalizeShareCode('ab3–x9k'), 'AB3X9K');
+      expect(ListRepository.normalizeShareCode('AB3 X9K\n'), 'AB3X9K');
+      expect(ListRepository.normalizeShareCode('​AB3X9K'), 'AB3X9K');
+      expect(ListRepository.normalizeShareCode('482 913'), '482913');
+    });
+
+    test('null for anything that is no six-character code', () {
+      expect(ListRepository.normalizeShareCode(''), isNull);
+      expect(ListRepository.normalizeShareCode('   '), isNull);
+      expect(ListRepository.normalizeShareCode('AB3X9'), isNull);
+      expect(ListRepository.normalizeShareCode('AB3X9K7'), isNull);
+      expect(ListRepository.normalizeShareCode('AB3_X9K'), isNull);
+      expect(ListRepository.normalizeShareCode('ÄB3X9K'), isNull);
+      expect(ListRepository.normalizeShareCode('AB3X9K%'), isNull);
+    });
+
+    test('every generated code passes unchanged', () {
+      expect(ListRepository.shareCodeLength, 6);
+      expect(ListRepository.normalizeShareCode('Z9Z9Z9'), 'Z9Z9Z9');
+    });
+  });
+
+  group('with a fake server', () {
+    late _Postgrest db;
+    late SupabaseClient client;
+
+    ListRepository repo({String? userId = 'owner'}) =>
+        ListRepository(supabase: _FakeSupabase(client, userId: userId));
+
+    setUp(() {
+      db = _Postgrest();
+      client = SupabaseClient(
+        'http://localhost:54321',
+        'anon',
+        httpClient: MockClient(db.handle),
+        authOptions: const AuthClientOptions(autoRefreshToken: false),
+      );
+      db.lists.add({
+        'id': 'l1',
+        'name': 'Familie',
+        'owner_id': 'owner',
+        'share_code': 'AB3X9K',
+        'created_at': '2026-11-01T08:00:00Z',
+        'updated_at': '2026-11-01T08:00:00Z',
+      });
+      db.members.addAll([
+        {'list_id': 'l1', 'user_id': 'owner', 'role': 'owner'},
+        {'list_id': 'l1', 'user_id': 'kid', 'role': 'member'},
+      ]);
+    });
+
+    group('joinListWithCode', () {
+      test('an invalid code returns null without a request', () async {
+        expect(await repo(userId: 'kid').joinListWithCode('AB3'), isNull);
+        expect(await repo(userId: 'kid').joinListWithCode(' '), isNull);
+        expect(db.requests, isEmpty);
+      });
+
+      test('looks the code up normalised', () async {
+        final list = await repo(userId: 'kid').joinListWithCode(' ab3-x9k ');
+        expect(list?.id, 'l1');
+        expect(db.requests.first, contains('share_code=eq.AB3X9K'));
+      });
+
+      test('throws when nobody is signed in', () async {
+        await expectLater(
+          repo(userId: null).joinListWithCode('AB3X9K'),
+          throwsException,
+        );
+      });
+    });
+
+    group('removeMember', () {
+      test('the owner removes a member', () async {
+        await repo().removeMember('l1', 'kid');
+        expect(db.members.map((m) => m['user_id']), ['owner']);
+        expect(db.count('DELETE list_members'), 1);
+      });
+
+      test('the owner row cannot be removed', () async {
+        await expectLater(
+          repo().removeMember('l1', 'owner'),
+          throwsArgumentError,
+        );
+        expect(db.count('DELETE'), 0);
+        expect(db.members, hasLength(2));
+      });
+
+      test('a member cannot remove anyone', () async {
+        db.members.add({'list_id': 'l1', 'user_id': 'aunt', 'role': 'member'});
+        await expectLater(
+          repo(userId: 'kid').removeMember('l1', 'aunt'),
+          throwsStateError,
+        );
+        expect(db.count('DELETE'), 0);
+      });
+
+      test('nothing removed is an error', () async {
+        await expectLater(
+          repo().removeMember('l1', 'stranger'),
+          throwsStateError,
+        );
+      });
+
+      test('throws when nobody is signed in', () async {
+        await expectLater(
+          repo(userId: null).removeMember('l1', 'kid'),
+          throwsException,
+        );
+        expect(db.requests, isEmpty);
+      });
+    });
+
+    group('leaveList', () {
+      test('a member leaves', () async {
+        await repo(userId: 'kid').leaveList('l1');
+        expect(db.members.map((m) => m['user_id']), ['owner']);
+      });
+
+      test('the owner cannot leave their own list', () async {
+        await expectLater(repo().leaveList('l1'), throwsStateError);
+        expect(db.count('DELETE'), 0);
+        expect(db.members, hasLength(2));
+      });
+    });
+  });
+}

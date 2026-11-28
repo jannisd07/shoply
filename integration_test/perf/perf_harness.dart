@@ -487,6 +487,26 @@ List<Recipe> perfRecipes(PerfImageServer images) => [
     ),
 ];
 
+/// A large catalogue for the search scenario: [count] recipes, the dishes
+/// of [perfRecipes] repeated with their own ids, names ("Shakshuka mit Feta
+/// 7") and authors, so typing searches ~300 recipes with all ingredients.
+List<Recipe> perfLargeRecipeCatalogue(
+  PerfImageServer images, {
+  int count = 300,
+}) {
+  final base = perfRecipes(images);
+  return [
+    for (var i = 0; i < count; i++)
+      base[i % base.length].copyWith(
+        id: 'big$i',
+        name: '${base[i % base.length].name} ${i ~/ base.length + 1}',
+        authorId: 'a${i % 40}',
+        authorName: 'Autorin ${i % 40}',
+        createdAt: _at.subtract(Duration(hours: i)),
+      ),
+  ];
+}
+
 /// Overrides for `RecipesScreen` with [recipes] (local and from the
 /// server), the list's items for "Passt zu deiner Liste", plan and
 /// calories off.

@@ -489,7 +489,8 @@ class _ListRowEntry extends StatelessWidget {
 }
 
 /// The big card of the pinned or last used list (D2 "Listenkarte · Cover +
-/// Fortschritt"): photo or colour band, "mit Lena", Teil B's offer badge,
+/// Fortschritt"): photo, or without one the washed-out list colour with the
+/// colour square of the rows, "mit Lena", Teil B's offer badge,
 /// "12 Artikel · 4 offen · vor 2 Std." and the progress line.
 class _HeroCard extends StatelessWidget {
   const _HeroCard({
@@ -545,8 +546,9 @@ class _HeroCard extends StatelessWidget {
                       image: CachedNetworkImageProvider(url),
                       fit: BoxFit.cover,
                       excludeFromSemantics: true,
+                      // A failed photo leaves the card's washed-out band.
                       errorBuilder: (context, error, stack) =>
-                          ColoredBox(color: color),
+                          const SizedBox.shrink(),
                     ),
               sharedLabel: withMembersLabel(context, others),
               sharedName: others.isEmpty

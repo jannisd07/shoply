@@ -12,7 +12,7 @@ import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/core/modules/app_modules.dart';
 import 'package:shoply/data/models/recipe.dart';
-import 'package:shoply/data/models/shopping_item_model.dart';
+import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/presentation/screens/profile/settings/data/profile_settings.dart'
     show recipeAutoAdaptProvider;
@@ -50,6 +50,9 @@ const int _minRatingsShown = 3;
 
 /// Licence of imported Wikibooks recipes (shown with the source).
 const String _wikibooksLicense = 'CC BY-SA 4.0';
+
+/// Scroll distance over which the top fade comes in as the photo leaves.
+const double _fadeRun = AvoSpacing.xxl;
 
 enum _Load { ready, loading, gone, failed }
 
@@ -96,7 +99,15 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
 
   final _scroll = ScrollController();
   final _overscroll = ValueNotifier<double>(0);
+
+  /// The photo has scrolled away under the toolbar (status bar style).
   final _collapsed = ValueNotifier<bool>(false);
+
+  /// 0 to 1 while the photo leaves: the top scroll edge fades in with it.
+  final _fade = ValueNotifier<double>(0);
+
+  /// The large title is under the toolbar: the name shows inline.
+  final _titleInline = ValueNotifier<bool>(false);
   final _shareKey = GlobalKey(debugLabel: 'recipeShare');
   final _moreKey = GlobalKey(debugLabel: 'recipeMore');
 
@@ -113,6 +124,9 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
   int? _myRating;
 
   double _photoHeight = 0;
+
+  /// One line of the large title (title1), for the inline title.
+  double _titleLine = 0;
 
   RecipeAdaptation? _adaptation;
   Recipe? _adaptationRecipe;
@@ -216,6 +230,8 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
       ..dispose();
     _overscroll.dispose();
     _collapsed.dispose();
+    _fade.dispose();
+    _titleInline.dispose();
     super.dispose();
   }
 
@@ -309,10 +325,23 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
     if (!_scroll.hasClients) return;
     final offset = _scroll.offset;
     _overscroll.value = math.max(0, -offset);
-    final collapseAt =
-        _photoHeight - GlassToolbar.topOffset(context) - AvoSizes.toolbarButton;
+    final toolbarBottom =
+        GlassToolbar.topOffset(context) + AvoSizes.toolbarButton;
+    final collapseAt = _photoHeight - toolbarBottom;
     final collapsed = _photoHeight > 0 && offset > collapseAt;
     if (_collapsed.value != collapsed) _collapsed.value = collapsed;
+    _fade.value = _photoHeight > 0
+        ? ((offset - collapseAt + _fadeRun) / _fadeRun).clamp(0.0, 1.0)
+        : 1.0;
+    // Inline only once the first line of the large title (below the photo,
+    // after its top padding) is under the toolbar, never both at once.
+    final titleGoneAt =
+        _photoHeight +
+        RecipeDetailTitle.topPadding +
+        _titleLine -
+        toolbarBottom;
+    final inline = _photoHeight > 0 && offset > titleGoneAt;
+    if (_titleInline.value != inline) _titleInline.value = inline;
   }
 
   // ------------------------------------------------------------- derived
@@ -573,6 +602,7 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
         : colors.background;
     _syncAvoContext(current: ModalRoute.isCurrentOf(context) ?? true);
     _photoHeight = recipePhotoHeight(context, MediaQuery.sizeOf(context).width);
+    _titleLine = context.typography.lineHeightOf(AvoTextStyle.title1);
 
     final recipe = _recipe;
     return ColoredBox(
@@ -651,6 +681,10 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
     final openItems = target == null
         ? null
         : ref.watch(recipeListOpenItemsProvider(target.id));
+    // Once per build instead of once per ingredient and item.
+    final onListKeys = openItems == null
+        ? null
+        : {for (final i in openItems) ?shoppingNameKey(i.name)};
 
     // Teil B's offers (S15) for the target list: the pill at each
     // ingredient and the summary as the last row of "Zutaten".
@@ -670,8 +704,8 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
           servings: servings,
           adapted: adapted,
           language: language,
-          listName: target?.name,
-          openItems: openItems,
+          target: target,
+          onListKeys: onListKeys,
           offerListId: offerListId,
         ),
     ];
@@ -802,6 +836,22 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
             ],
           ),
         ),
+        // The scroll edge under the toolbar comes in with the scroll (no
+        // jump); over the photo there is none.
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: ValueListenableBuilder<double>(
+            valueListenable: _fade,
+            builder: (context, fade, child) {
+              final opacity = hasPhoto ? fade : 1.0;
+              if (opacity <= 0) return const SizedBox.shrink();
+              return Opacity(opacity: opacity, child: child);
+            },
+            child: ScrollEdgeFade(color: background),
+          ),
+        ),
         ValueListenableBuilder<bool>(
           valueListenable: _collapsed,
           builder: (context, collapsed, _) {
@@ -810,61 +860,82 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
               value: overPhoto || dark
                   ? SystemUiOverlayStyle.light
                   : SystemUiOverlayStyle.dark,
-              child: Stack(
-                children: [
-                  if (!overPhoto)
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _titleInline,
+                builder: (context, inline, _) => Stack(
+                  children: [
                     Positioned(
-                      top: 0,
+                      top: GlassToolbar.topOffset(context),
                       left: 0,
                       right: 0,
-                      child: ScrollEdgeFade(color: background),
+                      child: RecipeDetailToolbar(
+                        title: inline ? recipe.name : null,
+                        onBack: () => _actions.back(context),
+                        saved: saved,
+                        onSave: saved == null
+                            ? null
+                            : () => unawaited(
+                                _actions.toggleSave(ref, recipe.id),
+                              ),
+                        onEdit: own ? () => unawaited(_edit()) : null,
+                        shareKey: _shareKey,
+                        onShare: () => unawaited(_share(recipe)),
+                        moreKey: _moreKey,
+                        onMore: () =>
+                            _openMenu(recipe, own: own, canLog: canLog),
+                      ),
                     ),
-                  Positioned(
-                    top: GlassToolbar.topOffset(context),
-                    left: 0,
-                    right: 0,
-                    child: RecipeDetailToolbar(
-                      title: collapsed ? recipe.name : null,
-                      onBack: () => _actions.back(context),
-                      saved: saved,
-                      onSave: saved == null
-                          ? null
-                          : () =>
-                                unawaited(_actions.toggleSave(ref, recipe.id)),
-                      onEdit: own ? () => unawaited(_edit()) : null,
-                      shareKey: _shareKey,
-                      onShare: () => unawaited(_share(recipe)),
-                      moreKey: _moreKey,
-                      onMore: () => _openMenu(recipe, own: own, canLog: canLog),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             );
           },
+        ),
+        // The scroll edge under the floating bar (and the tab bar), like
+        // the cooking mode's controls.
+        Positioned(
+          bottom: 0,
+          left: 0,
+          right: 0,
+          child: RotatedBox(
+            quarterTurns: 2,
+            child: ScrollEdgeFade(
+              height:
+                  _barBottom(context) +
+                  AvoSizes.accessoryHeight +
+                  AvoSpacing.xl,
+              color: background,
+            ),
+          ),
         ),
         Positioned(
           left: AvoSpacing.screen,
           right: AvoSpacing.screen,
           bottom: _barBottom(context),
-          child: RecipeDetailActionBar(
-            resumeStep: resumeStep,
-            onToList: recipe.ingredients.isEmpty
-                ? null
-                : () => unawaited(
-                    _actions.openToList(
-                      context,
-                      recipe,
-                      servings,
-                      adapted: _adapted,
+          // Toasts ("3 Zutaten hinzugefügt · Widerrufen") rest 8 pt above
+          // the bar instead of on it; the bar clamps its text size, so its
+          // height stays the accessory height.
+          child: AvoToastClearance(
+            top: (context) => _barBottom(context) + AvoSizes.accessoryHeight,
+            child: RecipeDetailActionBar(
+              resumeStep: resumeStep,
+              onToList: recipe.ingredients.isEmpty
+                  ? null
+                  : () => unawaited(
+                      _actions.openToList(
+                        context,
+                        recipe,
+                        servings,
+                        adapted: _adapted,
+                      ),
                     ),
-                  ),
-            onCook: () => unawaited(
-              _actions.cook(
-                context,
-                ref,
-                adaptation.applyTo(recipe, adapted: adapted),
-                servings,
+              onCook: () => unawaited(
+                _actions.cook(
+                  context,
+                  ref,
+                  adaptation.applyTo(recipe, adapted: adapted),
+                  servings,
+                ),
               ),
             ),
           ),
@@ -898,8 +969,8 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
     required int servings,
     required bool adapted,
     required String language,
-    required String? listName,
-    required List<ShoppingItemModel>? openItems,
+    required ShoppingListModel? target,
+    required Set<String>? onListKeys,
     String? offerListId,
   }) {
     final replaced = adapted && info.isAdapted;
@@ -908,10 +979,13 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
       recipe.defaultServings,
       servings,
     );
+    final listName = target?.name;
+    final key = shoppingNameKey(scaled.name);
     final onList =
         listName != null &&
-        openItems != null &&
-        openItems.any((i) => sameShoppingName(scaled.name, i.name));
+        key != null &&
+        onListKeys != null &&
+        onListKeys.contains(key);
     return RecipeIngredientLine(
       name: scaled.name,
       amount: formatRecipeAmount(scaled, language),
@@ -933,6 +1007,12 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
         if (onList)
           context.tr('recipe_detail_on_list', params: {'list': listName}),
       ],
+      listName: listName,
+      onToList: target == null
+          ? null
+          : () => unawaited(
+              _actions.addIngredient(context, recipe, scaled, target),
+            ),
     );
   }
 }

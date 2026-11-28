@@ -291,46 +291,11 @@ class _SuggestionRow extends StatelessWidget {
       hint: context.tr('avo_suggestion_hint'),
       onTap: onTap,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: _Highlight(enabled: enabled, child: row),
-      ),
+      // The fill shows once the tap wins, so a scroll that starts on a row
+      // does not leave it lit (P3-22).
+      child: AvoPressRow(onTap: onTap, child: row),
     );
   }
-}
-
-/// iOS row highlight while pressed (fill under the row).
-class _Highlight extends StatefulWidget {
-  const _Highlight({required this.child, required this.enabled});
-
-  final Widget child;
-  final bool enabled;
-
-  @override
-  State<_Highlight> createState() => _HighlightState();
-}
-
-class _HighlightState extends State<_Highlight> {
-  bool _down = false;
-
-  void _set(bool down) {
-    if (!widget.enabled || down == _down) return;
-    setState(() => _down = down);
-  }
-
-  @override
-  Widget build(BuildContext context) => Listener(
-    onPointerDown: (_) => _set(true),
-    onPointerUp: (_) => _set(false),
-    onPointerCancel: (_) => _set(false),
-    child: ColoredBox(
-      color: _down
-          ? context.colors.fill
-          : context.colors.fill.withValues(alpha: 0),
-      child: widget.child,
-    ),
-  );
 }
 
 /// A footnote-sized text link with a 44 pt hit height ("Datenschutz").

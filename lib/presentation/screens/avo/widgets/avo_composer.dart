@@ -13,7 +13,9 @@ const int _maxLines = 5; // Kap. 2.11: grows to five lines, then scrolls
 /// [AvoComposerField] with Avo's texts: "Frag Avo …" (VoiceOver "Avo
 /// fragen"), Return and the arrow send, the round button starts the voice
 /// mode while the field is empty and becomes "Antwort anhalten" while Avo
-/// answers and the field is empty ([responding] with [onStop]). The camera button opens
+/// answers and the field is empty ([responding] with [onStop]). Without
+/// [onVoice] (no voice mode yet) the round button is hidden while the field
+/// is empty instead of sitting there dimmed. The camera button opens
 /// [photoMenuItems] as a pull-down; the counter and the 4,000 limit are A's.
 ///
 /// [above] (the context capsule) sits 8 pt over the glass. With [enabled]
@@ -79,6 +81,7 @@ class AvoComposer extends StatelessWidget {
       maxLength: avoMaxQuestionLength,
       above: above,
       maxLines: _maxLines,
+      hideVoiceWhenUnavailable: true,
     );
   }
 }

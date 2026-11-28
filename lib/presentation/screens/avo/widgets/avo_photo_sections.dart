@@ -1,4 +1,6 @@
-import 'package:flutter/cupertino.dart';
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:shoply/core/design/design.dart';
@@ -55,7 +57,7 @@ class AvoPhotoChoice extends StatelessWidget {
               id: AvoPhotoIntent.list.name,
               title: context.tr('avo_photo_to_list'),
               leading: const AvoSymbolTile(
-                icon: Icon(CupertinoIcons.doc_text_viewfinder),
+                icon: AvoIcon(AvoIcons.docTextViewfinder),
               ),
             ),
           ],
@@ -109,9 +111,7 @@ class AvoListImport extends ConsumerWidget {
     final found = AvoResultSection(
       title: avoTrCount(context, 'avo_import_found', card.items.length),
       subtitle: listName,
-      leading: const AvoSymbolTile(
-        icon: Icon(CupertinoIcons.doc_text_viewfinder),
-      ),
+      leading: const AvoSymbolTile(icon: AvoIcon(AvoIcons.docTextViewfinder)),
       maxCollapsed: card.items.length,
       maxExpanded: card.items.length,
       detailIndent: AvoSpacing.l + AvoSizes.hitTarget + AvoSpacing.xs,
@@ -145,7 +145,7 @@ class AvoListImport extends ConsumerWidget {
             titleColor: colors.secondaryLabel,
             leading: AvoSymbolTile(
               neutral: true,
-              icon: Icon(CupertinoIcons.question, color: colors.secondaryLabel),
+              icon: AvoIcon(AvoIcons.question, color: colors.secondaryLabel),
             ),
             details: [
               Padding(
@@ -208,6 +208,11 @@ class _ImportRow extends StatelessWidget {
   final bool selected;
   final VoidCallback onToggle;
 
+  void _toggle() {
+    unawaited(AvoHaptics.selection());
+    onToggle();
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
@@ -215,11 +220,10 @@ class _ImportRow extends StatelessWidget {
       container: true,
       checked: selected,
       label: amount == null ? name : '$name, $amount',
-      onTap: onToggle,
+      onTap: _toggle,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onToggle,
+      child: AvoPressRow(
+        onTap: _toggle,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: _rowMinHeight),
           child: Padding(

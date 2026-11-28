@@ -98,8 +98,7 @@ const Map<String, String> recipesDetailEn = {
   'recipe_detail_profile_lactose': 'You entered a lactose intolerance.',
   'recipe_detail_profile_fructose': 'You entered a fructose intolerance.',
   'recipe_detail_profile_histamine': 'You entered a histamine intolerance.',
-  'recipe_detail_profile_nightshades':
-      'You entered a nightshade intolerance.',
+  'recipe_detail_profile_nightshades': 'You entered a nightshade intolerance.',
   'recipe_detail_profile_corn': 'You entered a corn allergy.',
   'recipe_detail_profile_yeast': 'You entered a yeast intolerance.',
   'recipe_detail_profile_gluten_free': 'You eat gluten-free.',
@@ -116,6 +115,10 @@ const Map<String, String> recipesDetailEn = {
   'recipe_detail_instead_diet': 'instead of {name} · because you eat {diet}',
   'recipe_detail_on_list': 'Already on {list}',
   'recipe_detail_on_list_quantity': 'Already on {list} ({quantity})',
+  // Long press on an ingredient or a step
+  'recipe_detail_menu_to_list': 'Add to list',
+  'recipe_detail_copy': 'Copy',
+  'recipe_detail_copied': 'Copied',
   'recipe_detail_steps': 'Method',
   'recipe_detail_steps_one': '1 step',
   'recipe_detail_steps_many': '{count} steps',
@@ -161,14 +164,16 @@ const Map<String, String> recipesDetailEn = {
   'recipe_detail_report_reasons': 'What is wrong?',
   'recipe_detail_report_inappropriate': 'Inappropriate content',
   'recipe_detail_report_spam': 'Spam or advertising',
-  'recipe_detail_report_dangerous': 'Dangerous information (e.g. wrong allergens)',
+  'recipe_detail_report_dangerous':
+      'Dangerous information (e.g. wrong allergens)',
   'recipe_detail_report_copyright': 'Copyright',
   'recipe_detail_report_other': 'Something else',
   'recipe_detail_report_note': 'Anything we should know? (optional)',
   'recipe_detail_report_footer':
       'Your mail app opens with the report to {email}; send it there.',
   'recipe_detail_report_subject': 'Report recipe: {name}',
-  'recipe_detail_report_body': 'Recipe: {name}\nID: {id}\nReason: {reason}\n\n{note}',
+  'recipe_detail_report_body':
+      'Recipe: {name}\nID: {id}\nReason: {reason}\n\n{note}',
   'recipe_detail_report_ready': 'Your report is ready in your mail app.',
   'recipe_detail_report_no_mail': 'No mail app found. Write to {email}.',
 
@@ -207,7 +212,8 @@ const Map<String, String> recipesDetailDe = {
   'recipe_detail_hours': '{h} Std.',
   'recipe_detail_hours_minutes': '{h} Std. {m} Min',
   'recipe_detail_rating': '★ {rating} ({count})',
-  'recipe_detail_rating_semantics': 'Bewertet mit {rating} von 5, {count} Bewertungen',
+  'recipe_detail_rating_semantics':
+      'Bewertet mit {rating} von 5, {count} Bewertungen',
   'recipe_detail_vegan': 'vegan',
   'recipe_detail_vegetarian': 'vegetarisch',
   'recipe_detail_by': 'von {name}',
@@ -221,17 +227,20 @@ const Map<String, String> recipesDetailDe = {
   'recipe_detail_offline': 'Offline. Gespeicherte Fassung.',
   'recipe_detail_loading': 'Rezept wird geladen',
   'recipe_detail_gone_title': 'Dieses Rezept gibt es nicht mehr.',
-  'recipe_detail_gone_message': 'Es wurde gelöscht oder ist nicht mehr öffentlich.',
+  'recipe_detail_gone_message':
+      'Es wurde gelöscht oder ist nicht mehr öffentlich.',
   'recipe_detail_gone_action': 'Zu den Rezepten',
   'recipe_detail_failed_title': 'Das Rezept konnte nicht geladen werden.',
-  'recipe_detail_failed_message': 'Prüf die Verbindung und versuch es noch einmal.',
+  'recipe_detail_failed_message':
+      'Prüf die Verbindung und versuch es noch einmal.',
   'recipe_detail_failed_offline':
       'Keine Verbindung, und das Rezept ist noch nicht auf diesem iPhone gespeichert.',
   'recipe_detail_more_text': 'Mehr',
 
   // Allergy notice (Konzept 13 §2.3)
   'recipe_detail_contains': 'Enthält {allergen} ({ingredients}).',
-  'recipe_detail_you_listed': 'Du hast „{allergy}“ bei deinen Allergien eingetragen.',
+  'recipe_detail_you_listed':
+      'Du hast „{allergy}“ bei deinen Allergien eingetragen.',
   'recipe_detail_substitute_suggested': 'Ein Ersatz ist vorgeschlagen.',
   'recipe_detail_no_safe_substitute':
       'Für {allergen} kennen wir keinen sicheren Ersatz.',
@@ -272,7 +281,8 @@ const Map<String, String> recipesDetailDe = {
   'recipe_detail_allergen_nightshades': 'Nachtschattengewächse',
   'recipe_detail_allergen_corn': 'Mais',
   'recipe_detail_allergen_yeast': 'Hefe',
-  'recipe_detail_profile_gluten': 'Du hast eine Glutenunverträglichkeit eingetragen.',
+  'recipe_detail_profile_gluten':
+      'Du hast eine Glutenunverträglichkeit eingetragen.',
   'recipe_detail_profile_crustaceans':
       'Du hast eine Allergie gegen Krebstiere eingetragen.',
   'recipe_detail_profile_eggs': 'Du hast eine Eierallergie eingetragen.',
@@ -289,14 +299,17 @@ const Map<String, String> recipesDetailDe = {
   'recipe_detail_profile_lupin': 'Du hast eine Lupinenallergie eingetragen.',
   'recipe_detail_profile_molluscs':
       'Du hast eine Allergie gegen Weichtiere eingetragen.',
-  'recipe_detail_profile_lactose': 'Du hast eine Laktoseintoleranz eingetragen.',
-  'recipe_detail_profile_fructose': 'Du hast eine Fruktoseintoleranz eingetragen.',
+  'recipe_detail_profile_lactose':
+      'Du hast eine Laktoseintoleranz eingetragen.',
+  'recipe_detail_profile_fructose':
+      'Du hast eine Fruktoseintoleranz eingetragen.',
   'recipe_detail_profile_histamine':
       'Du hast eine Histaminintoleranz eingetragen.',
   'recipe_detail_profile_nightshades':
       'Du hast eine Unverträglichkeit gegen Nachtschattengewächse eingetragen.',
   'recipe_detail_profile_corn': 'Du hast eine Maisallergie eingetragen.',
-  'recipe_detail_profile_yeast': 'Du hast eine Hefeunverträglichkeit eingetragen.',
+  'recipe_detail_profile_yeast':
+      'Du hast eine Hefeunverträglichkeit eingetragen.',
   'recipe_detail_profile_gluten_free': 'Du isst glutenfrei.',
   'recipe_detail_profile_dairy_free': 'Du isst milchfrei.',
   'recipe_detail_profile_nut_free': 'Du isst nussfrei.',
@@ -311,6 +324,10 @@ const Map<String, String> recipesDetailDe = {
   'recipe_detail_instead_diet': 'statt {name} · weil du {diet} isst',
   'recipe_detail_on_list': 'Schon auf {list}',
   'recipe_detail_on_list_quantity': 'Schon auf {list} ({quantity})',
+  // Langes Drücken auf eine Zutat oder einen Schritt
+  'recipe_detail_menu_to_list': 'Auf die Liste',
+  'recipe_detail_copy': 'Kopieren',
+  'recipe_detail_copied': 'Kopiert',
   'recipe_detail_steps': 'Zubereitung',
   'recipe_detail_steps_one': '1 Schritt',
   'recipe_detail_steps_many': '{count} Schritte',
@@ -326,7 +343,8 @@ const Map<String, String> recipesDetailDe = {
   'recipe_detail_fat': 'Fett',
   'recipe_detail_kcal': '{n} kcal',
   'recipe_detail_grams': '{n} g',
-  'recipe_detail_nutrition_value': '{value}, {percent} Prozent der Tagesreferenz',
+  'recipe_detail_nutrition_value':
+      '{value}, {percent} Prozent der Tagesreferenz',
   'recipe_detail_log': 'Ins Tagebuch eintragen',
 
   // Rating
@@ -356,16 +374,19 @@ const Map<String, String> recipesDetailDe = {
   'recipe_detail_report_reasons': 'Was stimmt nicht?',
   'recipe_detail_report_inappropriate': 'Unpassender Inhalt',
   'recipe_detail_report_spam': 'Spam oder Werbung',
-  'recipe_detail_report_dangerous': 'Gefährliche Angaben (z. B. Allergene falsch)',
+  'recipe_detail_report_dangerous':
+      'Gefährliche Angaben (z. B. Allergene falsch)',
   'recipe_detail_report_copyright': 'Urheberrecht',
   'recipe_detail_report_other': 'Etwas anderes',
   'recipe_detail_report_note': 'Was sollen wir wissen? (freiwillig)',
   'recipe_detail_report_footer':
       'Deine Mail-App öffnet sich mit der Meldung an {email}; dort sendest du sie.',
   'recipe_detail_report_subject': 'Rezept melden: {name}',
-  'recipe_detail_report_body': 'Rezept: {name}\nID: {id}\nGrund: {reason}\n\n{note}',
+  'recipe_detail_report_body':
+      'Rezept: {name}\nID: {id}\nGrund: {reason}\n\n{note}',
   'recipe_detail_report_ready': 'Die Meldung ist in deiner Mail-App fertig.',
-  'recipe_detail_report_no_mail': 'Keine Mail-App gefunden. Schreib an {email}.',
+  'recipe_detail_report_no_mail':
+      'Keine Mail-App gefunden. Schreib an {email}.',
 
   // Zutaten auf die Liste (Konzept 13 §13)
   'recipe_detail_tolist_list': 'Liste',

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shoply/core/constants/app_config.dart';
+import 'package:shoply/core/utils/share_code.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
@@ -14,7 +15,7 @@ class ListRepository {
   RealtimeChannel? _itemsChannel;
 
   ListRepository({SupabaseService? supabase})
-      : _supabase = supabase ?? SupabaseService.instance;
+    : _supabase = supabase ?? SupabaseService.instance;
 
   /// Get all lists the current user is a member of (owner included), with
   /// their total and open item counts, in one round trip.
@@ -49,8 +50,9 @@ class ListRepository {
     // `shopping_lists.order_index` is not a DB column yet, so this only takes
     // effect once it exists; createdAt keeps the order total (and stable).
     lists.sort((a, b) {
-      final byOrder =
-          (a.orderIndex ?? 1 << 30).compareTo(b.orderIndex ?? 1 << 30);
+      final byOrder = (a.orderIndex ?? 1 << 30).compareTo(
+        b.orderIndex ?? 1 << 30,
+      );
       return byOrder != 0 ? byOrder : a.createdAt.compareTo(b.createdAt);
     });
     return lists;
@@ -80,10 +82,11 @@ class ListRepository {
     final userId = _supabase.currentUser?.id;
     if (userId == null) throw Exception('User not authenticated');
 
-    final response = await _supabase.from('shopping_lists').insert({
-      'name': name,
-      'owner_id': userId,
-    }).select().single();
+    final response = await _supabase
+        .from('shopping_lists')
+        .insert({'name': name, 'owner_id': userId})
+        .select()
+        .single();
 
     // Also add user as owner in list_members
     await _supabase.from('list_members').insert({
@@ -138,19 +141,30 @@ class ListRepository {
     await _supabase.from('shopping_lists').update(updates).eq('id', listId);
   }
 
-  /// Generate and set share code for a list
+  /// The length of a share code ([_generateRandomCode]).
+  static const shareCodeLength = kShareCodeChars;
+
+  /// [input] as a share code ([parseShareCode]): separators removed, upper
+  /// case; null unless exactly [shareCodeLength] letters A-Z or digits.
+  static String? normalizeShareCode(String input) => parseShareCode(input);
+
+  /// Makes a new share code for [listId]; the old code and links stop
+  /// working. Callers that only need *a* code reuse the list's current one
+  /// (`ShareListScreen._ensureCode`).
   Future<String> generateShareCode(String listId) async {
-    // Generate random 6-digit code
     final code = _generateRandomCode();
 
     // Generate share link
     final shareLink = AppConfig.generateShareLink(code);
 
-    await _supabase.from('shopping_lists').update({
-      'share_code': code,
-      'share_link': shareLink,
-      'is_shared': true,
-    }).eq('id', listId);
+    await _supabase
+        .from('shopping_lists')
+        .update({
+          'share_code': code,
+          'share_link': shareLink,
+          'is_shared': true,
+        })
+        .eq('id', listId);
 
     return code;
   }
@@ -161,16 +175,21 @@ class ListRepository {
     return list?.shareLink;
   }
 
-  /// Join a list using share code
+  /// Joins the list with [shareCode] (typed or pasted, see
+  /// [normalizeShareCode]). Null when no list has it or it is no valid
+  /// code; an invalid code makes no request.
   Future<ShoppingListModel?> joinListWithCode(String shareCode) async {
     final userId = _supabase.currentUser?.id;
     if (userId == null) throw Exception('User not authenticated');
+
+    final code = normalizeShareCode(shareCode);
+    if (code == null) return null;
 
     // Find list with share code
     final listResponse = await _supabase
         .from('shopping_lists')
         .select()
-        .eq('share_code', shareCode)
+        .eq('share_code', code)
         .maybeSingle();
 
     if (listResponse == null) {
@@ -202,16 +221,17 @@ class ListRepository {
       try {
         final listName = listResponse['name'] as String;
         final ownerId = listResponse['owner_id'] as String;
-        
+
         // Get new member's name
         final memberResponse = await _supabase
             .from('users')
             .select('display_name')
             .eq('id', userId)
             .single();
-        
-        final memberName = memberResponse['display_name'] as String? ?? 'Someone';
-        
+
+        final memberName =
+            memberResponse['display_name'] as String? ?? 'Someone';
+
         // Send PUSH notification to owner (not to self!)
         if (ownerId != userId) {
           await PushNotificationService.instance.sendToUsers(
@@ -220,10 +240,12 @@ class ListRepository {
             body: '$memberName joined "$listName"',
             data: {
               'type': 'list_member_joined',
+              // NavigationService.handleNotificationData reads 'listId'.
+              'listId': listResponse['id'],
               'list_id': listResponse['id'],
             },
           );
-          debugPrint('✅ [LIST_REPO] Push notification sent to owner $ownerId');
+          debugPrint('✅ [LIST_REPO] Join push sent to the list owner');
         }
       } catch (e) {
         debugPrint('⚠️ [LIST_REPO] Failed to send invitation notification: $e');
@@ -255,16 +277,62 @@ class ListRepository {
     return (response as List).cast<Map<String, dynamic>>();
   }
 
-  /// Leave a list
+  /// Takes the signed-in person off [listId]. The owner cannot leave
+  /// their own list (it would stay behind with nobody on it): [StateError];
+  /// they delete it instead.
   Future<void> leaveList(String listId) async {
     final userId = _supabase.currentUser?.id;
     if (userId == null) throw Exception('User not authenticated');
+    if (await _ownerOf(listId) == userId) {
+      throw StateError('The owner cannot leave their own list');
+    }
 
     await _supabase
         .from('list_members')
         .delete()
         .eq('list_id', listId)
         .eq('user_id', userId);
+  }
+
+  /// The owner removes [userId] from [listId]. Throws when nobody is signed
+  /// in; [StateError] when the signed-in person is not the owner or no row
+  /// was removed (already gone, or the server refused); [ArgumentError] for
+  /// the owner's own row, which only goes with the list.
+  Future<void> removeMember(String listId, String userId) async {
+    final me = _supabase.currentUser?.id;
+    if (me == null) throw Exception('User not authenticated');
+    final owner = await _ownerOf(listId);
+    if (userId == owner) {
+      throw ArgumentError(
+        'The owner cannot be removed from their list',
+        'userId',
+      );
+    }
+    if (owner != me) {
+      throw StateError('Only the list owner can remove members');
+    }
+
+    final removed = await _supabase
+        .from('list_members')
+        .delete()
+        .eq('list_id', listId)
+        .eq('user_id', userId)
+        .select('user_id');
+    if ((removed as List).isEmpty) {
+      throw StateError('No member was removed');
+    }
+    debugPrint('✅ [LIST_REPO] Member removed');
+  }
+
+  /// `shopping_lists.owner_id` of [listId]; null when the list is not
+  /// visible (gone, or no access).
+  Future<String?> _ownerOf(String listId) async {
+    final row = await _supabase
+        .from('shopping_lists')
+        .select('owner_id')
+        .eq('id', listId)
+        .maybeSingle();
+    return row?['owner_id'] as String?;
   }
 
   String _generateRandomCode() {

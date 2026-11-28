@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
 import 'package:go_router/go_router.dart';
@@ -153,7 +153,7 @@ AvoRecordHead avoRecordHead(BuildContext context, AvoRecord r) {
             'target': litres(r.targetMl),
           },
         ),
-        icon: const Icon(CupertinoIcons.drop),
+        icon: const AvoIcon(AvoIcons.drop),
         openLabel: view,
         open: calories,
       );
@@ -167,7 +167,7 @@ AvoRecordHead avoRecordHead(BuildContext context, AvoRecord r) {
             'date': avoDay(context, r.day),
           },
         ),
-        icon: const Icon(CupertinoIcons.gauge),
+        icon: const AvoIcon(AvoIcons.gauge),
         openLabel: view,
         open: calories,
       );
@@ -182,7 +182,7 @@ AvoRecordHead avoRecordHead(BuildContext context, AvoRecord r) {
             params: {'kcal': kcal},
           ),
         ].join(' · '),
-        icon: const Icon(CupertinoIcons.sportscourt),
+        icon: const AvoIcon(AvoIcons.sportscourt),
         openLabel: view,
         open: calories,
       );
@@ -226,7 +226,7 @@ AvoRecordHead avoRecordHead(BuildContext context, AvoRecord r) {
           if (r.weightFailed) context.tr('avo_goal_weight_failed'),
           context.tr('avo_guide_value'),
         ].join(' · '),
-        icon: const Icon(CupertinoIcons.flag),
+        icon: const AvoIcon(AvoIcons.flag),
         openLabel: view,
         open: calories,
       );
@@ -268,7 +268,9 @@ AvoRecordHead avoRecordHead(BuildContext context, AvoRecord r) {
         openLabel: view,
         open: (c) => r.historyId == null
             ? _go(c, AppDestinations.history)
-            : unawaited(GoRouter.of(c).push<Object?>(historyTripLocation(r.historyId!))),
+            : unawaited(
+                GoRouter.of(c).push<Object?>(historyTripLocation(r.historyId!)),
+              ),
       );
   }
 }
@@ -394,13 +396,10 @@ AvoRecordHead _settingHead(BuildContext context, AvoSettingRecord r) {
   final (titleKey, icon) = switch (r.key) {
     'theme_mode' => (
       'avo_set_appearance',
-      const Icon(CupertinoIcons.circle_lefthalf_fill),
+      const AvoIcon(AvoIcons.circleLefthalfFill),
     ),
-    'language' => ('avo_set_language', const Icon(CupertinoIcons.globe)),
-    'notifications' => (
-      'avo_set_notifications',
-      const AvoIcon(AvoIcons.bell),
-    ),
+    'language' => ('avo_set_language', const AvoIcon(AvoIcons.globe)),
+    'notifications' => ('avo_set_notifications', const AvoIcon(AvoIcons.bell)),
     'zip_code' => ('avo_set_region', const AvoIcon(AvoIcons.location)),
     'age' => ('avo_set_age', const AvoIcon(AvoIcons.person)),
     'gender' => ('avo_set_gender', const AvoIcon(AvoIcons.person)),

@@ -1,9 +1,12 @@
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shoply/data/services/supabase_service.dart';
 import 'package:shoply/presentation/screens/profile/account/account_backend_supabase.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show AuthException, FunctionException, FunctionResponse;
 import 'package:url_launcher/url_launcher.dart';
 
 /// How the account signs in (Konzept 18 §7.1 "Angemeldet mit").
@@ -145,19 +148,30 @@ final passwordSavedProvider = StateProvider<bool>((ref) {
 });
 
 /// A fresh sign-in, the condition for deleting the account (Konzept 18
-/// §7.3: under 5 minutes old). For Apple it carries the authorization code
-/// the server needs to revoke the Apple token.
+/// §7.3: under 5 minutes old). For Apple the identity token is the proof the
+/// server verifies; the authorization code is only used to revoke the Apple
+/// token afterwards.
 @immutable
 class ReauthProof {
   const ReauthProof({
     required this.method,
     required this.at,
     this.appleAuthorizationCode,
+    this.appleIdentityToken,
+    this.appleNonce,
   });
 
   final SignInMethod method;
   final DateTime at;
   final String? appleAuthorizationCode;
+
+  /// The server verifies it against Apple's keys as the proof of a fresh
+  /// Apple sign-in.
+  final String? appleIdentityToken;
+
+  /// The raw nonce whose sha256 went to Apple; the server checks it against
+  /// the token's `nonce` claim.
+  final String? appleNonce;
 
   /// How long a proof counts as fresh.
   static const Duration maxAge = Duration(minutes: 5);
@@ -180,10 +194,82 @@ class AccountDeletionFailed implements Exception {
   String toString() => 'AccountDeletionFailed($reason)';
 }
 
+/// The server refused with 403 `reauth_required`: the sign-in was too old or
+/// the Apple token was rejected. Confirming again fixes it; nothing was
+/// deleted.
+class AccountReauthRequired extends AccountDeletionFailed {
+  const AccountReauthRequired() : super('reauth required');
+}
+
+/// JSON body for `delete-account`: Apple sends its identity token and code,
+/// Google and email only the method.
+Map<String, dynamic> deleteAccountRequestBody(ReauthProof proof) => {
+  'method': proof.method.name,
+  if (proof.appleIdentityToken != null)
+    'apple_identity_token': proof.appleIdentityToken,
+  if (proof.appleNonce != null) 'apple_nonce': proof.appleNonce,
+  if (proof.appleAuthorizationCode != null)
+    'apple_authorization_code': proof.appleAuthorizationCode,
+};
+
+/// Maps a non-2xx answer of `delete-account` to the error to throw. [details]
+/// is a decoded map or a raw string.
+AccountDeletionFailed accountDeletionErrorFrom(int status, Object? details) {
+  Object? decoded = details;
+  if (decoded is String) {
+    try {
+      decoded = jsonDecode(decoded);
+    } catch (_) {}
+  }
+  if (status == 403 &&
+      decoded is Map &&
+      decoded['error'] == 'reauth_required') {
+    return const AccountReauthRequired();
+  }
+  return AccountDeletionFailed('status $status');
+}
+
+/// One `delete-account` call. The 200 can get lost after the server deleted
+/// everything, so after a 401, a 5xx or a transport error [probeUser] asks
+/// the server for the user: `user_not_found` means the account is gone and
+/// this returns normally. Any other probe outcome throws the mapped error.
+Future<void> runAccountDeletion({
+  required ReauthProof proof,
+  required Future<FunctionResponse> Function(Map<String, dynamic> body) invoke,
+  required Future<void> Function() probeUser,
+}) async {
+  Future<bool> accountIsGone() async {
+    try {
+      await probeUser();
+    } on AuthException catch (e) {
+      return e.code == 'user_not_found';
+    } catch (_) {}
+    return false;
+  }
+
+  final AccountDeletionFailed failure;
+  try {
+    final response = await invoke(deleteAccountRequestBody(proof));
+    final data = response.data;
+    if (response.status == 200 && data is Map && data['ok'] == true) return;
+    failure = AccountDeletionFailed('status ${response.status}');
+  } on FunctionException catch (e) {
+    final mapped = accountDeletionErrorFrom(e.status, e.details);
+    if (e.status != 401 && e.status < 500) throw mapped;
+    if (await accountIsGone()) return;
+    throw mapped;
+  } catch (e) {
+    if (await accountIsGone()) return;
+    throw AccountDeletionFailed('request failed: ${e.runtimeType}');
+  }
+  throw failure;
+}
+
 /// Everything "Konto löschen" needs from the server (Konzept 18 §7.3,
-/// E18-09). The Edge Function `delete-account` does not exist yet; the
-/// default implementation calls it and fails until it is deployed. Tests
-/// override [accountDeletionProvider] with a fake.
+/// E18-09). The default implementation calls the Edge Function
+/// `delete-account` (`supabase/functions/delete-account/`), which fails
+/// until the owner deployed it (docs/finish/OWNER.md §8). Tests override
+/// [accountDeletionProvider] with a fake.
 abstract class AccountDeletionService {
   /// Apple or Google confirmation sheet. Null when the person closed it;
   /// throws [AccountMismatchException] for another account.

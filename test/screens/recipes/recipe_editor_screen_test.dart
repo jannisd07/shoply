@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/models/recipe_draft.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/presentation/screens/recipes/multi_step_recipe_screen.dart';
+import 'package:shoply/presentation/widgets/design/swipe_actions.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipe_editor_backend.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 
@@ -248,9 +250,7 @@ void main() {
     tester,
   ) async {
     final drafts = _Drafts();
-    await tester.pumpWidget(
-      _app(_overrides(drafts: drafts), const _Host()),
-    );
+    await tester.pumpWidget(_app(_overrides(drafts: drafts), const _Host()));
     await tester.tap(find.text('open'));
     await _settle(tester);
     expect(drafts.store, isEmpty);
@@ -296,7 +296,16 @@ void main() {
     await _settle(tester);
     expect(find.byType(EditableText).evaluate().length, before + 1);
 
-    await tester.drag(find.text('1 · Zwiebel'), const Offset(-500, 0));
+    // Swiping the row open reveals "Delete"; tapping it removes the row.
+    await tester.drag(
+      find.ancestor(
+        of: find.text('1 · Zwiebel'),
+        matching: find.byType(SwipeActions),
+      ),
+      const Offset(-120, 0),
+    );
+    await _settle(tester);
+    await tester.tap(find.text('Delete'));
     await _settle(tester);
     expect(find.text('1 · Zwiebel'), findsNothing);
     expect(find.text('Zwiebel removed'), findsOneWidget);
@@ -386,10 +395,7 @@ void main() {
     await tester.pumpWidget(_app(o, _editor(draftId: 'd1', o: o)));
     await _toStep(tester, 3);
     await _tapNext(tester, 'Publish');
-    expect(
-      find.text('Not published yet. Your draft is kept.'),
-      findsOneWidget,
-    );
+    expect(find.text('Not published yet. Your draft is kept.'), findsOneWidget);
     expect(drafts.store.containsKey('d1'), isTrue);
     backend.fail = false;
     await tester.tap(find.text('Try again'));
@@ -475,6 +481,50 @@ void main() {
     await _settle(tester);
     expect(find.text('Draft · 3 of 4'), findsNothing);
     expect(find.text('New recipe · 3 of 4'), findsOneWidget);
+  });
+
+  _editorTest('times open as inline wheels, never a stepper or sheet', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app(_overrides(), _editor(draftId: 'd1')));
+    await _toStep(tester, 1);
+    expect(find.text('20 min'), findsOneWidget);
+    expect(find.text('30 min'), findsOneWidget);
+    expect(find.byType(CupertinoPicker), findsNothing);
+    await tester.tap(find.text('Preparation'));
+    await _settle(tester);
+    expect(find.byType(CupertinoPicker), findsNWidgets(2));
+    // Opening the other row closes the first: one pair of wheels at a time.
+    await tester.tap(find.text('Cooking time'));
+    await _settle(tester);
+    expect(find.byType(CupertinoPicker), findsNWidgets(2));
+  });
+
+  _editorTest('a swipe from the left edge follows the finger one step back', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app(_overrides(), _editor(draftId: 'd1')));
+    await _toStep(tester, 1);
+    expect(find.text('Times and servings'), findsOneWidget);
+
+    // A short, slow pull springs back to the same step.
+    await tester.timedDragFrom(
+      const Offset(4, 400),
+      const Offset(100, 0),
+      const Duration(seconds: 1),
+    );
+    await _settle(tester);
+    expect(find.text('Times and servings'), findsOneWidget);
+
+    // Past the middle it lands on the step before.
+    await tester.timedDragFrom(
+      const Offset(4, 400),
+      const Offset(600, 0),
+      const Duration(milliseconds: 600),
+    );
+    await _settle(tester);
+    expect(find.text('Photo and name'), findsOneWidget);
+    expect(find.text('Times and servings'), findsNothing);
   });
 
   _editorTest('tells Avo the person is in recipes', (tester) async {

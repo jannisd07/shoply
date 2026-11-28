@@ -16,7 +16,10 @@ import 'package:shoply/data/services/deep_link_service.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
 import 'package:shoply/data/services/recipe_service.dart';
 import 'package:shoply/presentation/screens/recipes/cooking_mode_screen.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipe_detail_adaptation.dart'
+    show recipeIngredientToItem;
 import 'package:shoply/presentation/screens/recipes/widgets/select_list_bottom_sheet.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_data.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
 import 'package:shoply/presentation/state/last_list_provider.dart';
 import 'package:shoply/presentation/state/lists_provider.dart';
@@ -123,7 +126,7 @@ class RecipeDetailActions {
   void openAuthor(BuildContext context, Recipe recipe) {
     unawaited(
       context.push(
-        '/author/${recipe.authorId}',
+        creatorPath(recipe.authorId),
         extra: {'authorName': recipe.authorName},
       ),
     );
@@ -152,6 +155,23 @@ class RecipeDetailActions {
     recipe: recipe,
     servings: servings,
     adapted: adapted,
+  );
+
+  /// Only [ingredient] (scaled, as shown) on [list], from the long-press
+  /// menu of its row: the same batch, toast and undo as the full screen.
+  Future<void> addIngredient(
+    BuildContext context,
+    Recipe recipe,
+    Ingredient ingredient,
+    ShoppingListModel list,
+  ) => showAddIngredientsResult(
+    context,
+    AddIngredientsResult(
+      recipeId: recipe.id,
+      listId: list.id,
+      listName: list.name,
+      items: [recipeIngredientToItem(ingredient)],
+    ),
   );
 
   /// Teil B's "Ins Tagebuch eintragen".

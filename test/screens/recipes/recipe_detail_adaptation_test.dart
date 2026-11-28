@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoply/data/models/recipe.dart';
+import 'package:shoply/data/services/allergen_matcher.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipe_detail_adaptation.dart';
 
 Recipe _recipe(List<Ingredient> ingredients, {List<String> steps = const []}) =>
@@ -279,5 +280,50 @@ void main() {
     expect(sameShoppingName('Kartoffeln, festkochend', 'Kartoffeln'), isTrue);
     expect(sameShoppingName('Zwiebeln', 'Zwiebel'), isTrue);
     expect(sameShoppingName('Paprika', 'Paprikapulver'), isFalse);
+  });
+
+  test('shoppingNameKey matches exactly what the old pairwise check did', () {
+    // The check before the key existed (Rezeptdetail compared each
+    // ingredient with each open item like this).
+    bool before(String ingredientName, String itemName) {
+      String base(String s) =>
+          AllergenMatcher.fold(s.split(RegExp(r'[,(]')).first).trim();
+      final a = base(ingredientName);
+      final b = base(itemName);
+      if (a.isEmpty || b.isEmpty) return false;
+      if (a == b) return true;
+      return AllergenMatcher.stem(a) == AllergenMatcher.stem(b);
+    }
+
+    const names = [
+      'Kartoffeln, festkochend',
+      'Kartoffeln',
+      'Kartoffel',
+      'Zwiebeln',
+      'Zwiebel (rot)',
+      'Paprika',
+      'Paprikapulver',
+      'Grieß',
+      'Griess',
+      'Nüsse',
+      'Nusse',
+      '',
+      ', nur Komma',
+      'Tomaten',
+      'Tomate',
+    ];
+    for (final a in names) {
+      for (final b in names) {
+        final keyA = shoppingNameKey(a);
+        expect(
+          keyA != null && keyA == shoppingNameKey(b),
+          before(a, b),
+          reason: '$a / $b',
+        );
+        expect(sameShoppingName(a, b), before(a, b), reason: '$a / $b');
+      }
+    }
+    expect(shoppingNameKey(''), isNull);
+    expect(shoppingNameKey('(nur Klammer)'), isNull);
   });
 }

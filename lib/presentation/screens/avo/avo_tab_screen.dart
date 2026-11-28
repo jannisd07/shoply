@@ -6,10 +6,9 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:shoply/core/constants/app_brand.dart';
-import 'package:shoply/core/constants/legal_links.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/core/modules/app_modules.dart';
@@ -41,18 +40,24 @@ import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/confirm_dialog.dart';
 import 'package:shoply/presentation/widgets/design/glass_icon_button.dart';
+import 'package:shoply/presentation/widgets/design/glass_surface.dart';
 import 'package:shoply/presentation/widgets/design/glass_toolbar.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 import 'package:shoply/presentation/widgets/tips/tip_slot.dart';
+import 'package:shoply/routes/route_paths.dart';
 
 // D2 X-Avo layout (Kap. 3.1).
 const double _titleGap = 11; // D2: toolbar ends at 98, the title at 109
-const double _topFade = 104; // D2 scroll edge under the head
-const double _bottomFade = 40; // Kap. 2.11: fade behind composer and tab bar
+const double _bottomFade = 40; // Kap. 2.11: soft edge behind the composer
 const double _historyStart = 18; // D2: the history starts 18 under the title
 const double _roundGap = AvoSpacing.xxl; // D2: 24 between two rounds
 const double _contextChipGap = AvoSpacing.s; // D2: 8 above the composer
+const double _bandMargin = AvoSpacing.s; // pinned status band, from the edges
+const double _bandRadius = AvoSizes.hitTarget / 2; // one line: a capsule
+
+/// How close to the end still counts as "at the end" (rounding).
+const double _endTolerance = 1;
 
 /// Lines the composer shows before it scrolls (as in `AvoComposer`,
 /// Kap. 2.11; at most two from AX3).
@@ -123,6 +128,9 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
   /// until a photo or a question goes out.
   bool _cameraDenied = false;
   bool _visible = false;
+
+  /// [StatusRow] heights by text, width and text settings (P3-13).
+  final _statusHeights = _StatusHeights();
   late final AppLifecycleListener _lifecycle = AppLifecycleListener(
     onResume: () => _chat?.expireIfStale(),
   );
@@ -381,16 +389,9 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
     _focus.requestFocus();
   }
 
-  Future<void> _openPrivacy() async {
-    final uri = Uri.parse(LegalLinks.privacy);
-    try {
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      }
-    } catch (e) {
-      debugPrint('⚠️ [AVO_TAB] Privacy page not opened: $e');
-    }
-  }
+  /// The in-app privacy page, like Avo's settings (never the browser).
+  void _openPrivacy() =>
+      unawaited(context.push(RoutePaths.settingsLegalDocument('privacy')));
 
   void _removeContext() {
     ref.read(avoScreenContextProvider.notifier).state = null;
@@ -429,6 +430,24 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
     _collapsed.value = collapsed;
     // The status row may move between the conversation and the band.
     setState(() {});
+  }
+
+  /// The keyboard moved (each frame while it opens or closes): a
+  /// conversation read to its end stays anchored there, like Messages, so
+  /// the end of a long answer never ends up under the keyboard. Checked
+  /// before the new layout, so "at the end" means where the person was.
+  void _onKeyboardMoved() {
+    if (!_scroll.hasClients || (_chat?.turns.isEmpty ?? true)) return;
+    final p = _scroll.position;
+    final atEnd =
+        _scrollSpring.isAnimating ||
+        p.pixels >= p.maxScrollExtent - _endTolerance;
+    if (!atEnd) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      if (_scrollSpring.isAnimating) _scrollSpring.stop();
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    });
   }
 
   void _onSpring() {
@@ -601,125 +620,163 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
           )
         : null;
     final cameraRow = aiOn && !offline && _cameraDenied;
-    final media = MediaQuery.of(context);
+    // Only size and padding here: the keyboard inset is read by the small
+    // widgets that need it (bottom space, last round, bottom edge, dock),
+    // so the screen does not rebuild on every keyboard frame (P2-4).
+    final size = MediaQuery.sizeOf(context);
     // The status row sits in the conversation below the large title (as
     // StatusRow wants it). Once the title has collapsed into the head it
-    // pins under the head, so it stays in sight, but only while it is small:
-    // never at accessibility sizes or above a quarter of the screen, where
-    // it would hide the conversation. Its height is measured up front, so
-    // nothing jumps and nothing is covered for a frame.
+    // pins under the head on glass, so it stays in sight, but only while it
+    // is small: never at accessibility sizes or above a quarter of the
+    // screen, where it would hide the conversation. Its heights are measured
+    // up front (and cached), so nothing jumps and nothing is covered.
     final statusText = status?.text;
     final statusSpace = statusText == null
         ? 0.0
-        : _statusRowHeight(context, statusText, media.size.width) +
+        : _statusHeights.of(context, statusText, size.width) +
               2 * AvoSpacing.xs;
+    final bandHeight = statusText == null
+        ? 0.0
+        : _statusHeights.of(context, statusText, size.width - 2 * _bandMargin);
+    final bandSpace = bandHeight + 2 * AvoSpacing.xs;
     final mayPin =
         statusText != null &&
         !cameraRow &&
         !context.isAccessibilityText &&
-        statusSpace <= media.size.height / 4;
+        bandSpace <= size.height / 4;
     final pinned = mayPin && _collapsed.value;
     _announceIfHidden(statusText, visible: pinned || !_collapsed.value);
 
     final toolbarTop = GlassToolbar.topOffset(context);
+    // The fading inline title sits in the 44 pt button row; once its line
+    // is taller (large text) the toolbar lays the title out itself.
+    final titleInRow =
+        context.typography.lineHeightOf(AvoTextStyle.headline) <=
+        AvoSizes.toolbarButton;
     final top = toolbarTop + AvoSizes.toolbarButton + _titleGap;
     // The newest round glides below the band, not under it.
     final turnTop =
         toolbarTop +
         AvoSizes.toolbarButton +
         AvoSpacing.s +
-        (mayPin ? statusSpace : 0);
-    final dockBottom = AccessoryDock.bottomOffset(context);
-    final chipSpace = showChip ? AvoSizes.hitTarget + _contextChipGap : 0.0;
-    final bottom =
-        dockBottom + AvoSizes.accessoryHeight + chipSpace + AvoSpacing.l;
-    final lastMinHeight = (media.size.height - turnTop - bottom).clamp(
-      0.0,
-      double.infinity,
-    );
+        (mayPin ? bandSpace : 0);
 
     final pose = chat.isWorking
         ? AvoPose.thinking
         : chat.celebrating
         ? AvoPose.celebrating
         : AvoPose.waving;
+    final fade = context.reduceMotion ? Duration.zero : AvoMotion.fadeReduced;
 
     final followUpTarget = contextName ?? contextList?.name;
-    final body = <Widget>[
-      // VoiceOver reads the title from the head ([_TitleForVoiceOver]), so it
-      // comes before "Neues Gespräch" (Kap. 3.6).
-      ExcludeSemantics(
-        child: Opacity(
-          opacity: _collapsed.value ? 0 : 1,
-          child: AvoLargeTitle(key: _largeTitleKey, pose: pose),
+    final head = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // VoiceOver reads the title from the head ([_TitleForVoiceOver]), so
+        // it comes before "Neues Gespräch" (Kap. 3.6).
+        ExcludeSemantics(
+          child: AnimatedOpacity(
+            opacity: _collapsed.value ? 0 : 1,
+            duration: fade,
+            curve: Curves.easeInOut,
+            child: AvoLargeTitle(key: _largeTitleKey, pose: pose),
+          ),
         ),
-      ),
-      // The slot is always there (empty without a status), so the rounds
-      // below keep their places in the list and their state when the row
-      // comes or goes (W1 re-review 3, Minor 2).
-      if (status == null)
-        const SizedBox.shrink()
-      else if (pinned)
-        // Holds its place while it is pinned, so nothing moves.
-        SizedBox(height: statusSpace)
-      else
-        ConstrainedBox(
-          constraints: BoxConstraints(minHeight: statusSpace),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: AvoSpacing.xs),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                KeyedSubtree(key: _statusKey, child: status),
-                // Kap. 7.4: "Stattdessen Foto auswählen" under the row.
-                if (cameraRow)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AvoSpacing.screen,
-                    ),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: AppButton.plain(
-                        label: context.tr('avo_photo_choose_instead'),
-                        onPressed: () => unawaited(_choosePhoto()),
+        if (status == null)
+          const SizedBox.shrink()
+        else if (pinned)
+          // Holds its place while it is pinned, so nothing moves.
+          SizedBox(height: statusSpace)
+        else
+          ConstrainedBox(
+            constraints: BoxConstraints(minHeight: statusSpace),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: AvoSpacing.xs),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  KeyedSubtree(key: _statusKey, child: status),
+                  // Kap. 7.4: "Stattdessen Foto auswählen" under the row.
+                  if (cameraRow)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AvoSpacing.screen,
+                      ),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: AppButton.plain(
+                          label: context.tr('avo_photo_choose_instead'),
+                          onPressed: () => unawaited(_choosePhoto()),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-      const SizedBox(height: _historyStart),
-      if (turns.isEmpty)
-        AvoEmptyChat(
-          suggestions: avoEmptySuggestions(
-            context: screenContext,
-            list: contextList,
-            openItemNames: screenContext?.screen == 'shopping'
-                ? _openNames(screenContext?.listId)
-                : const [],
-          ),
-          enabled: canAsk,
-          onSend: _send,
-          onPrivacy: _openPrivacy,
-        )
-      else
-        for (var i = 0; i < turns.length; i++) ...[
-          if (i > 0) const SizedBox(height: _roundGap),
-          _turn(
-            chat,
-            turns[i],
-            last: i == turns.length - 1,
-            minHeight: lastMinHeight,
-            offline: offline,
-            aiOn: aiOn,
-            followUps: chat.isLatestDone(turns[i])
-                ? avoFollowUps(turns[i].payloads, targetList: followUpTarget)
-                : const [],
-          ),
-        ],
-    ];
+        const SizedBox(height: _historyStart),
+      ],
+    );
+
+    // The rounds are built lazily, one at a time; follow-ups only for the
+    // round on screen. Keyed by the round, so a round keeps its state
+    // whatever comes or goes around it (P2-12).
+    final roundIndex = <String, int>{
+      for (var i = 0; i < turns.length; i++) _roundKey(turns[i]): i,
+    };
+    final Widget rounds = turns.isEmpty
+        ? SliverToBoxAdapter(
+            child: AvoEmptyChat(
+              suggestions: avoEmptySuggestions(
+                context: screenContext,
+                list: contextList,
+                openItemNames: screenContext?.screen == 'shopping'
+                    ? _openNames(screenContext?.listId)
+                    : const [],
+              ),
+              enabled: canAsk,
+              onSend: _send,
+              onPrivacy: _openPrivacy,
+            ),
+          )
+        : SliverList.builder(
+            itemCount: turns.length,
+            findChildIndexCallback: (key) =>
+                key is ValueKey<String> ? roundIndex[key.value] : null,
+            itemBuilder: (context, i) {
+              final turn = turns[i];
+              return _RoundFrame(
+                key: ValueKey(_roundKey(turn)),
+                gap: i > 0 ? _roundGap : 0,
+                last: i == turns.length - 1,
+                turnTop: turnTop,
+                showChip: showChip,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AvoSpacing.screen,
+                  ),
+                  child: AvoTurnView(
+                    key: ValueKey(turn.id),
+                    chat: chat,
+                    turn: turn,
+                    offline: offline,
+                    aiEnabled: aiOn,
+                    followUps: chat.isLatestDone(turn)
+                        ? avoFollowUps(
+                            turn.payloads,
+                            targetList: followUpTarget,
+                          )
+                        : const [],
+                    onSend: _send,
+                    onEdit: _edit,
+                    onNewPhoto: _photoMenuFromCard,
+                  ),
+                ),
+              );
+            },
+          );
 
     return ColoredBox(
       color: colors.background,
@@ -742,11 +799,19 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
                   controller: _scroll,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
                   slivers: [
                     SliverPadding(
-                      padding: EdgeInsets.only(top: top, bottom: bottom),
-                      sliver: SliverList(
-                        delegate: SliverChildListDelegate(body),
+                      padding: EdgeInsets.only(top: top),
+                      sliver: SliverToBoxAdapter(child: head),
+                    ),
+                    rounds,
+                    SliverToBoxAdapter(
+                      child: _BottomSpace(
+                        showChip: showChip,
+                        onKeyboardMoved: _onKeyboardMoved,
                       ),
                     ),
                   ],
@@ -754,36 +819,26 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
               ),
             ),
           ),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (status != null && pinned)
-                  Semantics(
-                    container: true,
-                    sortKey: const OrdinalSortKey(1.5),
-                    child: ColoredBox(
-                      color: colors.background,
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                          top:
-                              toolbarTop +
-                              AvoSizes.toolbarButton +
-                              AvoSpacing.xs,
-                          bottom: AvoSpacing.xs,
-                        ),
-                        child: KeyedSubtree(key: _statusKey, child: status),
-                      ),
-                    ),
-                  ),
-                ScrollEdgeFade(height: pinned ? _bottomFade : _topFade),
-              ],
+          // The device's scroll edge (solid down to the middle of the
+          // toolbar on every status bar height, P1-1).
+          const Positioned(top: 0, left: 0, right: 0, child: ScrollEdgeFade()),
+          if (status != null && pinned)
+            Positioned(
+              top: toolbarTop + AvoSizes.toolbarButton + AvoSpacing.xs,
+              left: _bandMargin,
+              right: _bandMargin,
+              // On the floating layer the band is glass, so the
+              // conversation scrolls on under it (P2-9).
+              child: Semantics(
+                container: true,
+                sortKey: const OrdinalSortKey(1.5),
+                child: GlassSurface(
+                  shape: GlassShape.rounded,
+                  radius: _bandRadius,
+                  child: KeyedSubtree(key: _statusKey, child: status),
+                ),
+              ),
             ),
-          ),
           Positioned(
             top: toolbarTop,
             left: 0,
@@ -793,26 +848,28 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
               builder: (context, collapsed, _) => Semantics(
                 container: true,
                 sortKey: const OrdinalSortKey(1),
-                child: GlassToolbar(
-                  title: collapsed ? AppBrand.name : null,
-                  trailing: [
-                    GlassIconButton(
-                      icon: const AvoIcon(AvoIcons.plusBubble),
-                      semanticLabel: context.tr('avo_new_conversation'),
-                      onPressed: turns.isEmpty ? null : _newConversation,
+                child: Stack(
+                  children: [
+                    GlassToolbar(
+                      // Large text: the title no longer fits the button row;
+                      // the toolbar gives it its own line (no fade there).
+                      title: titleInRow || !collapsed ? null : AppBrand.name,
+                      trailing: [
+                        GlassIconButton(
+                          icon: const AvoIcon(AvoIcons.plusBubble),
+                          semanticLabel: context.tr('avo_new_conversation'),
+                          onPressed: turns.isEmpty ? null : _newConversation,
+                        ),
+                      ],
                     ),
+                    if (titleInRow)
+                      Positioned.fill(child: _InlineTitle(shown: collapsed)),
                   ],
                 ),
               ),
             ),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: bottom - AvoSpacing.l + _bottomFade,
-            child: _BottomEdgeFade(fade: _bottomFade),
-          ),
+          const _BottomEdgeFade(),
           _TitleForVoiceOver(scroll: _scroll, collapsed: _collapsed, top: top),
           AccessoryDock(
             // The undo toast rests 8 pt above the composer (and its chip),
@@ -830,7 +887,7 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
                           ? context.tr('avo_input_placeholder')
                           : value.text,
                     ) +
-                    chipSpace,
+                    (showChip ? AvoSizes.hitTarget + _contextChipGap : 0.0),
                 child: composer!,
               ),
               child: Semantics(
@@ -860,40 +917,198 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
     );
   }
 
-  Widget _turn(
-    AvoChat chat,
-    AvoTurn turn, {
-    required bool last,
-    required double minHeight,
-    required bool offline,
-    required bool aiOn,
-    required List<AvoSuggestion> followUps,
-  }) {
-    final view = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
-      child: AvoTurnView(
-        key: ValueKey(turn.id),
-        chat: chat,
-        turn: turn,
-        offline: offline,
-        aiEnabled: aiOn,
-        followUps: followUps,
-        onSend: _send,
-        onEdit: _edit,
-        onNewPhoto: _photoMenuFromCard,
-      ),
-    );
-    // Keyed by the round, so the list finds it again whatever comes or goes
-    // above it; the same wrapper for every round, so the newest one keeps
-    // its state when a newer round arrives.
-    return KeyedSubtree(
-      key: ValueKey('avo-turn-${turn.id}'),
+  static String _roundKey(AvoTurn turn) => 'avo-turn-${turn.id}';
+}
+
+/// Space the conversation keeps free at the bottom: composer, context
+/// capsule and a gap above the tab bar or the keyboard.
+double _bottomSpace(BuildContext context, {required bool showChip}) {
+  final chip = showChip ? AvoSizes.hitTarget + _contextChipGap : 0.0;
+  return AccessoryDock.bottomOffset(context) +
+      AvoSizes.accessoryHeight +
+      chip +
+      AvoSpacing.l;
+}
+
+/// The end of the conversation: room for the composer. The only part of
+/// the list that reads the keyboard inset; it reports each change, so the
+/// screen can keep a conversation anchored at its end (P2-4, P2-5).
+class _BottomSpace extends StatefulWidget {
+  const _BottomSpace({required this.showChip, required this.onKeyboardMoved});
+
+  final bool showChip;
+  final VoidCallback onKeyboardMoved;
+
+  @override
+  State<_BottomSpace> createState() => _BottomSpaceState();
+}
+
+class _BottomSpaceState extends State<_BottomSpace> {
+  double? _keyboard;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    if (_keyboard != null && keyboard != _keyboard) widget.onKeyboardMoved();
+    _keyboard = keyboard;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      SizedBox(height: _bottomSpace(context, showChip: widget.showChip));
+}
+
+/// One round in the list, the same wrapper for every round, so the newest
+/// one keeps its state when a newer round arrives. The last round is at
+/// least as tall as the space between the head (or the band) and the
+/// composer, so a new round can glide up under the head; that space follows
+/// the keyboard, which only this widget reads.
+class _RoundFrame extends StatelessWidget {
+  const _RoundFrame({
+    super.key,
+    required this.gap,
+    required this.last,
+    required this.turnTop,
+    required this.showChip,
+    required this.child,
+  });
+
+  final double gap;
+  final bool last;
+  final double turnTop;
+  final bool showChip;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final minHeight = last
+        ? (MediaQuery.sizeOf(context).height -
+                  turnTop -
+                  _bottomSpace(context, showChip: showChip))
+              .clamp(0.0, double.infinity)
+        : 0.0;
+    return Padding(
+      padding: EdgeInsets.only(top: gap),
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: last ? minHeight : 0),
-        child: Align(alignment: Alignment.topCenter, child: view),
+        constraints: BoxConstraints(minHeight: minHeight),
+        child: Align(alignment: Alignment.topCenter, child: child),
       ),
     );
   }
+}
+
+/// Finds the small title in the head (tests).
+@visibleForTesting
+const avoInlineTitleKey = ValueKey('avo-inline-title');
+
+/// The small title "Avo" in the head, faded in once the large title has
+/// passed under the head and out before it comes back (Reduce Motion: at
+/// once). Not built at all while hidden, so it is never found or read
+/// twice. Kept clear of the trailing button on both sides, so it stays
+/// centred on the screen.
+class _InlineTitle extends StatefulWidget {
+  const _InlineTitle({required this.shown});
+
+  final bool shown;
+
+  @override
+  State<_InlineTitle> createState() => _InlineTitleState();
+}
+
+class _InlineTitleState extends State<_InlineTitle>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _opacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _opacity = AnimationController(
+      vsync: this,
+      value: widget.shown ? 1 : 0,
+      duration: AvoMotion.fadeReduced,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _InlineTitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.shown == oldWidget.shown) return;
+    final target = widget.shown ? 1.0 : 0.0;
+    if (context.reduceMotion) {
+      _opacity.value = target;
+    } else {
+      _opacity.animateTo(target, curve: Curves.easeInOut);
+    }
+  }
+
+  @override
+  void dispose() {
+    _opacity.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const side = AvoSpacing.screen + AvoSizes.toolbarButton + AvoSpacing.s;
+    return AnimatedBuilder(
+      animation: _opacity,
+      builder: (context, _) {
+        if (!widget.shown && _opacity.value == 0) {
+          return const SizedBox.shrink();
+        }
+        return IgnorePointer(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: side),
+            child: Center(
+              child: Opacity(
+                opacity: _opacity.value,
+                // Fading out it is no longer read (the large title is).
+                child: ExcludeSemantics(
+                  key: avoInlineTitleKey,
+                  excluding: !widget.shown,
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      AppBrand.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: context.text(AvoTextStyle.headline),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// [StatusRow] heights, measured once per text, width and text settings
+/// instead of on every build (P3-13). Holds the few current entries.
+class _StatusHeights {
+  final _cache =
+      <(String, double, TextStyle, TextScaler, bool, TextDirection), double>{};
+
+  double of(BuildContext context, String text, double width) {
+    final key = (
+      text,
+      width,
+      context.text(AvoTextStyle.subhead),
+      MediaQuery.textScalerOf(context),
+      MediaQuery.boldTextOf(context),
+      Directionality.of(context),
+    );
+    final known = _cache[key];
+    if (known != null) return known;
+    if (_cache.length >= _maxEntries) _cache.clear();
+    return _cache[key] = _statusRowHeight(context, text, width);
+  }
+
+  static const _maxEntries = 8;
 }
 
 // Mirrors StatusRow (Teil A): 16 pt symbol at subhead 15, 8 pt gap, 12 pt
@@ -975,34 +1190,49 @@ class _TitleForVoiceOver extends StatelessWidget {
   }
 }
 
-/// Kap. 2.11: behind the composer and the tab bar the background fades in
-/// over [fade] points and stays, so dark content never sits right under the
-/// placeholder (contrast, Kap. 12.1).
+/// Kap. 2.11, 12.1: a short soft edge behind the composer, from clear to
+/// the background over [_bottomFade] points, solid from the top of the
+/// placeholder line ("Frag Avo …", #6C6C70 on glass) down, so dark content
+/// never sits right behind it, while the top of the glass and the space
+/// above it still show the conversation scrolling on under it (F5 P1-2). With
+/// Reduce Transparency the glass is opaque by itself. Follows the composer
+/// up with the keyboard; a direct child of the screen's [Stack].
 class _BottomEdgeFade extends StatelessWidget {
-  const _BottomEdgeFade({required this.fade});
-
-  final double fade;
+  const _BottomEdgeFade();
 
   @override
   Widget build(BuildContext context) {
     final base = context.colors.background;
-    return IgnorePointer(
-      child: ExcludeSemantics(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final h = constraints.maxHeight;
-            final stop = h <= 0 ? 1.0 : (fade / h).clamp(0.0, 1.0);
-            return DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [base.withValues(alpha: 0), base, base],
-                  stops: [0, stop, 1],
-                ),
+    // The composer's resting height, as [AvoComposerField] lays it out: one
+    // body line with its D2 inset, at least the accessory height.
+    final typography = context.typography;
+    final inset =
+        AvoSizes.accessoryHeight -
+        AvoTypography.forFactor(1).lineHeightOf(AvoTextStyle.body);
+    final field = math.max(
+      AvoSizes.accessoryHeight,
+      typography.lineHeightOf(AvoTextStyle.body) + inset,
+    );
+    final line = typography.lineHeightOf(AvoTextStyle.body);
+    final height =
+        AccessoryDock.bottomOffset(context) + (field + line) / 2 + _bottomFade;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: height,
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [base.withValues(alpha: 0), base, base],
+                stops: [0, _bottomFade / height, 1],
               ),
-            );
-          },
+            ),
+          ),
         ),
       ),
     );

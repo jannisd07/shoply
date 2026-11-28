@@ -754,6 +754,84 @@ abstract final class AvoIcons {
     ),
   ]);
 
+  /// SF Symbol `exclamationmark.triangle`: a warning in outline (Avo
+  /// unavailable, over the calorie goal; 16 to 20 pt, stroke 1.8).
+  static const exclamationmarkTriangle = AvoIconData([
+    AvoIconPath(
+      'M10.3 3.9 2.4 17.6a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9'
+      'a2 2 0 0 0-3.4 0z',
+    ),
+    AvoIconPath('M12 9v4.4'),
+    AvoIconCircle(12, 16.9, 1.1, style: AvoIconStyle.fill),
+  ]);
+
+  /// SF Symbol `flag`: a goal or challenge (Avo cards, 20 pt, stroke 1.8).
+  static const flag = AvoIconData([
+    AvoIconPath('M5.5 21V3.8'),
+    AvoIconPath(
+      'M5.5 4.5c2.2-1.3 4.3-1.3 6.5 0s4.3 1.3 6.5 0v9c-2.2 1.3-4.3 1.3-6.5 0'
+      's-4.3-1.3-6.5 0',
+    ),
+  ]);
+
+  /// SF Symbol `drop`: water (drink log, 20 pt, stroke 1.8).
+  static const drop = AvoIconData([
+    AvoIconPath(
+      'M12 3.2C8.8 7.5 5.5 11.2 5.5 14.8a6.5 6.5 0 0 0 13 0'
+      'C18.5 11.2 15.2 7.5 12 3.2z',
+    ),
+  ]);
+
+  /// SF Symbol `gauge`: a dial with its needle (weight log, 20 pt,
+  /// stroke 1.8).
+  static const gauge = AvoIconData([
+    AvoIconCircle(12, 12, 9),
+    AvoIconPath('M12 12l3.8-3.8M6.6 12H5.4M12 6.6V5.4M17.4 12h1.2'),
+    AvoIconCircle(12, 12, 1.4, style: AvoIconStyle.fill),
+  ]);
+
+  /// SF Symbol `sportscourt`: a court with its centre line (workout log,
+  /// 20 pt, stroke 1.8).
+  static const sportscourt = AvoIconData([
+    AvoIconRect(3, 5.5, 18, 13, radius: 2),
+    AvoIconPath('M12 5.5v13'),
+    AvoIconCircle(12, 12, 2.6),
+  ]);
+
+  /// SF Symbol `circle.lefthalf.filled`: appearance (light or dark),
+  /// 20 pt, stroke 1.8.
+  static const circleLefthalfFill = AvoIconData([
+    AvoIconCircle(12, 12, 9),
+    AvoIconPath('M12 3a9 9 0 0 0 0 18z', style: AvoIconStyle.fill),
+  ]);
+
+  /// SF Symbol `globe`: language (20 pt, stroke 1.8).
+  static const globe = AvoIconData([
+    AvoIconCircle(12, 12, 9),
+    AvoIconPath('M3 12h18'),
+    AvoIconPath(
+      'M12 3c-2.4 2.5-3.7 5.5-3.7 9s1.3 6.5 3.7 9c2.4-2.5 3.7-5.5 3.7-9'
+      'S14.4 5.5 12 3z',
+    ),
+  ]);
+
+  /// SF Symbol `doc.text.viewfinder`: a scanned shopping note (photo
+  /// import, 20 pt, stroke 1.8).
+  static const docTextViewfinder = AvoIconData([
+    AvoIconPath(
+      'M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8'
+      'M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16',
+    ),
+    AvoIconPath('M8.5 9h7M8.5 12h7M8.5 15h4.5'),
+  ]);
+
+  /// SF Symbol `questionmark`: not recognised (photo import, 20 pt,
+  /// stroke 2).
+  static const question = AvoIconData([
+    AvoIconPath('M8.6 8.4a3.5 3.5 0 0 1 6.8 1.2c0 2.4-3.4 3-3.4 5.4'),
+    AvoIconCircle(12, 19, 1.2, style: AvoIconStyle.fill),
+  ], strokeWidth: 2);
+
   /// Every icon by name, for the component gallery and tests.
   static const Map<String, AvoIconData> all = {
     'home': home,
@@ -824,6 +902,15 @@ abstract final class AvoIcons {
     'arrowUpArrowDown': arrowUpArrowDown,
     'arrowRightArrowLeft': arrowRightArrowLeft,
     'leafArrowCirclepath': leafArrowCirclepath,
+    'exclamationmarkTriangle': exclamationmarkTriangle,
+    'flag': flag,
+    'drop': drop,
+    'gauge': gauge,
+    'sportscourt': sportscourt,
+    'circleLefthalfFill': circleLefthalfFill,
+    'globe': globe,
+    'docTextViewfinder': docTextViewfinder,
+    'question': question,
   };
 }
 

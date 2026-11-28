@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/core/localization/app_translations.dart';
@@ -13,6 +14,7 @@ import 'package:shoply/presentation/screens/profile/account/account_widgets.dart
 import 'package:shoply/presentation/screens/profile/account/deletion_summary.dart';
 import 'package:shoply/presentation/screens/profile/account/profile_edit_controller.dart';
 import 'package:shoply/routes/route_paths.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 ShoppingListModel _list(String id, String owner, {bool shared = false}) {
   final now = DateTime(2026, 11, 7);
@@ -222,6 +224,181 @@ void main() {
         ProfileEditRows.photo,
         AccountRows.delete,
       });
+    });
+  });
+
+  group('delete-account contract', () {
+    final at = DateTime(2026, 11, 28);
+
+    test('request body: Apple sends token and code', () {
+      final body = deleteAccountRequestBody(
+        ReauthProof(
+          method: SignInMethod.apple,
+          at: at,
+          appleAuthorizationCode: 'code',
+          appleIdentityToken: 'token',
+          appleNonce: 'nonce',
+        ),
+      );
+      expect(body, {
+        'method': 'apple',
+        'apple_identity_token': 'token',
+        'apple_nonce': 'nonce',
+        'apple_authorization_code': 'code',
+      });
+    });
+
+    test('request body: Google and email send only the method', () {
+      expect(
+        deleteAccountRequestBody(
+          ReauthProof(method: SignInMethod.google, at: at),
+        ),
+        {'method': 'google'},
+      );
+      expect(
+        deleteAccountRequestBody(
+          ReauthProof(method: SignInMethod.email, at: at),
+        ),
+        {'method': 'email'},
+      );
+    });
+
+    test('error mapping: 403 reauth_required, map or string details', () {
+      expect(
+        accountDeletionErrorFrom(403, {
+          'ok': false,
+          'error': 'reauth_required',
+        }),
+        isA<AccountReauthRequired>(),
+      );
+      expect(
+        accountDeletionErrorFrom(403, '{"ok":false,"error":"reauth_required"}'),
+        isA<AccountReauthRequired>(),
+      );
+    });
+
+    test('error mapping: everything else stays a plain failure', () {
+      for (final error in [
+        accountDeletionErrorFrom(403, {'error': 'other'}),
+        accountDeletionErrorFrom(403, null),
+        accountDeletionErrorFrom(500, {'error': 'delete_failed'}),
+        accountDeletionErrorFrom(401, 'not json'),
+      ]) {
+        expect(error, isNot(isA<AccountReauthRequired>()));
+        expect(error, isA<AccountDeletionFailed>());
+      }
+      expect(accountDeletionErrorFrom(500, null).reason, 'status 500');
+    });
+  });
+
+  group('runAccountDeletion (lost 200, I3)', () {
+    final proof = ReauthProof(
+      method: SignInMethod.apple,
+      at: DateTime(2026, 11, 28),
+      appleIdentityToken: 'token',
+    );
+    const goneProbe = AuthException(
+      'User from sub claim in JWT does not exist',
+      statusCode: '403',
+      code: 'user_not_found',
+    );
+
+    var probes = 0;
+    setUp(() => probes = 0);
+
+    Future<void> run(
+      Future<FunctionResponse> Function(Map<String, dynamic>) invoke,
+      Future<void> Function() probe,
+    ) => runAccountDeletion(
+      proof: proof,
+      invoke: invoke,
+      probeUser: () {
+        probes++;
+        return probe();
+      },
+    );
+
+    Future<void> foundUser() async {}
+
+    test('200 ok returns', () async {
+      await run(
+        (_) async => FunctionResponse(status: 200, data: {'ok': true}),
+        foundUser,
+      );
+      expect(probes, 0);
+    });
+
+    test('403 reauth_required throws AccountReauthRequired', () async {
+      await expectLater(
+        run(
+          (_) async => throw const FunctionException(
+            status: 403,
+            details: {'ok': false, 'error': 'reauth_required'},
+          ),
+          foundUser,
+        ),
+        throwsA(isA<AccountReauthRequired>()),
+      );
+      expect(probes, 0);
+    });
+
+    test('500 and the user is gone: returns', () async {
+      await run(
+        (_) async => throw const FunctionException(status: 500),
+        () async => throw goneProbe,
+      );
+    });
+
+    test('401 and the user is gone: returns', () async {
+      await run(
+        (_) async => throw const FunctionException(status: 401),
+        () async => throw goneProbe,
+      );
+    });
+
+    test('500 and the user still exists: fails', () {
+      expect(
+        run((_) async => throw const FunctionException(status: 500), foundUser),
+        throwsA(isA<AccountDeletionFailed>()),
+      );
+    });
+
+    test('session_not_found does not count as deleted', () {
+      expect(
+        run(
+          (_) async => throw const FunctionException(status: 500),
+          () async => throw const AuthException('x', code: 'session_not_found'),
+        ),
+        throwsA(isA<AccountDeletionFailed>()),
+      );
+    });
+
+    test('transport error and probe offline: fails', () {
+      expect(
+        run(
+          (_) async => throw http.ClientException('offline'),
+          () async => throw http.ClientException('offline'),
+        ),
+        throwsA(isA<AccountDeletionFailed>()),
+      );
+    });
+
+    test('transport error and the user is gone: returns', () async {
+      await run(
+        (_) async => throw http.ClientException('lost'),
+        () async => throw goneProbe,
+      );
+    });
+
+    test('200 without ok true fails', () async {
+      await expectLater(
+        run(
+          (_) async => FunctionResponse(status: 200, data: {'ok': false}),
+          foundUser,
+        ),
+        throwsA(isA<AccountDeletionFailed>()),
+      );
+      expect(probes, 0);
     });
   });
 }

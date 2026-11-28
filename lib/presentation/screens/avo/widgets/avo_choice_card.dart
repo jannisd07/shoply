@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import 'package:shoply/core/design/design.dart';
@@ -65,6 +67,13 @@ class AvoChoiceCard extends StatefulWidget {
 
 class _AvoChoiceCardState extends State<AvoChoiceCard> {
   bool _all = false;
+
+  void _choose(String id) {
+    unawaited(AvoHaptics.selection());
+    widget.onSelect(id);
+  }
+
+  void _showAll() => setState(() => _all = true);
 
   @override
   Widget build(BuildContext context) {
@@ -139,11 +148,10 @@ class _AvoChoiceCardState extends State<AvoChoiceCard> {
         selected: chosen,
         enabled: active,
         label: [o.title, if (sub != null && sub.isNotEmpty) sub].join(', '),
-        onTap: active ? () => widget.onSelect(o.id) : null,
+        onTap: active ? () => _choose(o.id) : null,
         excludeSemantics: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: active ? () => widget.onSelect(o.id) : null,
+        child: AvoPressRow(
+          onTap: active ? () => _choose(o.id) : null,
           child: content,
         ),
       );
@@ -156,11 +164,10 @@ class _AvoChoiceCardState extends State<AvoChoiceCard> {
           container: true,
           button: true,
           label: context.tr('avo_choice_show_all'),
-          onTap: () => setState(() => _all = true),
+          onTap: _showAll,
           excludeSemantics: true,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => _all = true),
+          child: AvoPressRow(
+            onTap: _showAll,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
               child: Padding(
@@ -190,15 +197,24 @@ class _AvoChoiceCardState extends State<AvoChoiceCard> {
         borderRadius: BorderRadius.circular(AvoRadii.group),
         child: ColoredBox(
           color: colors.surface,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < rows.length; i++) ...[
-                if (i > 0) AvoHairline(indent: indent),
-                rows[i],
+          // "Alle zeigen" unfolds the rest on the standard spring; under
+          // Reduce Motion the rows simply appear.
+          child: AnimatedSize(
+            duration: context.reduceMotion
+                ? Duration.zero
+                : AvoMotion.standardSettle,
+            curve: AvoMotion.standardCurve,
+            alignment: Alignment.topCenter,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < rows.length; i++) ...[
+                  if (i > 0) AvoHairline(indent: indent),
+                  rows[i],
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

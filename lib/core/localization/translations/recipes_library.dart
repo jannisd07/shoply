@@ -29,6 +29,9 @@ const Map<String, String> recipesLibraryEn = {
   'recipe_lib_offline': 'Offline. You\'re seeing what was loaded last.',
   'recipe_lib_offline_empty':
       'Offline. More appears here once you\'re back online.',
+  'recipe_lib_offline_empty_title': 'No connection.',
+  'recipe_lib_offline_empty_text':
+      'The recipes show up here once you\'re back online.',
   'recipe_lib_loading': 'Loading recipes',
   'recipe_lib_no_match': 'Nothing found for “{query}”.',
   'recipe_lib_write_recipe': 'Write a recipe',
@@ -84,7 +87,6 @@ const Map<String, String> recipesLibraryEn = {
   'recipe_lib_creator_empty_title': 'No recipes yet.',
   'recipe_lib_creator_empty_text': '{name} hasn\'t published a recipe yet.',
   'recipe_lib_creator_gone': 'This page is no longer available.',
-  'recipe_lib_to_recipes': 'Go to recipes',
 
   // R-07 Saved.
   'recipe_lib_saved_title': 'Saved',
@@ -163,6 +165,9 @@ const Map<String, String> recipesLibraryDe = {
   'recipe_lib_offline': 'Offline. Du siehst den zuletzt geladenen Stand.',
   'recipe_lib_offline_empty':
       'Offline. Sobald du wieder online bist, erscheint hier mehr.',
+  'recipe_lib_offline_empty_title': 'Keine Verbindung.',
+  'recipe_lib_offline_empty_text':
+      'Die Rezepte erscheinen hier, sobald du wieder online bist.',
   'recipe_lib_loading': 'Rezepte werden geladen',
   'recipe_lib_no_match': 'Nichts gefunden für „{query}“.',
   'recipe_lib_write_recipe': 'Rezept schreiben',
@@ -219,7 +224,6 @@ const Map<String, String> recipesLibraryDe = {
   'recipe_lib_creator_empty_text':
       '{name} hat noch kein Rezept veröffentlicht.',
   'recipe_lib_creator_gone': 'Diese Seite ist nicht mehr verfügbar.',
-  'recipe_lib_to_recipes': 'Zu den Rezepten',
 
   // R-07 Gespeichert.
   'recipe_lib_saved_title': 'Gespeichert',

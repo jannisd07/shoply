@@ -6,17 +6,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/repositories/item_batch.dart';
-import 'package:shoply/data/services/supabase_service.dart';
 import 'package:shoply/presentation/screens/lists/widgets/all_lists_data.dart';
+import 'package:shoply/presentation/screens/lists/widgets/share_members.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
 import 'package:shoply/presentation/state/lists_provider.dart';
 
 /// Everything the list overview, Neue Liste, Teilen, Beitreten and
 /// Listen-Info write, in one place so the screens stay testable
 /// ([listActionsProvider] is overridden in tests). All writes go through
-/// [ListsNotifier], [ListRepository] and [ItemRepository]; the only
-/// exception is removing a member, for which the repository has no method
-/// yet (reported in the A5 report).
+/// [ListsNotifier], [ListRepository] and [ItemRepository].
 class ListActions {
   ListActions(this._ref);
 
@@ -54,19 +52,19 @@ class ListActions {
     await _lists.loadLists();
   }
 
+  /// The owner takes [userId] off [listId]; the member list reloads.
+  /// Throws when that did not happen ([ListRepository.removeMember]).
   Future<void> removeMember(String listId, String userId) async {
-    await SupabaseService.instance
-        .from('list_members')
-        .delete()
-        .eq('list_id', listId)
-        .eq('user_id', userId);
+    await _ref.read(listRepositoryProvider).removeMember(listId, userId);
+    _ref.invalidate(listMembersProvider(listId));
   }
 
   /// A new share code (the old code and links stop working).
   Future<String> generateShareCode(String listId) =>
       _lists.generateShareCode(listId);
 
-  /// Joins by code; null when no list has it.
+  /// Joins by code (normalised by [ListRepository.normalizeShareCode]);
+  /// null when it is no valid code or no list has it. The lists reload.
   Future<ShoppingListModel?> joinWithCode(String code) =>
       _lists.joinListWithCode(code);
 

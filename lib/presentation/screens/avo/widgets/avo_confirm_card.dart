@@ -84,7 +84,6 @@ class AvoConfirmCard extends StatefulWidget {
 // Kap. 6.4: from AX3 the card scrolls fully into view, its top a quarter
 // down the screen so the question above stays visible.
 const double _revealAlignment = 0.25; // D2
-const Duration _reveal = Duration(milliseconds: 350); // D2 AvoMotion.standard
 
 class _AvoConfirmCardState extends State<AvoConfirmCard> {
   Timer? _timer;
@@ -109,8 +108,11 @@ class _AvoConfirmCardState extends State<AvoConfirmCard> {
       Scrollable.ensureVisible(
         context,
         alignment: _revealAlignment,
-        duration: context.reduceMotion ? Duration.zero : _reveal,
-        curve: Curves.easeOutCubic,
+        // On the standard spring (0.35 s, no overshoot).
+        duration: context.reduceMotion
+            ? Duration.zero
+            : AvoMotion.standardSettle,
+        curve: AvoMotion.standardCurve,
       );
     }
   }

@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/data/services/tip_service.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipe_detail_data.dart';
+import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/widgets/tips/tip_row.dart';
 import 'package:shoply/presentation/widgets/tips/tip_slot.dart';
 
@@ -146,7 +148,16 @@ void main() {
 
   testWidgets('"Zutaten auf die Liste" finishes T6', (tester) async {
     final tips = await _tips();
-    await _open(tester, tips);
+    // The button opens the full screen straight away (F5 P1-1); it reads
+    // the person's lists, so those come from fakes here.
+    await pumpBrowse(tester, [
+      ...browseOverrides(seed: browseCatalogue(), fresh: browseCatalogue()),
+      tipServiceProvider.overrideWithValue(tips),
+      currentUserProvider.overrideWith((ref) async => null),
+      recipeTargetListsProvider.overrideWithValue(const []),
+      recipeTargetListProvider.overrideWith((ref, id) => null),
+      recipeListOpenItemsProvider.overrideWith((ref, id) => null),
+    ]);
     await tester.tap(find.text('Add ingredients to list'));
     await tester.pump();
     expect(tips.isFinished(TipId.recipeToList), isTrue);

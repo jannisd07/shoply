@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 
 /// Springs instead of fixed durations (Konzept 00 §10.1, apple-design).
@@ -38,6 +39,15 @@ abstract final class AvoMotion {
   /// Success moment (0.40 s, 0.8).
   static final celebrate = spring(0.40, 0.8);
 
+  /// How long [standard] takes to settle (within 0.2 %): the duration for
+  /// implicit animations that run on [standardCurve].
+  static const standardSettle = Duration(milliseconds: 500);
+
+  /// [standard] as a curve over [standardSettle], for widgets that only take
+  /// a duration and a curve (`AnimatedSize`, `Scrollable.ensureVisible`).
+  /// Use it with `context.reduceMotion ? Duration.zero : standardSettle`.
+  static const Curve standardCurve = AvoSpringCurve(0.35, 1.0, standardSettle);
+
   /// Reduce Motion replacement: a short cross-fade.
   static const fadeReduced = Duration(milliseconds: 200);
 
@@ -61,4 +71,21 @@ abstract final class AvoMotion {
   }) =>
       (overshoot * dimension * constant) /
       (dimension + constant * overshoot.abs());
+}
+
+/// A spring (response, damping ratio, as [AvoMotion.spring]) from 0 to 1 at
+/// rest, mapped onto [settle]: `t` is the share of [settle] that passed.
+class AvoSpringCurve extends Curve {
+  const AvoSpringCurve(this.response, this.dampingRatio, this.settle);
+
+  final double response;
+  final double dampingRatio;
+  final Duration settle;
+
+  @override
+  double transformInternal(double t) {
+    final seconds = settle.inMicroseconds / Duration.microsecondsPerSecond;
+    final spring = AvoMotion.spring(response, dampingRatio);
+    return SpringSimulation(spring, 0, 1, 0).x(t * seconds).clamp(0.0, 1.0);
+  }
 }

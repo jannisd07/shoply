@@ -19,8 +19,20 @@ const double _kGridRowGap = AvoSpacing.xl; // D2
 /// Separator of meta lines ("25 Min · ★ 4,8").
 const String _kDot = ' · ';
 
-/// Opens a recipe's menu (long press): anchor and recipe.
-typedef RecipeMenuOpener = void Function(BuildContext anchor, Recipe recipe);
+/// Grid placeholders: a photo tile is 4:3 (D2 grid photo).
+const double _kSkeletonTileAspect = 4 / 3; // D2
+
+/// Opens a recipe's menu (long press): anchor, recipe and the card to lift
+/// as the menu's preview.
+typedef RecipeMenuOpener =
+    void Function(BuildContext anchor, Recipe recipe, Widget preview);
+
+/// The lifted copy of a card for its context menu: drawn on the plain
+/// background, without taps.
+Widget recipeMenuPreview(BuildContext context, Widget card) => ColoredBox(
+  color: context.colors.backgroundPlain,
+  child: IgnorePointer(child: card),
+);
 
 // ------------------------------------------------------------------ texts
 
@@ -253,7 +265,7 @@ class RecipeBrowseCard extends StatelessWidget {
         child: GestureDetector(
           onLongPress: () {
             AvoHaptics.light();
-            menu(anchor, recipe);
+            menu(anchor, recipe, recipeMenuPreview(anchor, card));
           },
           child: card,
         ),
@@ -323,6 +335,93 @@ class RecipeGridSliver extends StatelessWidget {
                   ),
           );
         },
+      ),
+    );
+  }
+}
+
+// --------------------------------------------------------------- skeleton
+
+/// The first load without any local recipes (Konzept 13 §3.3): optionally a
+/// hero, then [rows] rows of grid tiles as calm `fill` shapes, no shimmer,
+/// no spinner. One column from AX1 on. One VoiceOver element, "Wird
+/// geladen". Shared by the tab and the category / "Alle" pages.
+class RecipeGridSkeleton extends StatelessWidget {
+  const RecipeGridSkeleton({
+    super.key,
+    this.rows = 2,
+    this.heroHeight,
+    this.heroGap = 0,
+    this.top = 0,
+  });
+
+  final int rows;
+
+  /// Height of a hero placeholder above the grid; null leaves it out.
+  final double? heroHeight;
+
+  /// Space between the hero and the first row.
+  final double heroGap;
+
+  /// Space above the first placeholder.
+  final double top;
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = context.colors.fill;
+    Widget tile() => AspectRatio(
+      aspectRatio: _kSkeletonTileAspect,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(AvoRadii.card),
+        ),
+      ),
+    );
+    final columns = recipeGridColumns(context);
+    final hero = heroHeight;
+    return Semantics(
+      container: true,
+      label: context.tr('loading'),
+      child: ExcludeSemantics(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            AvoSpacing.screen,
+            top,
+            AvoSpacing.screen,
+            0,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (hero != null) ...[
+                SizedBox(
+                  height: hero,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: fill,
+                      borderRadius: BorderRadius.circular(AvoRadii.group),
+                    ),
+                  ),
+                ),
+                SizedBox(height: heroGap),
+              ],
+              for (var row = 0; row < rows; row++) ...[
+                if (row > 0) const SizedBox(height: _kGridRowGap),
+                if (columns == 1)
+                  tile()
+                else
+                  Row(
+                    children: [
+                      Expanded(child: tile()),
+                      const SizedBox(width: _kGridColumnGap),
+                      Expanded(child: tile()),
+                    ],
+                  ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -64,10 +64,10 @@ void main() {
       expect(form.issuesFor(2, languageCode: 'de'), [
         RecipeEditorIssue.ingredients,
       ]);
-      expect(
-        form.issuesFor(3, languageCode: 'de', needsAuthorName: true),
-        [RecipeEditorIssue.steps, RecipeEditorIssue.authorName],
-      );
+      expect(form.issuesFor(3, languageCode: 'de', needsAuthorName: true), [
+        RecipeEditorIssue.steps,
+        RecipeEditorIssue.authorName,
+      ]);
     });
 
     test('rows: insert after, remove with undo, one row always stays', () {
@@ -84,6 +84,36 @@ void main() {
       expect(form.ingredients.single.text, isEmpty);
       undoLast();
       expect(form.ingredients, [second]);
+    });
+
+    test('structure fires for rows, numbers and photo, never for typing', () {
+      var structure = 0;
+      var all = 0;
+      form.structure.addListener(() => structure++);
+      form.addListener(() => all++);
+
+      form.name.text = 'Ofengemüse';
+      form.ingredients.single.controller.text = '200 g Feta';
+      form.steps.single.controller.text = 'Backen.';
+      expect(structure, 0);
+      expect(all, 3);
+
+      form.prepMinutes = 45;
+      form.difficulty = 'medium';
+      final line = form.insertLine(form.ingredients);
+      form.removeLine(form.ingredients, line)();
+      form.removePhoto();
+      expect(structure, 6);
+      expect(all, 9);
+    });
+
+    test('times go up to 10 h 59 min', () {
+      form.prepMinutes = 10 * 60 + 59;
+      expect(form.prepMinutes, kEditorMaxMinutes);
+      form.cookMinutes = 2000;
+      expect(form.cookMinutes, kEditorMaxMinutes);
+      form.cookMinutes = -5;
+      expect(form.cookMinutes, 0);
     });
 
     test('a pasted block becomes one ingredient per line', () {

@@ -338,12 +338,18 @@ bool matchesQuickFilter(Recipe r, RecipeQuickFilter filter) => switch (filter) {
   RecipeQuickFilter.healthy => hasRecipeLabel(r, 'healthy'),
 };
 
-/// "Für dich" and every chip with at least one recipe.
-List<RecipeQuickFilter> availableQuickFilters(List<Recipe> recipes) => [
-  RecipeQuickFilter.forYou,
-  for (final f in RecipeQuickFilter.values.skip(1))
-    if (recipes.any((r) => matchesQuickFilter(r, f))) f,
-];
+/// "Für dich" and every chip with at least one recipe; kept per catalogue
+/// list (the catalogue is replaced, never changed in place).
+List<RecipeQuickFilter> availableQuickFilters(List<Recipe> recipes) =>
+    _quickFilters[recipes] ??= List.unmodifiable([
+      RecipeQuickFilter.forYou,
+      for (final f in RecipeQuickFilter.values.skip(1))
+        if (recipes.any((r) => matchesQuickFilter(r, f))) f,
+    ]);
+
+final Expando<List<RecipeQuickFilter>> _quickFilters = Expando(
+  'recipeQuickFilters',
+);
 
 // -------------------------------------------------------------- list match
 
@@ -536,18 +542,27 @@ int _byPopularity(Recipe a, Recipe b) {
   return c != 0 ? c : b.createdAt.compareTo(a.createdAt);
 }
 
-/// [ids] mapped to the recipes of [catalogue], skipping unknown ids.
+/// [ids] mapped to the recipes of [catalogue], skipping unknown ids. The id
+/// map is kept per catalogue list.
 List<Recipe> resolveRecipes(List<Recipe> catalogue, List<String> ids) {
   if (ids.isEmpty) return const [];
-  final byId = {for (final r in catalogue) r.id: r};
+  final byId = _recipesById[catalogue] ??= {for (final r in catalogue) r.id: r};
   return [for (final id in ids) ?byId[id]];
 }
 
-/// Categories with at least one recipe, in the order of [recipeCategories].
-List<RecipeCategory> categoriesWithRecipes(List<Recipe> catalogue) => [
-  for (final c in recipeCategories)
-    if (catalogue.any((r) => hasRecipeLabel(r, c.id))) c,
-];
+final Expando<Map<String, Recipe>> _recipesById = Expando('recipesById');
+
+/// Categories with at least one recipe, in the order of [recipeCategories];
+/// kept per catalogue list.
+List<RecipeCategory> categoriesWithRecipes(List<Recipe> catalogue) =>
+    _categoriesWithRecipes[catalogue] ??= List.unmodifiable([
+      for (final c in recipeCategories)
+        if (catalogue.any((r) => hasRecipeLabel(r, c.id))) c,
+    ]);
+
+final Expando<List<RecipeCategory>> _categoriesWithRecipes = Expando(
+  'recipeCategoriesWithRecipes',
+);
 
 // ------------------------------------------------------------------ search
 
@@ -592,9 +607,62 @@ const int kSearchAuthorCount = 3;
 const int kSearchIngredientFrom = 3;
 const int kSearchChipsFrom = 2;
 
+/// A text of the search index: lower-cased and folded
+/// ([AllergenMatcher.fold]) once, so typing does not fold every recipe
+/// again on each letter.
+class _SearchText {
+  _SearchText(String text)
+    : lower = text.toLowerCase(),
+      folded = AllergenMatcher.fold(text);
+
+  final String lower;
+  final String folded;
+
+  bool has(String q, String foldedQ) =>
+      lower.contains(q) || folded.contains(foldedQ);
+}
+
+/// The searchable texts of one recipe.
+class _RecipeSearchEntry {
+  _RecipeSearchEntry(this.recipe)
+    : name = _SearchText(recipe.name),
+      description = _SearchText(recipe.description),
+      author = _SearchText(recipe.authorName),
+      labels = [for (final l in recipe.labels) _SearchText(l)],
+      ingredients = [for (final i in recipe.ingredients) _SearchText(i.name)];
+
+  final Recipe recipe;
+  final _SearchText name;
+  final _SearchText description;
+  final _SearchText author;
+  final List<_SearchText> labels;
+  final List<_SearchText> ingredients;
+}
+
+/// The search index of one catalogue: its recipes' texts and the ranked
+/// creators.
+class _SearchIndex {
+  _SearchIndex(List<Recipe> catalogue)
+    : entries = [for (final r in catalogue) _RecipeSearchEntry(r)],
+      authors = [
+        for (final a in topAuthorsFrom(catalogue)) (a, _SearchText(a.name)),
+      ];
+
+  final List<_RecipeSearchEntry> entries;
+  final List<(RecipeAuthorSummary, _SearchText)> authors;
+}
+
+/// One index per catalogue list. The catalogue is replaced, never changed in
+/// place, so its identity is the cache key.
+final Expando<_SearchIndex> _searchIndexes = Expando('recipeSearchIndex');
+
+_SearchIndex _searchIndexOf(List<Recipe> catalogue) =>
+    _searchIndexes[catalogue] ??= _SearchIndex(catalogue);
+
 /// Searches name, description, ingredients, labels and author of
 /// [catalogue] for [query]. [categoryName] and [dietName] give the
-/// localised names of categories and diet labels.
+/// localised names of categories and diet labels. The texts of a catalogue
+/// are folded once and kept with it.
 RecipeSearchResults searchRecipes(
   List<Recipe> catalogue,
   String query, {
@@ -607,23 +675,25 @@ RecipeSearchResults searchRecipes(
   bool has(String text) =>
       text.toLowerCase().contains(q) ||
       AllergenMatcher.fold(text).contains(folded);
+  bool hit(_SearchText text) => text.has(q, folded);
 
+  final index = _searchIndexOf(catalogue);
   final scored = <(Recipe, int)>[];
   var ingredientCount = 0;
-  for (final r in catalogue) {
-    final byIngredient = r.ingredients.any((i) => has(i.name));
+  for (final e in index.entries) {
+    final byIngredient = e.ingredients.any(hit);
     if (byIngredient) ingredientCount++;
     final int score;
-    if (has(r.name)) {
+    if (hit(e.name)) {
       score = 3;
     } else if (byIngredient) {
       score = 2;
-    } else if (has(r.description) || has(r.authorName) || r.labels.any(has)) {
+    } else if (hit(e.description) || hit(e.author) || e.labels.any(hit)) {
       score = 1;
     } else {
       continue;
     }
-    scored.add((r, score));
+    scored.add((e.recipe, score));
   }
   scored.sort((a, b) {
     final c = b.$2.compareTo(a.$2);
@@ -645,8 +715,8 @@ RecipeSearchResults searchRecipes(
       : const <String>[];
 
   final authors = [
-    for (final a in topAuthorsFrom(catalogue))
-      if (has(a.name)) a,
+    for (final (a, name) in index.authors)
+      if (hit(name)) a,
   ].take(kSearchAuthorCount).toList();
 
   final ingredient = q.length >= kSearchIngredientFrom && ingredientCount > 0

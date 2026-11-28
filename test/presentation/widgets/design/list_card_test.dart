@@ -88,6 +88,26 @@ ListCard _card({
   onTap: onTap,
 );
 
+/// The washed-out band of [_card] without a photo (list colour at 12 %, in
+/// the dark at 22 %, on the surface).
+Color _wash(AvoColors colors, [double alpha = 0.12]) => Color.alphaBlend(
+  const Color(0xFF5E5CE6).withValues(alpha: alpha),
+  colors.surface,
+);
+
+/// The colour square of a [ListCard] without a photo.
+Finder _square(WidgetTester tester) => find.descendant(
+  of: find.byType(ListCard),
+  matching: find.byWidgetPredicate(
+    (w) =>
+        w is DecoratedBox &&
+        w.decoration is ShapeDecoration &&
+        (w.decoration as ShapeDecoration).shadows == null &&
+        (w.decoration as ShapeDecoration).shape ==
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+  ),
+);
+
 void main() {
   group('ListCard', () {
     testWidgets('D2: radius 26, surface, shadow, 72 pt cover', (tester) async {
@@ -114,14 +134,73 @@ void main() {
       expect(shadows[1].blurRadius, 18);
       expect(shadows[1].color.a, closeTo(0.07, 0.005));
 
+      // Without a photo: no solid colour block, the list colour washed out
+      // like D2's tintSoft.
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is ColoredBox && w.color == const Color(0xFF5E5CE6),
+        ),
+        findsNothing,
+      );
       final band = find.byWidgetPredicate(
-        (w) => w is ColoredBox && w.color == const Color(0xFF5E5CE6),
+        (w) => w is ColoredBox && w.color == _wash(AvoColors.light),
       );
       expect(tester.getSize(band).height, 72);
       expect(
         tester.getSize(band).width,
         tester.getSize(find.byType(ListCard)).width,
       );
+    });
+
+    testWidgets('no photo: D2 colour square 44 r12 with the cart on the '
+        'text edge, chips at the end', (tester) async {
+      await _pump(tester, _card(badge: const _OfferCount()));
+      final card = tester.getRect(find.byType(ListCard));
+      final square = _square(tester);
+      final decoration =
+          tester.widget<DecoratedBox>(square).decoration as ShapeDecoration;
+      expect(
+        (decoration.shape as RoundedRectangleBorder).borderRadius,
+        BorderRadius.circular(12),
+      );
+      final rect = tester.getRect(square);
+      expect(rect.size, const Size(44, 44));
+      expect(rect.left, card.left + 16);
+      expect(rect.top, card.top + 14);
+      expect(rect.bottom, lessThanOrEqualTo(card.top + 72));
+      final icon = tester.widget<AvoIcon>(
+        find.descendant(of: square, matching: find.byType(AvoIcon)),
+      );
+      expect(icon.icon, AvoIcons.cart);
+      expect(icon.color, AvoColors.light.onTint);
+      expect(tester.getSize(find.byType(AvoIcon)), const Size(22, 22));
+      // Badge and chip move to the top end, after the square.
+      final badge = tester.getRect(find.byType(_OfferCount));
+      final chip = tester.getRect(find.byType(ContentGlass).last);
+      expect(badge.top, card.top + 10);
+      expect(badge.left, greaterThan(rect.right));
+      expect(chip.right, card.right - 10);
+      expect(badge.right, lessThanOrEqualTo(chip.left));
+      // Body stays below the 72 pt band.
+      expect(tester.getRect(find.text('Wocheneinkauf')).top, card.top + 84);
+    });
+
+    testWidgets('no photo: a custom glyph replaces the cart', (tester) async {
+      await _pump(
+        tester,
+        const ListCard(
+          title: 'Drogerie',
+          done: 0,
+          total: 0,
+          color: Color(0xFFFF3B30),
+          glyph: AvoIcon(AvoIcons.tag),
+        ),
+      );
+      final icon = tester.widget<AvoIcon>(
+        find.descendant(of: _square(tester), matching: find.byType(AvoIcon)),
+      );
+      expect(icon.icon, AvoIcons.tag);
+      expect(find.byType(ContentGlass), findsNothing);
     });
 
     testWidgets('D2 text: 17/22 semibold, 8/12 13/18 tabular, meta 15/20', (
@@ -189,6 +268,7 @@ void main() {
           title: 'Wocheneinkauf',
           done: 8,
           total: 12,
+          color: const Color(0xFF5E5CE6),
           cover: const ColoredBox(key: Key('cover'), color: Color(0xFF888888)),
           badge: const _OfferCount(),
           sharedLabel: 'mit Lena',
@@ -199,6 +279,23 @@ void main() {
       final cover = tester.getRect(find.byKey(const Key('cover')));
       expect(cover.height, 72);
       expect(cover.width, card.width);
+      // With a photo there is no colour square; the wash only sits behind
+      // the photo (seen while it loads or when it fails).
+      expect(find.byType(AvoIcon), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is ColoredBox && w.color == _wash(AvoColors.light),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.getRect(find.byKey(const Key('cover'))),
+        tester.getRect(
+          find.byWidgetPredicate(
+            (w) => w is ColoredBox && w.color == _wash(AvoColors.light),
+          ),
+        ),
+      );
       final badge = tester.getRect(find.byType(_OfferCount));
       expect(badge.left, card.left + 10);
       expect(badge.top, card.top + 10);
@@ -330,6 +427,19 @@ void main() {
       expect(
         tester.widget<Text>(find.text('Wocheneinkauf')).style!.color,
         AvoColors.dark.label,
+      );
+      // A stronger wash on the dark surface; the square keeps the colour.
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is ColoredBox && w.color == _wash(AvoColors.dark, 0.22),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        (tester.widget<DecoratedBox>(_square(tester)).decoration
+                as ShapeDecoration)
+            .color,
+        const Color(0xFF5E5CE6),
       );
     });
   });

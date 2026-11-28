@@ -31,6 +31,8 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
         and tablename in ('users', 'shopping_lists', 'list_members', 'shopping_items')
       order by tablename, cmd, policyname;
       ```
+      Dabei prüfen (F2): Darf die Besitzerin fremde Zeilen in `list_members` löschen? Wenn nicht, meldet „Mitglied
+      entfernen“ in der App immer „Etwas ist schiefgelaufen“ (sie meldet keinen falschen Erfolg).
 - [ ] Im selben Durchgang für F1 (Offline-Warteschlange) nachsehen, ob ein Trigger `shopping_items.updated_at` selbst
       setzt (nur lesen):
       ```sql
@@ -75,6 +77,10 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
 - [ ] Dashboard → Authentication → Emails: Vorlagen „Confirm signup“ und „Magic Link“ enthalten `{{ .Token }}`
       (6-stelliger Code, die App meldet per Code an; Details OPEN-ISSUES §2).
 - [ ] Nicht nötig für TestFlight: die Migrationen `b_trip_checkout*` (die App läuft ohne sie, OPEN-ISSUES §1).
+- [ ] Optional, nicht nötig für TestFlight: Spalte für die eigene Reihenfolge der Listen. Im SQL-Editor ausführen:
+      `supabase/migrations/20261128120000_shopping_lists_order_index.sql` (legt `shopping_lists.order_index` und einen
+      Index an, mehrfach ausführbar). Ohne sie scheitert jedes Umsortieren; die App bietet es deshalb gerade nirgends an.
+      Erst wenn das hier abgehakt ist, darf eine Sitzung das Umsortieren der Listen wieder einblenden.
 
 ## 3. Firebase (Push)
 
@@ -96,7 +102,10 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
       „Shoply“, unter „App-Informationen“ umbenennen.
 - [ ] App → Abonnements: eine Gruppe mit `shoply_premium_monthly` (2,99 $/Monat) und `shoply_premium_yearly`
       (29,99 $/Jahr), je mit Einführungsangebot „14 Tage kostenlos“, Status „Bereit zur Einreichung“. In TestFlight
-      laufen Käufe über die Sandbox und kosten nichts.
+      laufen Käufe über die Sandbox und kosten nichts. **Seit F5 zeigt die Paywall eine Testphase nur noch, wenn
+      StoreKit dieses Gratis-Angebot meldet** (und Apple die Apple-ID dafür zulässt): fehlt das Einführungsangebot an
+      einem Abo, steht dort nur „Abonnieren“. Für Tests im Simulator gehört dasselbe Angebot in eine
+      StoreKit-Konfiguration (`ios/Runner/Configuration.storekit` ist gitignored und fehlt auf diesem Mac).
 - [ ] Nur falls das Archivieren mit einem Signierfehler abbricht: developer.apple.com → Identifiers →
       `com.dominik.shoply` braucht Push Notifications, Sign in with Apple, App Groups (`group.com.shoply.app`,
       `group.com.dominik.shoply`), HealthKit, Associated Domains; `com.dominik.shoply.ShoppingListWidget` braucht
@@ -154,7 +163,8 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
       Supabase-Dashboard → Authentication → Users → „Add user“ → E-Mail und Passwort, „Auto Confirm User“ an; in der
       App meldet man sich damit über „Mit Passwort anmelden“ an. Zugangsdaten nur in App Store Connect eintragen.
 - [ ] Auf Mamas iPhone: App „TestFlight“ aus dem App Store laden, Einladung öffnen, „Avo“ installieren, anmelden.
-- Hinweis: Liste per Link teilen geht erst nach Paket F2 (Route `/join` fehlt), Konto löschen erst nach F9.
+- Hinweis: Liste teilen geht ab F2 per Code (Listen → Mehr → „Liste beitreten“) und per Link, sobald die AASA in §7
+  `/join/*` kennt; Konto löschen erst nach F9 und den Schritten in §8.
 
 ## 7. Domain und Webseite
 
@@ -169,6 +179,10 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
       (`/.well-known/apple-app-site-association`, Repo der Landingpage) unter `components` ergänzen:
       `{"/": "/join/*", "comment": "Join a shared list by code"}`. Heute stehen dort `/recipe/*`, `/list/*`, `/invite/*`,
       `/author/*`.
+      Die Vorlage liegt jetzt in `web/.well-known/apple-app-site-association` im App-Repo.
+      Die Landingpage braucht außerdem eine Seite für `/join/<CODE>` für Leute ohne App (sonst 404): Vorlage
+      `web/list.html` (zeigt den Code groß mit „Listen > Liste beitreten“) und die `location`-Regel in `web/nginx.conf`
+      (dort steht noch `server_name shoplyai.app`).
 - [ ] **Datenschutzerklärung neu schreiben** (heute eine englische Vorlage, an vielen Stellen falsch; vor externen
       Testern, spätestens vor dem App Store). Was rein muss:
       - KI-Anbieter ist **Anthropic (Claude)** über Supabase, nicht „Google Cloud AI“; was dorthin geht: Artikelnamen,
@@ -191,9 +205,41 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
 
 ## 8. Vor dem App Store (nach den ersten TestFlight-Tagen)
 
-- [ ] **Konto löschen:** Die App ruft die Edge Function `delete-account` auf, die es weder im Repo noch in Supabase gibt
-      (geprüft 27.11.2026). Apple verlangt Kontolöschung in der App (Richtlinie 5.1.1(v)). Paket F9 schreibt sie, du
-      deployst sie danach mit `supabase functions deploy delete-account --project-ref rtwzzerhgieyxsijemsd`.
+- [ ] **Konto löschen** (Paket F9, Code liegt im Repo, Apple-Pflicht nach Richtlinie 5.1.1(v)). Geht danach auch schon
+      für TestFlight. Der Reihe nach:
+      1. Vorher prüfen (nur lesen). Am 28.11.2026 schon gelaufen und in Ordnung; nur wiederholen, wenn du viel später
+         anwendest. Erwartet genau drei Zeilen: `recipe_collections_created_by_fkey`, `shopping_history_list_id_fkey`,
+         `shopping_items_added_by_fkey`:
+         ```sql
+         select conrelid::regclass, conname from pg_constraint
+         where contype = 'f' and confdeltype in ('a', 'r')
+           and confrelid in ('auth.users'::regclass, 'public.users'::regclass, 'public.shopping_lists'::regclass,
+                             'public.recipes'::regclass, 'public.shopping_history'::regclass);
+         ```
+         Dann Migration anwenden: Inhalt von `supabase/migrations/20261128000000_f9_delete_account.sql` im
+         Supabase-SQL-Editor einfügen und ausführen. Danach prüfen (nur lesen), erwartet `false` und `true`:
+         ```sql
+         select has_function_privilege('authenticated', 'public.delete_account(uuid)', 'execute') as authenticated_darf,
+                has_function_privilege('service_role', 'public.delete_account(uuid)', 'execute') as service_role_darf;
+         ```
+      2. Function deployen:
+         ```bash
+         supabase functions deploy delete-account --project-ref rtwzzerhgieyxsijemsd
+         ```
+      3. Optional, für Apple empfohlen: Apple verlangt seit 2022, dass Apps mit „Mit Apple anmelden“ beim Löschen den
+         Token widerrufen; ohne die Secrets kann die App-Prüfung das bemängeln. Löschen funktioniert trotzdem.
+         Apple Developer → Certificates, Identifiers & Profiles → Keys → neuer Key mit „Sign in with Apple“ für die
+         primäre App ID `com.dominik.shoply`. Die `.p8`-Datei lässt sich nur einmal laden; Key ID und Team ID notieren.
+         ```bash
+         supabase secrets set APPLE_TEAM_ID=<Team-ID> APPLE_KEY_ID=<Key-ID> APPLE_PRIVATE_KEY="$(cat AuthKey_<Key-ID>.p8)" --project-ref rtwzzerhgieyxsijemsd
+         ```
+         Dann die Function noch einmal deployen (Befehl aus Schritt 2). Ohne diese Secrets klappt das Löschen trotzdem; nur bleibt die Verknüpfung in den Apple-ID-Einstellungen der
+         Person stehen, bis sie sie dort entfernt.
+      4. Mit einem Wegwerf-Konto in der App testen (Profil → Konto → Konto löschen), nie mit deinem echten. Bei
+         Google und E-Mail fragt die App direkt vor dem Löschen noch einmal nach der Anmeldung. Erwartet:
+         Das Konto ist weg (Anmelden mit derselben Mail legt ein neues, leeres an), geteilte Listen des Kontos gehören
+         danach dem Mitglied, das zuerst beigetreten ist, Listen ohne weitere Mitglieder sind gelöscht. Schnellprüfung: Das Konto fehlt danach in Supabase →
+         Authentication → Users.
 - [ ] F10-Migration (Listen- und Profil-Rechte) nach Test auf einem Supabase-Branch anwenden.
 - [ ] Abo-Belege serverseitig prüfen (OPEN-ISSUES §2); heute kann sich ein Konto selbst auf Pro setzen.
 - [ ] App Store Connect → App → **App-Datenschutz** ausfüllen. Erste Frage „Daten erheben?“: Ja. Tracking: **Nein**.

@@ -121,6 +121,12 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
     setState(() => _deleting = true);
     try {
       await service.deleteAccount(proof);
+    } on AccountReauthRequired {
+      // Sign-in too old or Apple token rejected: forget the proof (_fail
+      // does) so the next tap confirms again.
+      debugPrint('[ACCOUNT] deleting needs a fresh confirmation');
+      if (mounted) _fail(_Failure.confirm);
+      return;
     } catch (e) {
       debugPrint('[ACCOUNT] deleting failed: $e');
       if (mounted) _fail(_Failure.delete);

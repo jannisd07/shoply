@@ -9,7 +9,6 @@ import 'package:shoply/presentation/widgets/design/avo_figure.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
-import 'package:shoply/presentation/widgets/design/inset_section.dart';
 import 'package:shoply/presentation/widgets/design/list_card.dart';
 import 'package:shoply/presentation/widgets/design/search_field.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
@@ -39,7 +38,7 @@ List<Recipe> filterSavedRecipes(List<Recipe> recipes, String query) {
 
 /// The body of "Gespeichert" (R-07): optional search, then one inset group
 /// of recipe rows in save order ("Shakshuka · 25 Min · von Deniz Aydın").
-/// Swipe or the context menu removes a row (neutral grey, the screen offers
+/// Swipe or the context menu removes a row (not red: the screen offers
 /// undo); a long press opens "Öffnen", "Mehr von …", "Entfernen".
 class SavedRecipesContent extends StatelessWidget {
   const SavedRecipesContent({
@@ -55,6 +54,7 @@ class SavedRecipesContent extends StatelessWidget {
     this.allergensOf,
     this.offline = false,
     this.onDiscover,
+    this.asSliver = false,
   });
 
   final LibraryPhase phase;
@@ -73,10 +73,14 @@ class SavedRecipesContent extends StatelessWidget {
   /// "Rezepte entdecken" in the empty state (goes to the tab root).
   final VoidCallback? onDiscover;
 
+  /// Builds slivers (put it straight into the page's slivers) whose rows
+  /// are made only when on screen; false builds one box with every row.
+  final bool asSliver;
+
   @override
   Widget build(BuildContext context) {
     final shown = filterSavedRecipes(recipes, query);
-    final children = <Widget>[
+    final children = <Object>[
       if (recipes.length >= kSavedSearchFrom)
         Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -91,11 +95,15 @@ class SavedRecipesContent extends StatelessWidget {
             onChanged: onQueryChanged,
           ),
         ),
-      LibraryStatus(offline: offline, hasContent: recipes.isNotEmpty),
+      if (!(recipes.isEmpty && offline && phase == LibraryPhase.loading))
+        LibraryStatus(offline: offline, hasContent: recipes.isNotEmpty),
     ];
 
     if (recipes.isEmpty) {
-      if (phase == LibraryPhase.loading) {
+      if (phase == LibraryPhase.loading && offline) {
+        // Nothing cached and no connection: not an endless skeleton.
+        children.add(const LibraryOfflineEmpty());
+      } else if (phase == LibraryPhase.loading) {
         children.add(
           Padding(
             padding: const EdgeInsets.only(top: _kGroupTop),
@@ -130,39 +138,34 @@ class SavedRecipesContent extends StatelessWidget {
     } else {
       final remove = context.tr('recipe_lib_remove');
       children.add(
-        Padding(
-          padding: const EdgeInsets.only(top: _kGroupTop),
-          child: InsetSection(
-            separatorIndent: ListRow.separatorIndent,
-            children: [
-              for (final r in shown)
-                LibrarySwipe(
-                  key: ValueKey<String>('saved-${r.id}'),
-                  id: 'saved-${r.id}',
-                  label: remove,
-                  icon: AvoIcons.bookmark,
-                  onSwiped: () => onRemove(r),
-                  child: _SavedRow(
-                    recipe: r,
-                    allergens: allergensOf?.call(r) ?? const [],
-                    onOpen: () => onOpen(r),
-                    onRemove: () => onRemove(r),
-                    onOpenAuthor: onOpenAuthor == null || r.authorId.isEmpty
-                        ? null
-                        : () => onOpenAuthor!(r),
-                  ),
-                ),
-            ],
-          ),
+        LibraryRowGroup(
+          topGap: _kGroupTop,
+          separatorIndent: ListRow.separatorIndent,
+          count: shown.length,
+          idOf: (i) => 'saved-${shown[i].id}',
+          rowBuilder: (context, i) {
+            final r = shown[i];
+            return LibrarySwipe(
+              id: 'saved-${r.id}',
+              label: remove,
+              icon: AvoIcons.bookmark,
+              onSwiped: () => onRemove(r),
+              child: _SavedRow(
+                recipe: r,
+                allergens: allergensOf?.call(r) ?? const [],
+                onOpen: () => onOpen(r),
+                onRemove: () => onRemove(r),
+                onOpenAuthor: onOpenAuthor == null || r.authorId.isEmpty
+                    ? null
+                    : () => onOpenAuthor!(r),
+              ),
+            );
+          },
         ),
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: children,
-    );
+    return libraryBody(context, children, sliver: asSliver);
   }
 }
 

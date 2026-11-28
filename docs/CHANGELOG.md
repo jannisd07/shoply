@@ -22,6 +22,43 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
 - Verlauf: Monatsliste lazy, Zeilen mit Druck-Hervorhebung (`PressHighlight`), bezahlte und gelöschte Zeilen schrumpfen
   weg statt zu verschwinden; im Einkauf abschließen steht ein klares „Nicht gespeichert“ mit „Erneut versuchen“.
 
+## 2026-11-28: Listen teilen und beitreten (Fertig-Phase F2)
+
+- Teilen-Links `https://joinavo.app/join/<CODE>` öffnen „Liste beitreten“ statt Home (auch kleingeschriebene Codes,
+  `shoply://join/<CODE>`, alte `/invite/<id>?code=`-Links); wer schon Mitglied ist, landet direkt in der Liste.
+- `ListRepository.removeMember` (nur die Besitzerin, nie der Besitzer-Eintrag), Codes werden vor dem Beitreten
+  normalisiert, die Push „ist beigetreten“ öffnet die Liste.
+- Listen-Info: „Zuletzt geändert“ nur mit Einträgen, Entfernen mit Rückmeldung und Schutz gegen Doppeltipp,
+  Löschen/Verlassen erst, wenn der Besitzer bekannt ist.
+- Listen-Karte ohne Foto: helle Tönung der Listenfarbe mit Farbquadrat und Symbol statt rotem Block.
+- `web/`: AASA und nginx kennen `/join/*`, `list.html` zeigt den Code mit Anleitung. Migration für
+  `shopping_lists.order_index` liegt bereit (OWNER.md §2, nicht angewendet).
+
+## 2026-11-28: F9 Konto löschen: Edge Function und SQL-Funktion (nicht deployt)
+
+- Neue Edge Function `delete-account` (JWT, Frische der Anmeldung, Apple-Identity-Token) und SQL-Funktion
+  `public.delete_account` löschen Konto, Daten und Auth-Nutzer in einer Transaktion; Storage-Dateien danach über die
+  API, Apple-Token-Widerruf optional. Geteilte Listen gehen an das zuerst beigetretene Mitglied, eigene Rezepte werden
+  gelöscht, Artikel in fremden Listen bleiben ohne Namen.
+- App: Apple-Identity-Token wird mitgeschickt, ein abgelehnter Nachweis (403) führt zu erneuter Bestätigung.
+- Migration und Deploy stehen aus: `docs/finish/OWNER.md` §8.
+
+## 2026-11-27: Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall (Fertig-Phase F5)
+
+- Avo-Tab: Inhalt scrollt sichtbar unter Composer, Tab-Bar und Toolbar (Scroll-Kante folgt dem Gerät), angeheftetes
+  Statusband und Kontext-Kapsel sind Glas; Gespräch bleibt beim Öffnen der Tastatur unten verankert; Kontextmenü an
+  der Fingerposition (lange Antworten), „Teilen“; Zeilen mit Tipp-Hervorhebung (`AvoPressRow`); Streamen baut nur
+  den letzten Block neu; neun neue `AvoIcons`, keine CupertinoIcons mehr im Avo-Tab.
+- Rezepte: Inline-Titel in der Toolbar auf allen Seiten, Suchfeld bleibt bei aktiver Suche oben stehen,
+  Kontextmenüs mit Vorschau (Karten, Bibliothek, Zutaten, Schritte), iOS-Wischen über `SwipeActions`, Ersteller-Seite
+  liegt jetzt im Rezepte-Tab (`/recipes/author/:id`, `/author/:id` leitet weiter), Suche zwischengespeichert,
+  Offline-Leerzustände. Kochmodus: Seiten laufen unter die Glasleisten, Portionen inline. Editor: Zeiten als
+  Inline-Räder statt Minuten-Stepper, Zurück-Wischen folgt dem Finger, Kopf schwebt über dem Inhalt.
+- Paywall: Ladezustand statt sofortigem Fehler, Offline-Zustand reagiert auf das Netz, Schließen funktioniert auch
+  nach `shoply://pro`, Testphase nur noch, wenn StoreKit ein Gratis-Angebot meldet, schwebende Glas-Kaufleiste,
+  Wiederherstellen meldet echte Fehler.
+- Neu in `AvoMotion`: `AvoSpringCurve`, `standardCurve`, `standardSettle` (Feder für `AnimatedSize` u. Ä.).
+
 ## 2026-11-27: Liste und Einkaufsmodus fertig für TestFlight (Fertig-Phase, F1)
 
 - Rückgängig im Hinweis hakt nichts mehr ab: Ein Tipp, der erst nach Ablauf des Hinweises ankam, traf die Zeile

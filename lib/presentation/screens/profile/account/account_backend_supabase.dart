@@ -106,9 +106,10 @@ class SupabaseAccountSecurity implements AccountSecurityService {
 }
 
 /// Konto löschen against the Edge Function `delete-account` (E18-09, draft
-/// in the A8 report). Apple confirms with a fresh authorization code (the
-/// server exchanges it and revokes the Apple token), Google and email
-/// with a fresh sign-in (the server checks `last_sign_in_at`).
+/// in the A8 report). Apple confirms with a fresh identity token (the
+/// server verifies it; the authorization code revokes the Apple token),
+/// Google and email with a fresh sign-in (the server checks the sign-in
+/// time of the session in the JWT, `amr`).
 class SupabaseAccountDeletion implements AccountDeletionService {
   SupabaseAccountDeletion(this._ref);
 
@@ -152,15 +153,22 @@ class SupabaseAccountDeletion implements AccountDeletionService {
       if (e.code == AuthorizationErrorCode.canceled) return null;
       rethrow;
     }
+    final identityToken = credential.identityToken;
     final appleId = _appleIdOfAccount();
-    final tokenSubject = _jwtSubject(credential.identityToken);
+    final tokenSubject = _jwtSubject(identityToken);
     if (appleId != null && tokenSubject != null && appleId != tokenSubject) {
       throw const AccountMismatchException();
+    }
+    if (identityToken == null) {
+      // The server would reject a proof without it.
+      throw const AccountDeletionFailed('apple without identity token');
     }
     return ReauthProof(
       method: SignInMethod.apple,
       at: _now(),
       appleAuthorizationCode: credential.authorizationCode,
+      appleIdentityToken: identityToken,
+      appleNonce: raw,
     );
   }
 
@@ -190,25 +198,13 @@ class SupabaseAccountDeletion implements AccountDeletionService {
   }
 
   @override
-  Future<void> deleteAccount(ReauthProof proof) async {
-    final FunctionResponse response;
-    try {
-      response = await _client.functions.invoke(
-        'delete-account',
-        body: {
-          'method': proof.method.name,
-          if (proof.appleAuthorizationCode != null)
-            'apple_authorization_code': proof.appleAuthorizationCode,
-        },
-      );
-    } on FunctionException catch (e) {
-      throw AccountDeletionFailed('status ${e.status}');
-    }
-    final data = response.data;
-    if (response.status != 200 || data is! Map || data['ok'] != true) {
-      throw AccountDeletionFailed('status ${response.status}');
-    }
-  }
+  Future<void> deleteAccount(ReauthProof proof) => runAccountDeletion(
+    proof: proof,
+    invoke: (body) => _client.functions.invoke('delete-account', body: body),
+    probeUser: () async {
+      await _client.auth.getUser();
+    },
+  );
 }
 
 /// Sign-out with the clean-up of Konzept 18 §7.2. The auth listener in

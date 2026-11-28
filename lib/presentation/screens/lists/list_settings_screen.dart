@@ -73,6 +73,9 @@ class _ListSettingsScreenState extends ConsumerState<ListSettingsScreen> {
   final FocusNode _nameFocus = FocusNode();
   bool _leaving = false;
 
+  /// A removal is running; a second one waits for it.
+  bool _removing = false;
+
   ShoppingListModel? get _list {
     final lists = ref.read(allListsSourceProvider).valueOrNull;
     if (lists == null) return null;
@@ -167,7 +170,18 @@ class _ListSettingsScreenState extends ConsumerState<ListSettingsScreen> {
     listName: _currentName,
   );
 
-  Future<void> _removeMember(ListMember member) async {
+  /// Whether [member] may be removed here: only the creator removes, never
+  /// themselves and never the owner row.
+  bool _canRemove(ListMember member, {required bool creator}) {
+    final userId = ref.read(authUserIdProvider);
+    return creator &&
+        userId != null &&
+        member.userId != userId &&
+        !member.isOwner;
+  }
+
+  Future<void> _removeMember(ListMember member, {required bool creator}) async {
+    if (_removing || !_canRemove(member, creator: creator)) return;
     final name = memberName(context, member);
     final confirmed = await showAvoConfirm(
       context,
@@ -179,18 +193,34 @@ class _ListSettingsScreenState extends ConsumerState<ListSettingsScreen> {
       confirmLabel: context.tr('list_ov_remove'),
     );
     if (!confirmed || !mounted) return;
+    final done = context.tr('list_ov_member_removed', params: {'name': name});
+    // Kept before the await: the members reload even when the screen closed.
+    final container = ProviderScope.containerOf(context, listen: false);
+    setState(() => _removing = true);
     try {
       await ref
           .read(listActionsProvider)
           .removeMember(widget.listId, member.userId);
-      ref.invalidate(listMembersProvider(widget.listId));
+      // Reload the members: the row goes, and the count in the header too.
+      container.invalidate(listMembersProvider(widget.listId));
+      if (!mounted) return;
+      AvoHaptics.success();
+      AvoToast.show(context, message: done);
     } catch (e) {
       debugPrint('❌ [LIST_INFO] Failed to remove member: $e');
+      // The server state is unknown after a failure: reload to show it.
+      container.invalidate(listMembersProvider(widget.listId));
       _failed();
+    } finally {
+      if (mounted) setState(() => _removing = false);
     }
   }
 
-  void _memberMenu(BuildContext anchor, ListMember member) {
+  void _memberMenu(
+    BuildContext anchor,
+    ListMember member, {
+    required bool creator,
+  }) {
     final offline = ref.read(isOfflineProvider);
     showAvoMenu(
       anchor,
@@ -199,9 +229,9 @@ class _ListSettingsScreenState extends ConsumerState<ListSettingsScreen> {
         AvoMenuItem(
           label: context.tr('list_ov_remove'),
           destructive: true,
-          enabled: !offline,
+          enabled: !offline && !_removing,
           subtitle: offline ? context.tr('common_needs_connection') : null,
-          onSelected: () => _removeMember(member),
+          onSelected: () => _removeMember(member, creator: creator),
         ),
       ],
     );
@@ -316,6 +346,10 @@ class _ListSettingsScreenState extends ConsumerState<ListSettingsScreen> {
     }
     final ownerId = widget.ownerId ?? list?.ownerId ?? ownerMember?.userId;
     final creator = userId != null && ownerId == userId;
+    // Until the owner is known (list and members still loading) neither
+    // "Löschen" nor "Verlassen" is offered: the creator must never see
+    // "Verlassen" by mistake.
+    final roleKnown = userId != null && ownerId != null;
 
     // Keep the field in step with renames from elsewhere while not editing.
     ref.listen<AsyncValue<List<ShoppingListModel>>>(allListsSourceProvider, (
@@ -339,13 +373,18 @@ class _ListSettingsScreenState extends ConsumerState<ListSettingsScreen> {
       for (final m in members)
         Builder(
           builder: (anchor) {
-            final removable = creator && m.userId != userId && !m.isOwner;
+            final removable = _canRemove(m, creator: creator);
             return MemberRow(
               member: m,
               currentUserId: userId,
-              onLongPress: removable ? () => _memberMenu(anchor, m) : null,
+              onLongPress: removable
+                  ? () => _memberMenu(anchor, m, creator: creator)
+                  : null,
               semanticActions: removable && !offline
-                  ? {context.tr('list_ov_remove'): () => _removeMember(m)}
+                  ? {
+                      context.tr('list_ov_remove'): () =>
+                          _removeMember(m, creator: creator),
+                    }
                   : const {},
             );
           },
@@ -364,7 +403,7 @@ class _ListSettingsScreenState extends ConsumerState<ListSettingsScreen> {
       title: destructive,
       onTap: creator ? () => _delete(list) : _leave,
     );
-    if (offline) {
+    if (offline || !roleKnown) {
       destructiveRow = Semantics(
         container: true,
         button: true,
@@ -463,35 +502,23 @@ class _ListSettingsScreenState extends ConsumerState<ListSettingsScreen> {
               ),
             ],
           ),
-          InsetSection(
-            header: context.tr('list_ov_section_changes'),
-            headerTrailing: changes.isEmpty
-                ? null
-                : AppButton.plain(
-                    label: context.tr('list_ov_show_all'),
-                    onPressed: _openChanges,
-                  ),
-            children: changes.isEmpty
-                ? [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AvoSpacing.l,
-                        vertical: AvoSpacing.m,
-                      ),
-                      child: Text(
-                        context.tr('list_ov_no_changes'),
-                        style: context.text(
-                          AvoTextStyle.body,
-                          color: context.colors.secondaryLabel,
-                        ),
-                      ),
-                    ),
-                  ]
-                : [
-                    for (final c in changes.take(kListInfoChangeCount))
-                      ListChangeRow(change: c, currentUserId: userId, now: now),
-                  ],
-          ),
+          // "Zuletzt geändert" only with entries: while loading, after an
+          // error and without any change the section is left out (no empty
+          // box, no spinner). Today the source is this device only and
+          // nothing writes it yet (ListActivityService.logActivity has no
+          // caller), so the section stays hidden until `list_events` exists.
+          if (changes.isNotEmpty)
+            InsetSection(
+              header: context.tr('list_ov_section_changes'),
+              headerTrailing: AppButton.plain(
+                label: context.tr('list_ov_show_all'),
+                onPressed: _openChanges,
+              ),
+              children: [
+                for (final c in changes.take(kListInfoChangeCount))
+                  ListChangeRow(change: c, currentUserId: userId, now: now),
+              ],
+            ),
           const SizedBox(height: AvoSpacing.section),
           InsetSection(
             footer: offline

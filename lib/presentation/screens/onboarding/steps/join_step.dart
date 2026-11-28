@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
+import 'package:shoply/presentation/screens/lists/widgets/all_lists_data.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_info_actions.dart';
 import 'package:shoply/presentation/screens/onboarding/onboarding_steps.dart';
 import 'package:shoply/presentation/screens/onboarding/steps/step_common.dart';
@@ -10,6 +11,7 @@ import 'package:shoply/presentation/screens/onboarding/widgets/onboarding_step_s
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
+import 'package:shoply/routes/deep_links.dart';
 import 'package:shoply/routes/route_paths.dart';
 
 /// A joined list.
@@ -137,37 +139,65 @@ class _JoinStepState extends State<JoinStep> {
 /// `/join/<code>` for a signed-in person (Konzept 17 §5.1; Kap. 11 shows
 /// the same layout as a push screen): "Beitreten" opens the list with
 /// `?arrival=joined`, "Nicht beitreten" and the back button lead to the
-/// lists tab.
-class JoinLinkScreen extends ConsumerWidget {
+/// lists tab. The code is upper-cased first (codes are stored upper case);
+/// a list the person is already on opens without the "joined" arrival.
+class JoinLinkScreen extends ConsumerStatefulWidget {
   const JoinLinkScreen({super.key, required this.code});
 
   final String code;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    void leave() {
-      final router = GoRouter.of(context);
-      if (router.canPop()) {
-        router.pop();
-      } else {
-        router.go(RoutePaths.lists);
+  ConsumerState<JoinLinkScreen> createState() => _JoinLinkScreenState();
+}
+
+class _JoinLinkScreenState extends ConsumerState<JoinLinkScreen> {
+  /// The person was already on the joined list (no "joined" arrival).
+  bool _alreadyMember = false;
+
+  void _leave() {
+    final router = GoRouter.of(context);
+    if (router.canPop()) {
+      router.pop();
+    } else {
+      router.go(RoutePaths.lists);
+    }
+  }
+
+  Future<JoinedList?> _join() async {
+    final code = normalizeLinkJoinCode(widget.code);
+    if (code == null) return null;
+    final own = ref.read(allListsSourceProvider).valueOrNull ?? const [];
+    for (final l in own) {
+      if (l.shareCode?.toUpperCase() == code) {
+        _alreadyMember = true;
+        return (id: l.id, name: l.name);
       }
     }
+    final list = await ref.read(listActionsProvider).joinWithCode(code);
+    _alreadyMember = false;
+    return list == null ? null : (id: list.id, name: list.name);
+  }
 
+  void _open(JoinedList list) {
+    GoRouter.of(context).go(
+      _alreadyMember
+          ? RoutePaths.list(list.id, name: list.name)
+          : RoutePaths.listArrival(
+              list.id,
+              OnboardingArrival.joined.id,
+              name: list.name,
+            ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return JoinStep(
-      onBack: leave,
-      join: () async {
-        if (code.isEmpty) return null;
-        final list = await ref.read(listActionsProvider).joinWithCode(code);
-        return list == null ? null : (id: list.id, name: list.name);
-      },
-      onJoined: (list) => GoRouter.of(context).go(
-        RoutePaths.listArrival(
-          list.id,
-          OnboardingArrival.joined.id,
-          name: list.name,
-        ),
-      ),
+      // A new code (another link while this screen is open) starts fresh.
+      key: ValueKey(widget.code),
+      onBack: _leave,
+      join: _join,
+      onJoined: _open,
       onDecline: () => GoRouter.of(context).go(RoutePaths.lists),
     );
   }

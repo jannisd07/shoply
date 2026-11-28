@@ -12,6 +12,8 @@ import 'package:shoply/presentation/screens/recipes/recipe_drafts_screen.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_screen.dart';
 import 'package:shoply/presentation/screens/recipes/saved_recipes_screen.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_data.dart'
+    show creatorPath;
 import 'package:shoply/routes/app_branch.dart';
 import 'package:shoply/routes/areas/plan_routes.dart';
 import 'package:shoply/routes/route_paths.dart';
@@ -99,6 +101,19 @@ final List<RouteBase> recipesBranchRoutes = [
           );
         },
       ),
+      // A creator page, inside the tab (tab bar and its insets stay). Before
+      // ':recipeId' so "author" is never read as a recipe id.
+      GoRoute(
+        path: 'author/:authorId',
+        name: 'author-profile',
+        builder: (context, state) {
+          final extra = state.extra;
+          return RecipeAuthorPage(
+            authorId: state.pathParameters['authorId']!,
+            authorName: extra is Map ? extra['authorName'] as String? : null,
+          );
+        },
+      ),
       GoRoute(
         path: ':recipeId',
         name: 'recipe-detail',
@@ -128,19 +143,17 @@ final List<RouteBase> recipesBranchRoutes = [
   ),
 ];
 
-/// Recipe routes outside the tab bar (Teil A): creator pages and the shared
-/// recipe deep link.
+/// Recipe routes outside the tab bar (Teil A): the old creator path and
+/// the shared recipe deep link.
 final List<RouteBase> recipesRoutes = [
+  // Links (`shoply://author/<id>`, `https://…/author/<id>`) and older
+  // callers: the creator page lives in the Rezepte tab now. A redirect
+  // drops `extra`, so the page names the creator from the catalogue.
   GoRoute(
     path: '/author/:authorId',
-    name: 'author-profile',
-    builder: (context, state) {
-      final authorId = state.pathParameters['authorId']!;
-      final authorName = state.extra != null && state.extra is Map
-          ? (state.extra as Map)['authorName'] as String?
-          : null;
-      return RecipeAuthorPage(authorId: authorId, authorName: authorName);
-    },
+    name: 'author-link',
+    redirect: (context, state) =>
+        creatorPath(state.pathParameters['authorId']!),
   ),
   // Deep link route for shared recipes (accessible without auth context)
   GoRoute(

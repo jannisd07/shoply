@@ -1,14 +1,23 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/cooking_mode_logic.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/cooking_mode_overview.dart'
+    show kCookingMaxServings, kCookingMinServings;
+import 'package:shoply/presentation/screens/recipes/widgets/servings_stepper.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
+import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/check_circle.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
 import 'package:shoply/presentation/widgets/design/settings_rows.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
+import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 
 /// Start of a row's text: 6 + 44 pt check hit area + 6.
 const double _checkRowIndent =
@@ -21,7 +30,8 @@ const double _starSize = 28;
 const double _rowVertical = 11;
 
 /// Scrolls one page vertically when its text is longer than the screen
-/// (Konzept 13 §16.2 Nr. 5), with the screen margins.
+/// (Konzept 13 §16.2 Nr. 5), with the screen margins. The page runs under
+/// the glass bars; `MediaQuery` padding says how tall they are.
 class _PageScroll extends StatelessWidget {
   const _PageScroll({required this.children});
 
@@ -29,10 +39,11 @@ class _PageScroll extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final insets = MediaQuery.paddingOf(context);
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(
-        top: AvoSpacing.xxl,
-        bottom: AvoSpacing.section,
+      padding: EdgeInsets.only(
+        top: insets.top + AvoSpacing.xxl,
+        bottom: insets.bottom + AvoSpacing.section,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -66,13 +77,15 @@ class CookingIngredientLine {
   final String? amount;
 }
 
-/// Page "Zutaten": everything to lay out, each with a check circle. Checked
-/// rows stay where they are (nothing moves while cooking).
+/// Page "Zutaten": the servings stepper, then everything to lay out, each
+/// with a check circle. Checked rows stay where they are (nothing moves
+/// while cooking).
 class CookingIngredientsPage extends StatelessWidget {
   const CookingIngredientsPage({
     super.key,
     required this.ingredients,
     required this.servings,
+    required this.onServings,
     required this.checked,
     required this.onToggle,
     required this.onToggleAll,
@@ -80,13 +93,15 @@ class CookingIngredientsPage extends StatelessWidget {
 
   final List<CookingIngredientLine> ingredients;
   final int servings;
+
+  /// The stepper changed the servings (1 to 20).
+  final ValueChanged<int> onServings;
   final Set<int> checked;
   final ValueChanged<int> onToggle;
   final VoidCallback onToggleAll;
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.colors;
     final allChecked =
         ingredients.isNotEmpty && checked.length >= ingredients.length;
     return _PageScroll(
@@ -102,18 +117,7 @@ class CookingIngredientsPage extends StatelessWidget {
         ),
         const SizedBox(height: AvoSpacing.xs),
         _Margin(
-          child: Text(
-            context.tr(
-              servings == 1
-                  ? 'recipe_cook_for_servings_one'
-                  : 'recipe_cook_for_servings',
-              params: {'n': '$servings'},
-            ),
-            style: context.text(
-              AvoTextStyle.callout,
-              color: colors.secondaryLabel,
-            ),
-          ),
+          child: _ServingsLine(servings: servings, onChanged: onServings),
         ),
         const SizedBox(height: AvoSpacing.l),
         if (ingredients.isEmpty)
@@ -155,6 +159,55 @@ class CookingIngredientsPage extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// "für 3 Portionen" with the stepper beside it; from AX1 on below it.
+class _ServingsLine extends StatelessWidget {
+  const _ServingsLine({required this.servings, required this.onChanged});
+
+  final int servings;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = ExcludeSemantics(
+      child: Text(
+        context.tr(
+          servings == 1
+              ? 'recipe_cook_for_servings_one'
+              : 'recipe_cook_for_servings',
+          params: {'n': '$servings'},
+        ),
+        style: context.text(
+          AvoTextStyle.callout,
+          color: context.colors.secondaryLabel,
+        ),
+      ),
+    );
+    final stepper = ServingsStepper(
+      value: servings,
+      min: kCookingMinServings,
+      max: kCookingMaxServings,
+      onChanged: onChanged,
+    );
+    if (context.isAccessibilityText) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          label,
+          const SizedBox(height: AvoSpacing.s),
+          stepper,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: label),
+        const SizedBox(width: AvoSpacing.m),
+        stepper,
       ],
     );
   }
@@ -205,7 +258,12 @@ class _CheckRow extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
-      onTap: onToggle,
+      // A tap on the text: the row plays the haptic (the check circle plays
+      // its own when it is tapped).
+      onTap: () {
+        unawaited(AvoHaptics.light());
+        onToggle();
+      },
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
         child: Padding(
@@ -330,6 +388,30 @@ class _CookingStepPageState extends State<CookingStepPage> {
     return TextSpan(style: style, children: spans);
   }
 
+  /// A long press on the step text: "Kopieren" at the finger. The tappable
+  /// times keep their tap (a tap ends before the long press wins).
+  void _openCopyMenu(Offset at) {
+    final text = widget.text;
+    final copied = context.tr('recipe_cook_copied');
+    unawaited(
+      showAvoMenu(
+        context,
+        anchorRect: Rect.fromCenter(center: at, width: 1, height: 1),
+        items: [
+          AvoMenuItem(
+            label: context.tr('recipe_cook_copy'),
+            onSelected: () => unawaited(_copy(text, copied)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _copy(String text, String copied) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) AvoToast.show(context, message: copied);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
@@ -394,7 +476,21 @@ class _CookingStepPageState extends State<CookingStepPage> {
         ),
         const SizedBox(height: AvoSpacing.s),
         _Margin(
-          child: Semantics(header: true, child: Text.rich(_textSpan(context))),
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            onLongPressStart: (d) => _openCopyMenu(d.globalPosition),
+            child: Semantics(
+              header: true,
+              customSemanticsActions: {
+                CustomSemanticsAction(
+                  label: context.tr('recipe_cook_copy'),
+                ): () => unawaited(
+                  _copy(widget.text, context.tr('recipe_cook_copied')),
+                ),
+              },
+              child: Text.rich(_textSpan(context)),
+            ),
+          ),
         ),
         if (widget.ingredients.isNotEmpty) ...[
           const SizedBox(height: AvoSpacing.xxl),

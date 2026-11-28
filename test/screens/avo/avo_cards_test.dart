@@ -20,6 +20,7 @@ import 'package:shoply/data/services/offer_savings.dart';
 import 'package:shoply/presentation/screens/avo/avo_tab_screen.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avo_figure.dart';
+import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/value_stepper.dart';
 
 import 'avo_fakes.dart';
@@ -718,7 +719,11 @@ void main() {
       expect(find.text('1,360 of 2,000 kcal today'), findsOneWidget);
       expect(find.text('120 kcal over'), findsOneWidget);
       expect(
-        find.byIcon(CupertinoIcons.exclamationmark_triangle),
+        find.byWidgetPredicate(
+          (w) =>
+              w is AvoIcon &&
+              identical(w.icon, AvoIcons.exclamationmarkTriangle),
+        ),
         findsOneWidget,
       );
       expect(

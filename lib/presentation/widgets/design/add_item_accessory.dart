@@ -425,6 +425,7 @@ class AvoComposerField extends StatelessWidget {
     this.maxLength,
     this.semanticLabel,
     this.photoMenuItems,
+    this.hideVoiceWhenUnavailable = false,
   }) : assert(maxLines >= 1),
        assert(maxLength == null || maxLength > 0),
        assert(
@@ -465,8 +466,15 @@ class AvoComposerField extends StatelessWidget {
   final String? cameraLabel;
 
   /// Starts voice mode. Null dims the round button while the field is
-  /// empty.
+  /// empty (or hides it, see [hideVoiceWhenUnavailable]).
   final VoidCallback? onVoice;
+
+  /// True hides the round button while the field is empty and there is no
+  /// [onVoice] (no voice mode yet), instead of dimming it: it fades in as
+  /// "Senden" once there is text and as "Antwort anhalten" while an answer
+  /// can be stopped. Its place stays reserved, so the text never reflows.
+  /// False (default) keeps the dimmed button.
+  final bool hideVoiceWhenUnavailable;
 
   /// A panel above the capsule (suggestions), 8 pt gap.
   final Widget? above;
@@ -590,6 +598,7 @@ class AvoComposerField extends StatelessWidget {
           onSend: enabled ? input.submit : null,
           onVoice: enabled ? onVoice : null,
           onStop: enabled ? onStop : null,
+          hideIdle: hideVoiceWhenUnavailable && onVoice == null,
         ),
       ],
     );
@@ -1183,9 +1192,14 @@ class _VoiceSendButton extends StatefulWidget {
     required this.onVoice,
     required this.onStop,
     required this.dimSelf,
+    this.hideIdle = false,
   });
 
   final bool dimSelf;
+
+  /// Hidden (faded out, untouchable, silent for VoiceOver) while the face is
+  /// the voice glyph.
+  final bool hideIdle;
   final bool hasText;
   final bool stopping;
   final String sendLabel;
@@ -1308,18 +1322,35 @@ class _VoiceSendButtonState extends State<_VoiceSendButton>
         ),
       ),
     );
-    if (!enabled && widget.dimSelf) {
+    final hidden = widget.hideIdle && face == _Face.voice;
+    if (!enabled && widget.dimSelf && !hidden) {
       button = Opacity(opacity: _disabledOpacity, child: button);
     }
+    if (widget.hideIdle) {
+      // The circle fades with the voice glyph's own spring (or fade).
+      final voice = _weights[_Face.voice.index];
+      button = AnimatedBuilder(
+        animation: voice,
+        child: button,
+        builder: (context, child) =>
+            Opacity(opacity: (1 - voice.value).clamp(0.0, 1.0), child: child),
+      );
+    }
 
-    return Semantics(
-      container: true,
-      button: true,
-      enabled: enabled,
-      label: label,
-      onTap: onTap,
-      excludeSemantics: true,
-      child: PressableScale(onPressed: onTap, child: button),
+    return IgnorePointer(
+      ignoring: hidden,
+      child: ExcludeSemantics(
+        excluding: hidden,
+        child: Semantics(
+          container: true,
+          button: true,
+          enabled: enabled,
+          label: label,
+          onTap: onTap,
+          excludeSemantics: true,
+          child: PressableScale(onPressed: onTap, child: button),
+        ),
+      ),
     );
   }
 }

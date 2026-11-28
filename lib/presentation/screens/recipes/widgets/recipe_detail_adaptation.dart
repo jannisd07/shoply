@@ -689,14 +689,21 @@ NewItem recipeIngredientToItem(Ingredient ingredient) {
 /// Whether a list row called [itemName] is the ingredient [ingredientName]
 /// ("Kartoffeln" for "Kartoffeln, festkochend", "Zwiebel" for "Zwiebeln").
 bool sameShoppingName(String ingredientName, String itemName) {
-  String base(String s) =>
-      AllergenMatcher.fold(s.split(RegExp(r'[,(]')).first).trim();
-  final a = base(ingredientName);
-  final b = base(itemName);
-  if (a.isEmpty || b.isEmpty) return false;
-  if (a == b) return true;
-  return AllergenMatcher.stem(a) == AllergenMatcher.stem(b);
+  final a = shoppingNameKey(ingredientName);
+  return a != null && a == shoppingNameKey(itemName);
 }
+
+/// What [sameShoppingName] compares: the name before a comma or bracket,
+/// folded and stemmed; null for an empty name (it matches nothing). Two
+/// names are the same shopping name exactly when their keys are equal, so
+/// a set of keys answers "already on the list?" for many ingredients.
+String? shoppingNameKey(String name) {
+  final base = AllergenMatcher.fold(name.split(_nameEnd).first).trim();
+  if (base.isEmpty) return null;
+  return AllergenMatcher.stem(base);
+}
+
+final RegExp _nameEnd = RegExp(r'[,(]');
 
 /// Ingredients that appear more than once with the same unit, summed
 /// ("2 EL Olivenöl" + "1 EL Olivenöl" = "3 EL"); order of first mention.

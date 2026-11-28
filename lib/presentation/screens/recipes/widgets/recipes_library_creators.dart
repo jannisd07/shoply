@@ -8,7 +8,6 @@ import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_scaf
 import 'package:shoply/presentation/widgets/design/avo_figure.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
-import 'package:shoply/presentation/widgets/design/inset_section.dart';
 import 'package:shoply/presentation/widgets/design/list_card.dart';
 import 'package:shoply/presentation/widgets/design/search_field.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
@@ -60,6 +59,7 @@ class CreatorsContent extends StatelessWidget {
     this.offline = false,
     this.onRetry,
     this.onWrite,
+    this.asSliver = false,
   });
 
   final LibraryPhase phase;
@@ -83,6 +83,10 @@ class CreatorsContent extends StatelessWidget {
   /// "Rezept schreiben" in the empty state.
   final VoidCallback? onWrite;
 
+  /// Builds slivers (put it straight into the page's slivers) whose rows
+  /// are made only when on screen; false builds one box with every row.
+  final bool asSliver;
+
   static bool _matches(CreatorRowData c, String q) =>
       q.isEmpty || c.name.toLowerCase().contains(q);
 
@@ -100,7 +104,7 @@ class CreatorsContent extends StatelessWidget {
     ];
     final known = following.isNotEmpty || popular.isNotEmpty;
 
-    final children = <Widget>[
+    final children = <Object>[
       if (known)
         Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -158,59 +162,56 @@ class CreatorsContent extends StatelessWidget {
       final unfollow = context.tr('recipe_lib_unfollow');
       if (mine.isNotEmpty) {
         children.add(
-          InsetSection(
+          LibraryRowGroup(
             header: context.tr('recipe_lib_following'),
             separatorIndent: ListRow.separatorIndent,
-            children: [
-              for (final c in mine)
-                LibrarySwipe(
-                  key: ValueKey<String>('following-${c.id}'),
-                  id: 'follow-${c.id}',
-                  label: unfollow,
-                  icon: AvoIcons.person,
-                  onSwiped: () => onUnfollow(c),
-                  child: _CreatorRow(
-                    creator: c,
-                    followed: true,
-                    onTap: () => onOpen(c),
-                    actions: {unfollow: () => onUnfollow(c)},
-                  ),
+            count: mine.length,
+            idOf: (i) => 'following-${mine[i].id}',
+            rowBuilder: (context, i) {
+              final c = mine[i];
+              return LibrarySwipe(
+                id: 'follow-${c.id}',
+                label: unfollow,
+                icon: AvoIcons.person,
+                onSwiped: () => onUnfollow(c),
+                child: _CreatorRow(
+                  creator: c,
+                  followed: true,
+                  onTap: () => onOpen(c),
+                  actions: {unfollow: () => onUnfollow(c)},
                 ),
-            ],
+              );
+            },
           ),
         );
       }
       if (others.isNotEmpty) {
         children.add(
-          InsetSection(
+          LibraryRowGroup(
             header: context.tr('recipe_lib_popular_creators'),
             separatorIndent: ListRow.separatorIndent,
-            children: [
-              for (final c in others)
-                _CreatorRow(
-                  key: ValueKey<String>('popular-${c.id}'),
-                  creator: c,
-                  followed: false,
-                  onTap: () => onOpen(c),
-                ),
-            ],
+            count: others.length,
+            idOf: (i) => 'popular-${others[i].id}',
+            rowBuilder: (context, i) {
+              final c = others[i];
+              return _CreatorRow(
+                creator: c,
+                followed: false,
+                onTap: () => onOpen(c),
+              );
+            },
           ),
         );
       }
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: children,
-    );
+    return libraryBody(context, children, sliver: asSliver);
   }
 }
 
 /// Avatar, name, "24 Rezepte · neu: Kürbis-Risotto" or "24 Rezepte · Ø 4,6".
 class _CreatorRow extends StatelessWidget {
   const _CreatorRow({
-    super.key,
     required this.creator,
     required this.followed,
     required this.onTap,

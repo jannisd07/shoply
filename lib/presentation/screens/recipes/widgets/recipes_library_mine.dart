@@ -50,6 +50,7 @@ class MyRecipesContent extends StatelessWidget {
     this.offline = false,
     this.failed = false,
     this.onRetry,
+    this.asSliver = false,
   });
 
   final LibraryPhase phase;
@@ -75,8 +76,16 @@ class MyRecipesContent extends StatelessWidget {
   final bool failed;
   final VoidCallback? onRetry;
 
+  /// Builds slivers (put it straight into the page's slivers) whose rows
+  /// are made only when on screen; false builds one box with every row.
+  final bool asSliver;
+
   @override
   Widget build(BuildContext context) {
+    // Offline before anything arrived (no cache): say so, not a skeleton
+    // that never ends.
+    final offlineEmpty =
+        recipes.isEmpty && offline && phase == LibraryPhase.loading;
     final published = [
       for (final r in recipes)
         if (visibilityOf(r) == RecipeVisibility.published) r,
@@ -85,13 +94,14 @@ class MyRecipesContent extends StatelessWidget {
       for (final r in recipes)
         if (visibilityOf(r) == RecipeVisibility.private) r,
     ];
-    final children = <Widget>[
-      LibraryStatus(
-        offline: offline,
-        failed: failed,
-        hasContent: recipes.isNotEmpty,
-        onRetry: onRetry,
-      ),
+    final children = <Object>[
+      if (!offlineEmpty)
+        LibraryStatus(
+          offline: offline,
+          failed: failed,
+          hasContent: recipes.isNotEmpty,
+          onRetry: onRetry,
+        ),
       if (draftCount > 0)
         Padding(
           padding: const EdgeInsets.only(top: _kGroupTop),
@@ -108,7 +118,9 @@ class MyRecipesContent extends StatelessWidget {
     ];
 
     if (recipes.isEmpty) {
-      if (phase == LibraryPhase.loading) {
+      if (offlineEmpty) {
+        children.add(LibraryOfflineEmpty(onRetry: onRetry));
+      } else if (phase == LibraryPhase.loading) {
         children.add(
           Padding(
             padding: const EdgeInsets.only(top: _kGroupTop),
@@ -138,20 +150,18 @@ class MyRecipesContent extends StatelessWidget {
       ]) {
         if (list.isEmpty) continue;
         children.add(
-          InsetSection(
+          LibraryRowGroup(
             header: context.tr(key),
             separatorIndent: ListRow.separatorIndent,
-            children: [for (final r in list) _myRow(context, r)],
+            count: list.length,
+            idOf: (i) => 'mine-${list[i].id}',
+            rowBuilder: (context, i) => _myRow(context, list[i]),
           ),
         );
       }
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: children,
-    );
+    return libraryBody(context, children, sliver: asSliver);
   }
 
   Widget _myRow(BuildContext context, Recipe r) {
@@ -169,7 +179,6 @@ class MyRecipesContent extends StatelessWidget {
     }
 
     return LibrarySwipe(
-      key: ValueKey<String>('mine-${r.id}'),
       id: 'mine-${r.id}',
       label: delete,
       icon: AvoIcons.trash,

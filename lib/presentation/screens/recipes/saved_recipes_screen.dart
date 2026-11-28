@@ -142,23 +142,22 @@ class _SavedRecipesScreenState extends ConsumerState<SavedRecipesScreen>
           : formatRecipeCount(context, recipes.length),
       onRefresh: _refresh,
       slivers: [
-        SliverToBoxAdapter(
-          child: SavedRecipesContent(
-            phase: phase,
-            recipes: recipes,
-            query: _query,
-            searchController: _search,
-            onQueryChanged: (q) => setState(() => _query = q),
-            offline: offline,
-            allergensOf: (r) => libraryAllergenNames(context, r, allergies),
-            onOpen: (r) => context.push(RoutePaths.recipe(r.id), extra: r),
-            onOpenAuthor: (r) => context.push(
-              creatorPath(r.authorId),
-              extra: {'authorName': r.authorName},
-            ),
-            onRemove: (r) => _remove(r, recipes.indexOf(r)),
-            onDiscover: () => context.go(RoutePaths.recipes),
+        SavedRecipesContent(
+          asSliver: true,
+          phase: phase,
+          recipes: recipes,
+          query: _query,
+          searchController: _search,
+          onQueryChanged: (q) => setState(() => _query = q),
+          offline: offline,
+          allergensOf: (r) => libraryAllergenNames(context, r, allergies),
+          onOpen: (r) => context.push(RoutePaths.recipe(r.id), extra: r),
+          onOpenAuthor: (r) => context.push(
+            creatorPath(r.authorId),
+            extra: {'authorName': r.authorName},
           ),
+          onRemove: (r) => _remove(r, recipes.indexOf(r)),
+          onDiscover: () => context.go(RoutePaths.recipes),
         ),
       ],
     );

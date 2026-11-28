@@ -130,6 +130,8 @@ Future<void> showAddIngredientsResult(
   }
 
   final batch = add();
+  // The toast plays no haptic itself; success goes with it (same frame).
+  unawaited(AvoHaptics.success());
   AvoToast.show(
     context,
     message: message,

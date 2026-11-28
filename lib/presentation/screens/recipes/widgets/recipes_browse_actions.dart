@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,13 +8,16 @@ import 'package:go_router/go_router.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/recipes_library_data.dart';
+import 'package:shoply/presentation/screens/recipes/widgets/select_list_bottom_sheet.dart';
 import 'package:shoply/presentation/state/saved_recipes_provider.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/routes/route_paths.dart';
 
 /// Query parameter that asks the recipe detail to start "Zutaten auf die
-/// Liste" (`/recipes/<id>?action=to-list`); the detail reads it.
+/// Liste" (`/recipes/<id>?action=to-list`); the detail reads it (deep
+/// links). The tab itself opens the full screen directly.
 const String kRecipeActionParam = 'action';
 const String kRecipeActionToList = 'to-list';
 
@@ -20,13 +25,16 @@ const String kRecipeActionToList = 'to-list';
 void openBrowseRecipe(BuildContext context, Recipe recipe) =>
     context.push(RoutePaths.recipe(recipe.id), extra: recipe);
 
-/// "Zutaten auf die Liste": opens the detail, which starts that action.
-void openRecipeToList(BuildContext context, Recipe recipe) => context.push(
-  Uri(
-    path: RoutePaths.recipe(recipe.id),
-    queryParameters: {kRecipeActionParam: kRecipeActionToList},
-  ).toString(),
-  extra: recipe,
+/// "Zutaten auf die Liste" from the tab: the full screen opens straight
+/// from here (one transition, not the detail first), at the recipe's own
+/// servings; after "Hinzufügen" the person stays in the tab and sees the
+/// toast.
+void openRecipeToList(BuildContext context, Recipe recipe) => unawaited(
+  openIngredientsToList(
+    context,
+    recipe: recipe,
+    servings: recipe.defaultServings,
+  ),
 );
 
 /// The recipe editor (`/recipes/add`).
@@ -63,13 +71,20 @@ Map<String, String>? _query(RecipeListFilter? filter, RecipeSort? sort) {
   return q.isEmpty ? null : q;
 }
 
-/// The long-press menu of a recipe card (Konzept 13 §3.4): save or unsave
-/// (no toast: the bookmark state is the feedback), "Zutaten auf die Liste".
-void showRecipeCardMenu(BuildContext anchor, WidgetRef ref, Recipe recipe) {
+/// The long-press menu of a recipe card (Konzept 13 §3.4, A-K10): the card
+/// lifted as [preview], save or unsave (no toast: the bookmark state is the
+/// feedback), "Zutaten auf die Liste" and "Teilen".
+void showRecipeCardMenu(
+  BuildContext anchor,
+  WidgetRef ref,
+  Recipe recipe, {
+  Widget? preview,
+}) {
   final saved = ref.read(isRecipeSavedProvider(recipe.id));
   showAvoMenu(
     anchor,
     semanticLabel: recipe.name,
+    preview: preview,
     items: [
       AvoMenuItem(
         label: anchor.tr(saved ? 'recipe_browse_unsave' : 'recipe_browse_save'),
@@ -80,8 +95,27 @@ void showRecipeCardMenu(BuildContext anchor, WidgetRef ref, Recipe recipe) {
       AvoMenuItem(
         label: anchor.tr('recipe_browse_to_list'),
         icon: AvoIcons.plus,
-        onSelected: () => openRecipeToList(anchor, recipe),
+        onSelected: () {
+          if (anchor.mounted) openRecipeToList(anchor, recipe);
+        },
+      ),
+      AvoMenuItem(
+        label: anchor.tr('recipe_browse_share'),
+        icon: AvoIcons.share,
+        onSelected: () => unawaited(
+          ref
+              .read(recipeLibraryActionsProvider)
+              .shareRecipe(recipe, origin: _originOf(anchor)),
+        ),
       ),
     ],
   );
+}
+
+/// Where the share popover points on iPad: the card's place on screen.
+Rect? _originOf(BuildContext anchor) {
+  if (!anchor.mounted) return null;
+  final box = anchor.findRenderObject();
+  if (box is! RenderBox || !box.hasSize) return null;
+  return box.localToGlobal(Offset.zero) & box.size;
 }

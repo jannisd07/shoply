@@ -32,6 +32,16 @@ const double _shadowAlpha = 0.07; // D2
 const Offset _dropOffset = Offset(0, 6); // D2
 const double _dropBlur = 18; // D2
 
+// Without a photo the band is the list colour washed out the way D2 washes
+// its accent into `tintSoft` (#E7F3EA ≈ #1F7A3A at 11 % on white; dark
+// #16301E ≈ 20 % on the surface), and carries the colour square of the D2
+// list rows. Opaque, so Reduce Transparency changes nothing; the chips keep
+// their own (pseudo) glass fill, so their text contrast does not depend on it.
+const double _washLight = 0.12; // D2 tintSoft
+const double _washDark = 0.22; // D2 tintSoft (dark)
+const double _squareStart = AvoSpacing.l - _chipInset; // on the text edge, 16
+const double _squareTop = (_coverHeight - 2 * _chipInset - _leading) / 2;
+
 /// Chips on the cover follow Dynamic Type up to AX2 only, like other badges
 /// (Konzept 00 §6.4); the card's text keeps growing. AX2 = 33 / 17.
 const double _chipMaxTextScale = 33 / 17;
@@ -65,9 +75,13 @@ String _join(Iterable<String?> parts) => parts
 String _progressPhrase(BuildContext context, int done, int total) =>
     context.tr('common_progress', params: {'done': '$done', 'total': '$total'});
 
-/// A D2 list card (Home): a 72 pt cover photo or colour band, a glass chip
-/// "mit Lena" on it, the name with a "8/12" counter, a meta line and the
-/// progress line.
+/// A D2 list card (Home): a 72 pt cover photo, a glass chip "mit Lena" on
+/// it, the name with a "8/12" counter, a meta line and the progress line.
+///
+/// Without a photo the band is the list [color] washed out (like D2's
+/// `tintSoft`) with the list's colour square and [glyph] at the start, the
+/// same square as in the list rows; badge and chip then sit at the end.
+/// The wash also shows while the photo loads or when it fails.
 ///
 /// The whole card is one button that scales down while pressed
 /// ([PressableScale]). VoiceOver reads one sentence: name, meta, "8 von 12",
@@ -83,6 +97,7 @@ class ListCard extends StatelessWidget {
     this.meta,
     this.cover,
     this.color,
+    this.glyph,
     this.sharedLabel,
     this.sharedName,
     this.badge,
@@ -107,9 +122,15 @@ class ListCard extends StatelessWidget {
   /// chips need it). Give an `Image` with `BoxFit.cover`. Decorative.
   final Widget? cover;
 
-  /// Fill of the cover band without [cover]: the list colour. Without both
-  /// the band is [AvoColors.fill].
+  /// The list colour: washed out as the band behind [cover] (shown without
+  /// a photo, while it loads or when it fails) and as the 44 pt square
+  /// without [cover]. Without both the band is [AvoColors.fill] with no
+  /// square.
   final Color? color;
+
+  /// Symbol on the colour square without [cover], 22 pt in
+  /// [AvoColors.onTint]; defaults to the cart.
+  final Widget? glyph;
 
   /// Text of the glass chip at the top end of the cover ("mit Lena"); null
   /// shows no chip.
@@ -131,6 +152,7 @@ class ListCard extends StatelessWidget {
     final ax = context.isAccessibilityText;
     final hasProgress = total > 0;
     final value = hasProgress ? (done / total).clamp(0.0, 1.0) : 0.0;
+    final listColor = color;
 
     final titleText = Text(title, style: context.text(AvoTextStyle.headline));
     final counter = hasProgress
@@ -216,7 +238,23 @@ class ListCard extends StatelessWidget {
           children: [
             _CoverBand(
               cover: cover,
-              color: color ?? colors.fill,
+              fill: listColor == null
+                  ? colors.fill
+                  : Color.alphaBlend(
+                      listColor.withValues(
+                        alpha: colors.surface.computeLuminance() < 0.5
+                            ? _washDark
+                            : _washLight,
+                      ),
+                      colors.surface,
+                    ),
+              square: cover != null || listColor == null
+                  ? null
+                  : _ColorSquare(
+                      color: listColor,
+                      glyph:
+                          glyph ?? AvoIcon(AvoIcons.cart, color: colors.onTint),
+                    ),
               badge: badge,
               chip: sharedLabel == null
                   ? null
@@ -243,18 +281,24 @@ class ListCard extends StatelessWidget {
   }
 }
 
-/// The 72 pt cover with the badge at the top start and the chip at the top
-/// end; grows when the chips need more room, never clips them.
+/// The 72 pt cover. With a photo: badge at the top start, chip at the top
+/// end. With a [square] (no photo): the square on the text edge, badge and
+/// chip at the top end. Grows when the chips need more room, never clips
+/// them.
 class _CoverBand extends StatelessWidget {
   const _CoverBand({
     required this.cover,
-    required this.color,
+    required this.fill,
+    required this.square,
     required this.badge,
     required this.chip,
   });
 
   final Widget? cover;
-  final Color color;
+
+  /// Behind [cover]; all there is without one.
+  final Color fill;
+  final Widget? square;
   final Widget? badge;
   final Widget? chip;
 
@@ -262,40 +306,107 @@ class _CoverBand extends StatelessWidget {
   Widget build(BuildContext context) {
     final b = badge;
     final c = chip;
+    final s = square;
     Widget? items;
     if (b != null && c != null) {
       items = Wrap(
-        alignment: WrapAlignment.spaceBetween,
+        alignment: s == null ? WrapAlignment.spaceBetween : WrapAlignment.end,
         spacing: _coverItemGap,
         runSpacing: _coverItemGap,
         children: [b, c],
       );
     } else if (b != null) {
-      items = Align(alignment: AlignmentDirectional.topStart, child: b);
+      items = Align(
+        alignment: s == null
+            ? AlignmentDirectional.topStart
+            : AlignmentDirectional.topEnd,
+        child: b,
+      );
     } else if (c != null) {
       items = Align(alignment: AlignmentDirectional.topEnd, child: c);
     }
+    if (items != null) {
+      items = MediaQuery.withClampedTextScaling(
+        maxScaleFactor: _chipMaxTextScale,
+        child: items,
+      );
+    }
+
+    Widget? content;
+    if (s != null) {
+      content = Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(
+              start: _squareStart,
+              top: _squareTop,
+            ),
+            child: ExcludeSemantics(child: s),
+          ),
+          const SizedBox(width: _rowGap),
+          Expanded(child: items ?? const SizedBox.shrink()),
+        ],
+      );
+    } else {
+      content = items;
+    }
+
     return Stack(
       children: [
-        Positioned.fill(
-          child: ExcludeSemantics(child: cover ?? ColoredBox(color: color)),
-        ),
+        Positioned.fill(child: ColoredBox(color: fill)),
+        if (cover != null)
+          Positioned.fill(child: ExcludeSemantics(child: cover)),
         ConstrainedBox(
           constraints: const BoxConstraints(
             minHeight: _coverHeight,
             minWidth: double.infinity,
           ),
-          child: items == null
+          child: content == null
               ? null
               : Padding(
                   padding: const EdgeInsets.all(_chipInset),
-                  child: MediaQuery.withClampedTextScaling(
-                    maxScaleFactor: _chipMaxTextScale,
-                    child: items,
-                  ),
+                  child: content,
                 ),
         ),
       ],
+    );
+  }
+}
+
+/// D2 colour square of a list (D2-Home "Andere Listen"): 44 pt, radius 12,
+/// the list colour with a 22 pt glyph in [AvoColors.onTint].
+class _ColorSquare extends StatelessWidget {
+  const _ColorSquare({required this.color, this.glyph});
+
+  final Color color;
+  final Widget? glyph;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = glyph;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: color,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(_colorRadius),
+        ),
+      ),
+      child: SizedBox.square(
+        dimension: _leading,
+        child: g == null
+            ? null
+            : Center(
+                child: IconStyleScope(
+                  size: _glyphSize,
+                  color: context.colors.onTint,
+                  child: SizedBox.square(
+                    dimension: _glyphSize,
+                    child: FittedBox(child: g),
+                  ),
+                ),
+              ),
+      ),
     );
   }
 }
@@ -500,30 +611,8 @@ class _ListRowState extends State<ListRow> with SingleTickerProviderStateMixin {
           child: w.cover,
         ),
       );
-    } else if (w.color != null) {
-      leading = DecoratedBox(
-        decoration: ShapeDecoration(
-          color: w.color,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(_colorRadius),
-          ),
-        ),
-        child: SizedBox.square(
-          dimension: _leading,
-          child: w.glyph == null
-              ? null
-              : Center(
-                  child: IconStyleScope(
-                    size: _glyphSize,
-                    color: colors.onTint,
-                    child: SizedBox.square(
-                      dimension: _glyphSize,
-                      child: FittedBox(child: w.glyph),
-                    ),
-                  ),
-                ),
-        ),
-      );
+    } else if (w.color case final color?) {
+      leading = _ColorSquare(color: color, glyph: w.glyph);
     }
 
     // ---- text
