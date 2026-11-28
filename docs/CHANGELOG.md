@@ -2,6 +2,13 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-11-27: Kalorien für TestFlight (Fertig-Phase, F6)
+
+- Gewicht (`/calories/weight`) und „Was kann ich essen?“ (`/calories/ideas`) in D2 neu gebaut; die alten Screens Woche
+  und Challenges (Material-Look) sind gelöscht, ihre Pfade leiten aufs Tagebuch.
+- Kalorien-Kindrouten stehen hinter `ModuleGate`; Rückgängig beim Gewicht nimmt auch die Health-Löschung zurück.
+- Der Design-Check (`tool/design_check.sh`) ist auf allen Dateien grün.
+
 ## 2026-11-27: Release-Vorbereitung TestFlight 1.2.0 (32) (Fertig-Phase, F7)
 
 - Version 1.2.0+32. Berechtigungstexte gegen den Code geprüft und auf Deutsch, englisch über `InfoPlist.strings`;

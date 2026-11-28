@@ -139,6 +139,11 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 
 ## 5. Bekannte Restarbeiten im Code (kann Claude machen)
 
+- Kalorien (nach F6, 27.11.2026): Woche (S15) und Challenges (S19) neu in D2 bauen (heute ausgeblendet, Pfade leiten
+  aufs Tagebuch; laufende Challenges lassen sich in der App nicht mehr einchecken). Dann auch den Text von
+  `get_challenge_status` in `supabase/functions/_shared/avo_tools.ts` prüfen („happens in the app“) und deployen.
+  Gewicht (S16): Bereich „Jahr/Alle“ braucht einen Provider mit Zeitraum (heute 90 Tage), Health-Einträge anderer
+  Apps fehlen. Ideen (S21): Sortierung „eigene zuerst“, Listenname, Allergie-Hinweis, Kontextmenü fehlen (Daten).
 - `RecipeService.getRecipes()` lädt die ganze Rezepttabelle mit allen Bewertungen (jetzt nur noch einmal statt
   3–4×). Für echtes Paging braucht es eine View oder Spalten `average_rating`/`rating_count`.
 - Fünf Kategorie-Systeme (ProductCategory, ProductClassifierService, SmartCategorizationService, Scanner,
