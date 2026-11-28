@@ -100,7 +100,7 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 | F1 Liste und Einkaufsmodus: Bugs und Feinschliff | erledigt (28.11.2026, 873ccbb + 2cf551c) | – | `lib/presentation/screens/lists/{list_detail,shopping_mode,item_editor}_screen.dart`, `screens/lists/widgets/`, `ItemsNotifier`/`ItemRepository`, `widgets/design/avo_toast.dart`, `ios/Runner/NativeChannels/` (Haptik) |
 | F3 Angebote, Einkauf abschließen, Verlauf | in Arbeit (worktree-f3-angebote-einkauf, 27.11.2026 17:27) | – | `lib/presentation/screens/offers/`, `screens/history/`, B8-Dienste und -Provider |
 | F7 Release-Vorbereitung TestFlight | erledigt (27.11.2026, a64f976) | – | `pubspec.yaml` (Version), `ios/Runner/Info.plist`, `ios/PrivacyInfo.xcprivacy`, App-Name, `core/constants/legal_links.dart`, `docs/finish/OWNER.md` |
-| F2 Listen-Übersicht, Teilen, Beitreten | in Arbeit (f2-teilen-a6bb2c, 28.11.2026 03:30) | F1 | `screens/lists/{all_lists,list_settings}_screen.dart`, Teilen-Widgets, `lib/routes/`, `ListRepository`, `web/` (AASA) |
+| F2 Listen-Übersicht, Teilen, Beitreten | erledigt (28.11.2026, 4982f03) | F1 | `screens/lists/{all_lists,list_settings}_screen.dart`, Teilen-Widgets, `lib/routes/`, `ListRepository`, `web/` (AASA) |
 | F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | erledigt (28.11.2026, 6602187…fa131c9) | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
 | F6 Kalorien und Wochenplan für TestFlight | erledigt (27.11.2026, 89d0aa4) | – | `screens/calories/`, Modul-Schalter |
 | F4 Apple-Gefühl Teil 1: Home, Listen-Tab, Profil, Onboarding | offen | F1, F2 | `screens/home/`, `screens/profile/`, `screens/onboarding/`, `screens/auth/`, `main_scaffold.dart` |
@@ -217,7 +217,7 @@ eintragen.
 
 (Neueste oben. Je Paket 3–6 Zeilen.)
 
-**F2 (28.11.2026, siehe `git log --grep "F2 Teilen"`):** Teilen-Links `https://joinavo.app/join/<CODE>` landeten über
+**F2 (28.11.2026, 4982f03):** Teilen-Links `https://joinavo.app/join/<CODE>` landeten über
 `DeepLinkService._parseWebPath` auf Home (Universal Links kommen doppelt an, Flutter-Deep-Linking + app_links); jetzt
 führen beide Wege, `shoply://join/<CODE>` und alte `/invite|list/<id>?code=` auf „Liste beitreten“, eine Regel für
 Codes (`core/utils/share_code.dart`, auch für gemerkte Links im Onboarding), wer schon Mitglied ist, öffnet die Liste.
