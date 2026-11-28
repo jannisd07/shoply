@@ -57,6 +57,12 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   2026 geparkt; eingehende Links von dort nimmt die App weiter an. Die erlaubten Hosts stehen nur in
   `AppConfig.acceptedHosts` (`core/constants/app_config.dart`), rechtliche Adressen nur in `LegalLinks`. Aktionslinks
   von außen (`shoply://add-item`, `create-list`) werden vor dem Schreiben gekürzt und geprüft.
+- Teilen und Beitreten: Teilen-Links sind `https://joinavo.app/join/<CODE>`. Universal Links kommen auf iOS doppelt an
+  (Flutters Deep Linking direkt an GoRouter und `DeepLinkService`); beide Wege landen auf `/join/<CODE>`
+  (`joinPathFor` in `routes/deep_links.dart`, Code groß geschrieben). `/invite/<id>?code=` und `/list/<id>?code=`
+  leiten auf `/join/<CODE>`. Beitreten per Code im Mehr-Menü der Listen-Übersicht (`JoinListScreen`), Beitreten
+  per Link über `JoinLinkScreen`; beide schreiben über `ListRepository.joinListWithCode`, Mitglied entfernen über
+  `ListRepository.removeMember` (nur die Besitzerin).
 
 ## Listen und Artikel (wichtigster Datenfluss)
 

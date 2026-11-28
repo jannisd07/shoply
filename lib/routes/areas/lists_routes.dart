@@ -7,6 +7,7 @@ import 'package:shoply/presentation/screens/lists/list_detail_screen.dart';
 import 'package:shoply/presentation/screens/lists/shopping_mode_screen.dart';
 import 'package:shoply/presentation/screens/onboarding/onboarding_steps.dart';
 import 'package:shoply/routes/app_branch.dart';
+import 'package:shoply/routes/deep_links.dart';
 import 'package:shoply/routes/route_paths.dart';
 
 /// Routes of the Listen tab branch (Teil A): the overview and, below it, one
@@ -97,8 +98,16 @@ final List<RouteBase> listsRoutes = [
 ];
 
 /// Maps `/list/:id` and `/invite/:id` onto the canonical `/lists/:id` route.
-String sharedListTarget(GoRouterState state) {
-  final listId = state.pathParameters['listId'] ?? state.uri.pathSegments.last;
-  final listName = state.uri.queryParameters['name'] ?? 'Shared List';
+/// With a valid `?code=` (an invitation, see `PendingLink.joinCode`) it goes
+/// to `/join/<CODE>` instead, so the person joins before the list opens.
+String sharedListTarget(GoRouterState state) =>
+    sharedListTargetFor(state.uri, state.pathParameters['listId']);
+
+/// [sharedListTarget] for [uri] and its `:listId` path parameter.
+String sharedListTargetFor(Uri uri, String? listIdParam) {
+  final join = joinPathFor(uri.queryParameters['code']);
+  if (join != null) return join;
+  final listId = listIdParam ?? uri.pathSegments.last;
+  final listName = uri.queryParameters['name'] ?? 'Shared List';
   return RoutePaths.list(listId, name: listName);
 }

@@ -12,6 +12,34 @@ void main() {
     expect(m('shoply://recipe'), '/home');
   });
 
+  test('F2: join links by share code', () {
+    expect(m('shoply://join/AB12CD'), '/join/AB12CD');
+    expect(m('shoply://join/ab12cd'), '/join/AB12CD');
+    expect(m('shoply://join/%20ab12cd%20'), '/join/AB12CD');
+    expect(m('shoply://join'), '/home');
+    expect(m('shoply://join/AB-12'), '/home');
+    expect(m('shoply://join/%3Cscript%3E'), '/home');
+    expect(m('shoply://join/${'A' * 17}'), '/home');
+  });
+
+  test('F2: invite and list links with a valid code join by it', () {
+    expect(m('shoply://invite/l1?code=ab12cd'), '/join/AB12CD');
+    expect(m('shoply://list/l1?code=AB12CD'), '/join/AB12CD');
+    expect(m('shoply://invite/l1?code='), '/invite/l1');
+    expect(m('shoply://invite/l1?code=a%20b'), '/invite/l1');
+    expect(m('shoply://invite'), '/home');
+  });
+
+  test('normalizeLinkJoinCode and joinPathFor', () {
+    expect(normalizeLinkJoinCode(' xy12ab '), 'XY12AB');
+    expect(normalizeLinkJoinCode(null), isNull);
+    expect(normalizeLinkJoinCode(''), isNull);
+    expect(normalizeLinkJoinCode('AB/12'), isNull);
+    expect(normalizeLinkJoinCode('ÄB12CD'), isNull);
+    expect(joinPathFor('ab12cd'), '/join/AB12CD');
+    expect(joinPathFor('../home'), isNull);
+  });
+
   test('lists, one list with focus, shopping mode', () {
     expect(m('shoply://lists'), '/lists');
     expect(m('shoply://lists/l1?focus=add'), '/lists/l1?focus=add');

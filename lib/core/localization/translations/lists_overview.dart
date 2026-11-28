@@ -179,6 +179,7 @@ const Map<String, String> listsOverviewEn = {
   'list_ov_ev_checked_many_you': 'You checked off {n} items',
   'list_ov_ev_unchecked_many': '{who} reopened {n} items',
   'list_ov_ev_unchecked_many_you': 'You reopened {n} items',
+  'list_ov_member_removed': '{name} was removed.',
 };
 
 const Map<String, String> listsOverviewDe = {
@@ -359,4 +360,5 @@ const Map<String, String> listsOverviewDe = {
   'list_ov_ev_checked_many_you': 'Du hast {n} Artikel abgehakt',
   'list_ov_ev_unchecked_many': '{who} hat {n} Artikel wieder geöffnet',
   'list_ov_ev_unchecked_many_you': 'Du hast {n} Artikel wieder geöffnet',
+  'list_ov_member_removed': '{name} wurde entfernt.',
 };

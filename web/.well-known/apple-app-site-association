@@ -20,6 +20,10 @@
             "comment": "Matches all list invite deep links"
           },
           {
+            "/": "/join/*",
+            "comment": "Join a shared list by code"
+          },
+          {
             "/": "/author/*",
             "comment": "Matches all author profile deep links"
           }

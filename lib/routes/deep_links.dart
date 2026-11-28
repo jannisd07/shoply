@@ -1,6 +1,18 @@
+import 'package:shoply/core/utils/share_code.dart';
 import 'package:shoply/presentation/screens/offers/offer_paths.dart'
     show weeklyOffersLocation;
 import 'package:shoply/routes/route_paths.dart';
+
+/// The share code in a link ([parseShareCode]: dashes and spaces dropped,
+/// upper case, exactly 6 letters A-Z and digits); null otherwise. Share
+/// codes are upper case, so `ab12cd` finds `AB12CD`.
+String? normalizeLinkJoinCode(String? raw) => parseShareCode(raw);
+
+/// `/join/<CODE>` for the share code [raw], or null when it is not valid.
+String? joinPathFor(String? raw) {
+  final code = normalizeLinkJoinCode(raw);
+  return code == null ? null : RoutePaths.joinCode(code);
+}
 
 /// The one place that turns a `shoply://` link into an app path (Teil A).
 ///
@@ -16,10 +28,19 @@ String mapCustomSchemeLink(Uri uri) {
   String rest() => segments.isEmpty ? '' : '/${segments.join('/')}';
 
   switch (host) {
-    // Shared content (ids required).
-    case 'recipe':
+    // An invitation by share code: `shoply://join/<CODE>`.
+    case 'join':
+      return joinPathFor(segments.isEmpty ? null : segments.first) ??
+          RoutePaths.home;
+
+    // Shared content (ids required). A list or invite link with a valid
+    // `?code=` joins by that code.
     case 'list':
     case 'invite':
+      if (segments.isEmpty) return RoutePaths.home;
+      return joinPathFor(uri.queryParameters['code']) ??
+          '/$host/${segments.first}';
+    case 'recipe':
     case 'author':
       return segments.isEmpty ? RoutePaths.home : '/$host/${segments.first}';
 

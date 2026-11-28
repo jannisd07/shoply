@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shoply/core/utils/share_code.dart';
 import 'package:shoply/presentation/screens/auth/auth_gateway.dart'
     show kPasswordResetPendingKey;
 import 'package:shoply/presentation/screens/onboarding/onboarding_steps.dart';
@@ -38,15 +39,17 @@ class PendingLink {
 
   Uri get uri => Uri.parse(path);
 
-  /// The share code when the link is an invitation that can be joined.
+  /// The share code (normalised, [parseShareCode]) when the link is an
+  /// invitation that can be joined; null for an invalid code.
   String? get joinCode {
     final u = uri;
     final segments = u.pathSegments;
-    if (segments.length >= 2 && segments.first == 'join') return segments[1];
+    if (segments.length >= 2 && segments.first == 'join') {
+      return parseShareCode(segments[1]);
+    }
     if (segments.isNotEmpty &&
         (segments.first == 'invite' || segments.first == 'list')) {
-      final code = u.queryParameters['code'];
-      if (code != null && code.isNotEmpty) return code;
+      return parseShareCode(u.queryParameters['code']);
     }
     return null;
   }

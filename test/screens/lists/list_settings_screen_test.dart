@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,23 +83,37 @@ final _events = [
   ),
 ];
 
+/// Removing a member fails, like a lost connection.
+class _FailingRemove extends FakeListActions {
+  @override
+  Future<void> removeMember(String listId, String userId) async =>
+      throw Exception('offline');
+}
+
 List<Override> _overrides({
   ShoppingListModel? list,
   bool offline = false,
   FakeListActions? actions,
   List<ListActivity>? events,
+  bool changesFail = false,
+  Future<List<ListMember>> Function()? members,
 }) => [
   allListsSourceProvider.overrideWithValue(AsyncData([list ?? _list()])),
   authUserIdProvider.overrideWithValue('u1'),
   listChangesClockProvider.overrideWithValue(() => _now),
   isOfflineProvider.overrideWithValue(offline),
-  listMembersProvider.overrideWith((ref, id) async => _members),
+  listMembersProvider.overrideWith(
+    (ref, id) => members == null ? Future.value(_members) : members(),
+  ),
   listActionsProvider.overrideWithValue(actions ?? FakeListActions()),
   pinnedListProvider.overrideWith((ref) => PinnedListNotifier(null)),
   offersAvailableProvider.overrideWithValue(true),
   offersHiddenForListProvider.overrideWith((ref, id) => false),
   storeForListProvider.overrideWith((ref, id) => null),
-  listChangesProvider.overrideWith((ref, id) async => events ?? _events),
+  listChangesProvider.overrideWith((ref, id) async {
+    if (changesFail) throw Exception('broken');
+    return events ?? _events;
+  }),
   categoryOrderOpenCountsProvider.overrideWith((ref, id) => const {'dairy': 3}),
 ];
 
@@ -154,6 +169,7 @@ void main() {
       expect(find.text('You · Creator'), findsOneWidget);
       expect(find.text('Invite people'), findsOneWidget);
       expect(find.text('Pin to top'), findsOneWidget);
+      expect(find.text('RECENT CHANGES'), findsOneWidget);
       expect(find.text('Lena added Butter'), findsOneWidget);
       expect(find.text('Lena checked off 2 items'), findsOneWidget);
       expect(find.text('You added Mineralwasser'), findsOneWidget);
@@ -261,17 +277,114 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
-    testWidgets('the creator removes a member after asking', (tester) async {
+    testWidgets('the creator removes a member after asking, then reloads', (
+      tester,
+    ) async {
       final actions = FakeListActions();
-      await _pump(tester, _info, _overrides(actions: actions), height: 2400);
+      var loads = 0;
+      await _pump(
+        tester,
+        _info,
+        _overrides(
+          actions: actions,
+          members: () async {
+            loads++;
+            return actions.removed.isEmpty ? _members : [_members.first];
+          },
+        ),
+        height: 2400,
+      );
+      expect(loads, 1);
+      expect(find.text('MEMBERS (2)'), findsOneWidget);
       await tester.longPress(find.text('Lena'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Remove'));
       await tester.pumpAndSettle();
       expect(find.text('Remove Lena?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(actions.removed, isEmpty);
+
+      await tester.longPress(find.text('Lena'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Remove').last);
       await tester.pumpAndSettle();
       expect(actions.removed, ['w:lena']);
+      expect(loads, 2);
+      expect(find.text('MEMBERS (1)'), findsOneWidget);
+      expect(find.text('Lena was removed.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('a failed removal says so and reloads the members', (
+      tester,
+    ) async {
+      var loads = 0;
+      await _pump(
+        tester,
+        _info,
+        _overrides(
+          actions: _FailingRemove(),
+          members: () async {
+            loads++;
+            return _members;
+          },
+        ),
+        height: 2400,
+      );
+      await tester.longPress(find.text('Lena'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Something went wrong. Please try again.'),
+        findsOneWidget,
+      );
+      expect(find.text('Lena was removed.'), findsNothing);
+      expect(loads, 2);
+      expect(find.text('MEMBERS (2)'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('a member cannot remove anyone', (tester) async {
+      // Lena's view of Jannis' list: no member menu at all.
+      await _pump(
+        tester,
+        _info,
+        _overrides(list: _list(owner: 'tom')),
+        height: 2400,
+      );
+      await tester.longPress(find.text('Lena'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove'), findsNothing);
+    });
+
+    testWidgets('the creator has no menu on their own row', (tester) async {
+      await _pump(tester, _info, _overrides(), height: 2400);
+      await tester.longPress(find.text('Jannis'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove'), findsNothing);
+    });
+
+    testWidgets('while the owner is unknown, neither delete nor leave works', (
+      tester,
+    ) async {
+      final actions = FakeListActions();
+      await _pump(
+        tester,
+        const ListSettingsScreen(listId: 'gone', listName: 'Wocheneinkauf'),
+        _overrides(actions: actions, members: () async => const []),
+        height: 2400,
+      );
+      expect(find.text('Leave list'), findsOneWidget);
+      await tester.tap(find.text('Leave list'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.text('Leave “Wocheneinkauf”?'), findsNothing);
+      expect(actions.left, isEmpty);
     });
 
     testWidgets('offline: delete needs a connection', (tester) async {
@@ -288,10 +401,22 @@ void main() {
       expect(find.text('Delete “Wocheneinkauf”?'), findsNothing);
     });
 
-    testWidgets('no changes yet', (tester) async {
+    testWidgets('without changes the section is left out', (tester) async {
       await _pump(tester, _info, _overrides(events: const []), height: 2400);
-      expect(find.text('No changes yet.'), findsOneWidget);
+      expect(find.text('RECENT CHANGES'), findsNothing);
+      expect(find.text('No changes yet.'), findsNothing);
       expect(find.text('Show all'), findsNothing);
+      expect(find.text('Delete list'), findsOneWidget);
+    });
+
+    testWidgets('changes that fail to load leave the section out', (
+      tester,
+    ) async {
+      await _pump(tester, _info, _overrides(changesFail: true), height: 2400);
+      expect(find.text('RECENT CHANGES'), findsNothing);
+      expect(find.text('Show all'), findsNothing);
+      expect(find.byType(CupertinoActivityIndicator), findsNothing);
+      expect(find.text('Delete list'), findsOneWidget);
     });
   });
 

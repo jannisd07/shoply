@@ -85,7 +85,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 
 | Simulator | iOS | Angemeldet | Belegt von |
 |---|---|---|---|
-| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | F2 (f2-teilen-a6bb2c) |
+| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | frei |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | offen (App installiert 27.11.2026) | F3 (worktree-f3-angebote-einkauf) |
 | iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | ja (Dominik, Pro aktiv; 27.11.2026) | frei |
 | iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | frei |
@@ -216,6 +216,22 @@ eintragen.
 ## Ergebnis der Pakete
 
 (Neueste oben. Je Paket 3–6 Zeilen.)
+
+**F2 (28.11.2026, siehe `git log --grep "F2 Teilen"`):** Teilen-Links `https://joinavo.app/join/<CODE>` landeten über
+`DeepLinkService._parseWebPath` auf Home (Universal Links kommen doppelt an, Flutter-Deep-Linking + app_links); jetzt
+führen beide Wege, `shoply://join/<CODE>` und alte `/invite|list/<id>?code=` auf „Liste beitreten“, eine Regel für
+Codes (`core/utils/share_code.dart`, auch für gemerkte Links im Onboarding), wer schon Mitglied ist, öffnet die Liste.
+`ListRepository.removeMember` (nur Besitzerin), Push „beigetreten“ öffnet die Liste; Listen-Info: „Zuletzt
+geändert“ nur mit Einträgen (es schreibt nie jemand hinein), Entfernen mit Rückmeldung, Löschen/Verlassen erst mit
+bekanntem Besitzer; Listen-Karte ohne Foto: helle Tönung + Farbquadrat statt rotem Block. Umsortieren bot keine UI
+an; Migration `order_index` liegt bereit (OWNER.md §2). `web/`: AASA/nginx `/join/*`, `list.html` zeigt den Code.
+Geprüft: `dart analyze` 0/0, design_check grün, 472 betroffene Tests grün (Links, Routen, Repo, Listen-Info,
+Teilen, ListCard, Übersetzungen), Simulator-Build grün; im Simulator: Listen-Karte (helle Tönung + Quadrat), „Liste
+beitreten“ mit `zz9 9zz` → „Keine Liste gefunden“, Teilen-Code von „Avo-Test“, `shoply://join/<code klein>` →
+„Liste beitreten?“ → Liste öffnet. **Nicht geprüft:** echter Beitritt mit zweitem Konto (keine Anmeldung erlaubt;
+F8 am Gerät), Universal Link `https://joinavo.app/join/…` (AASA dort fehlt noch), ganze Suite (Last). Offen: RLS-Delete auf `list_members` für die Besitzerin (OWNER.md §1, F10);
+Landingpage braucht `/join/*`-Seite (OWNER.md §7); `JoinLinkScreen` zeigt bei schon-Mitglied ohne geladene Listen
+„beigetreten“ (kosmetisch, F8); `DeepLinkService._parseCustomSchemePath` ganz auf `mapCustomSchemeLink` umstellen (F8).
 
 **F9 (28.11.2026, 16b9b99…32afedc):** Konto löschen ist gebaut, aber nicht angewendet/deployt (OWNER.md §8:
 Migration, `supabase functions deploy delete-account`, optional Apple-Secrets, Test mit Wegwerf-Konto). SQL-Funktion

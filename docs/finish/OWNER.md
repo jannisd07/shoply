@@ -31,6 +31,8 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
         and tablename in ('users', 'shopping_lists', 'list_members', 'shopping_items')
       order by tablename, cmd, policyname;
       ```
+      Dabei prüfen (F2): Darf die Besitzerin fremde Zeilen in `list_members` löschen? Wenn nicht, meldet „Mitglied
+      entfernen“ in der App immer „Etwas ist schiefgelaufen“ (sie meldet keinen falschen Erfolg).
 - [ ] Im selben Durchgang für F1 (Offline-Warteschlange) nachsehen, ob ein Trigger `shopping_items.updated_at` selbst
       setzt (nur lesen):
       ```sql
@@ -75,6 +77,10 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
 - [ ] Dashboard → Authentication → Emails: Vorlagen „Confirm signup“ und „Magic Link“ enthalten `{{ .Token }}`
       (6-stelliger Code, die App meldet per Code an; Details OPEN-ISSUES §2).
 - [ ] Nicht nötig für TestFlight: die Migrationen `b_trip_checkout*` (die App läuft ohne sie, OPEN-ISSUES §1).
+- [ ] Optional, nicht nötig für TestFlight: Spalte für die eigene Reihenfolge der Listen. Im SQL-Editor ausführen:
+      `supabase/migrations/20261128120000_shopping_lists_order_index.sql` (legt `shopping_lists.order_index` und einen
+      Index an, mehrfach ausführbar). Ohne sie scheitert jedes Umsortieren; die App bietet es deshalb gerade nirgends an.
+      Erst wenn das hier abgehakt ist, darf eine Sitzung das Umsortieren der Listen wieder einblenden.
 
 ## 3. Firebase (Push)
 
@@ -157,7 +163,8 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
       Supabase-Dashboard → Authentication → Users → „Add user“ → E-Mail und Passwort, „Auto Confirm User“ an; in der
       App meldet man sich damit über „Mit Passwort anmelden“ an. Zugangsdaten nur in App Store Connect eintragen.
 - [ ] Auf Mamas iPhone: App „TestFlight“ aus dem App Store laden, Einladung öffnen, „Avo“ installieren, anmelden.
-- Hinweis: Liste per Link teilen geht erst nach Paket F2 (Route `/join` fehlt), Konto löschen erst nach F9 und den Schritten in §8.
+- Hinweis: Liste teilen geht ab F2 per Code (Listen → Mehr → „Liste beitreten“) und per Link, sobald die AASA in §7
+  `/join/*` kennt; Konto löschen erst nach F9 und den Schritten in §8.
 
 ## 7. Domain und Webseite
 
@@ -172,6 +179,10 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
       (`/.well-known/apple-app-site-association`, Repo der Landingpage) unter `components` ergänzen:
       `{"/": "/join/*", "comment": "Join a shared list by code"}`. Heute stehen dort `/recipe/*`, `/list/*`, `/invite/*`,
       `/author/*`.
+      Die Vorlage liegt jetzt in `web/.well-known/apple-app-site-association` im App-Repo.
+      Die Landingpage braucht außerdem eine Seite für `/join/<CODE>` für Leute ohne App (sonst 404): Vorlage
+      `web/list.html` (zeigt den Code groß mit „Listen > Liste beitreten“) und die `location`-Regel in `web/nginx.conf`
+      (dort steht noch `server_name shoplyai.app`).
 - [ ] **Datenschutzerklärung neu schreiben** (heute eine englische Vorlage, an vielen Stellen falsch; vor externen
       Testern, spätestens vor dem App Store). Was rein muss:
       - KI-Anbieter ist **Anthropic (Claude)** über Supabase, nicht „Google Cloud AI“; was dorthin geht: Artikelnamen,

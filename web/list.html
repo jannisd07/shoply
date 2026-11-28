@@ -68,6 +68,16 @@
             margin-bottom: 16px;
         }
 
+        .code {
+            display: none;
+            font-size: 34px;
+            font-weight: 700;
+            letter-spacing: 6px;
+            font-variant-numeric: tabular-nums;
+            margin: 4px 0 16px;
+            user-select: all;
+        }
+
         .description {
             color: #A0A0A0;
             font-size: 15px;
@@ -139,7 +149,8 @@
 
         <p class="list-name" id="listName">Shopping List</p>
         <p class="meta" id="listMeta"></p>
-        <p class="description">
+        <p class="code" id="joinCode"></p>
+        <p class="description" id="description">
             Open this shopping list in Shoply to view items, collaborate with others, and check off items as you shop.
         </p>
 
@@ -158,18 +169,57 @@
         const SUPABASE_URL = 'https://rtwzzerhgieyxsijemsd.supabase.co';
         const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ0d3p6ZXJoZ2lleXhzaWplbXNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA1MDAyOTgsImV4cCI6MjA3NjA3NjI5OH0.modgHtr0QcRd6TTm0-R4eqwynb_jvGYpz-pBmvO6OmA';
 
-        const pathParts = window.location.pathname.split('/');
-        const listId = pathParts[pathParts.length - 1] || pathParts[pathParts.length - 2];
-        const deepLink = `shoply://list/${listId}`;
+        const pathParts = window.location.pathname.split('/').filter(Boolean);
+        const listId = pathParts[pathParts.length - 1] || '';
+
+        // A share code from /join/<CODE> or /invite/<id>?code=<CODE>, upper
+        // case, letters and digits only (as the app reads it).
+        function normalizeCode(raw) {
+            const code = (raw || '').replace(/[\s\-]/g, '').toUpperCase();
+            return /^[A-Z0-9]{6}$/.test(code) ? code : null;
+        }
+        let joinCode = null;
+        try {
+            if (pathParts[0] === 'join') {
+                joinCode = normalizeCode(decodeURIComponent(pathParts[1] || ''));
+            } else if (pathParts[0] === 'invite' || pathParts[0] === 'list') {
+                joinCode = normalizeCode(new URLSearchParams(window.location.search).get('code'));
+            }
+        } catch (e) {
+            joinCode = null;
+        }
+
+        const deepLink = joinCode
+            ? `shoply://join/${joinCode}`
+            : `shoply://list/${encodeURIComponent(listId)}`;
 
         document.getElementById('openAppBtn').href = deepLink;
+
+        if (joinCode) {
+            const german = (navigator.language || '').toLowerCase().startsWith('de');
+            document.documentElement.lang = german ? 'de' : 'en';
+            document.getElementById('listName').textContent =
+                german ? 'Einladung zu einer Liste' : 'Invitation to a list';
+            document.getElementById('listMeta').textContent =
+                german ? 'Einladungscode' : 'Invite code';
+            const codeEl = document.getElementById('joinCode');
+            codeEl.textContent = joinCode;
+            codeEl.style.display = 'block';
+            document.getElementById('description').textContent = german
+                ? 'Öffne die Einladung in der App. Oder gib den Code unter Listen > Liste beitreten ein.'
+                : 'Open the invitation in the app. Or enter the code under Lists > Join a list.';
+            document.getElementById('openAppBtn').textContent =
+                german ? 'In der App öffnen' : 'Open in the app';
+        }
 
         // Update iOS Smart App Banner
         const metaTag = document.querySelector('meta[name="apple-itunes-app"]');
         if (metaTag) metaTag.content = `app-id=6743532834, app-argument=${deepLink}`;
 
-        // Fetch list details from Supabase
+        // Fetch list details from Supabase (not for a code: the page knows no
+        // list id then)
         async function fetchListDetails() {
+            if (joinCode || !/^[0-9a-fA-F-]{36}$/.test(listId)) return;
             try {
                 const res = await fetch(
                     `${SUPABASE_URL}/rest/v1/shopping_lists?id=eq.${listId}&select=name`,

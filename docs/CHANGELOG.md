@@ -2,6 +2,18 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-11-28: Listen teilen und beitreten (Fertig-Phase F2)
+
+- Teilen-Links `https://joinavo.app/join/<CODE>` öffnen „Liste beitreten“ statt Home (auch kleingeschriebene Codes,
+  `shoply://join/<CODE>`, alte `/invite/<id>?code=`-Links); wer schon Mitglied ist, landet direkt in der Liste.
+- `ListRepository.removeMember` (nur die Besitzerin, nie der Besitzer-Eintrag), Codes werden vor dem Beitreten
+  normalisiert, die Push „ist beigetreten“ öffnet die Liste.
+- Listen-Info: „Zuletzt geändert“ nur mit Einträgen, Entfernen mit Rückmeldung und Schutz gegen Doppeltipp,
+  Löschen/Verlassen erst, wenn der Besitzer bekannt ist.
+- Listen-Karte ohne Foto: helle Tönung der Listenfarbe mit Farbquadrat und Symbol statt rotem Block.
+- `web/`: AASA und nginx kennen `/join/*`, `list.html` zeigt den Code mit Anleitung. Migration für
+  `shopping_lists.order_index` liegt bereit (OWNER.md §2, nicht angewendet).
+
 ## 2026-11-28: F9 Konto löschen: Edge Function und SQL-Funktion (nicht deployt)
 
 - Neue Edge Function `delete-account` (JWT, Frische der Anmeldung, Apple-Identity-Token) und SQL-Funktion

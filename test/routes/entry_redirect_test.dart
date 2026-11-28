@@ -136,10 +136,15 @@ void main() {
       expect(link.joinCode, 'AB12CD');
       expect(
         PendingLink(
-          path: '/invite/l1?code=XY',
+          path: '/invite/l1?code=xy-12ab',
           savedAt: DateTime(2026),
         ).joinCode,
-        'XY',
+        'XY12AB',
+      );
+      expect(
+        PendingLink(path: '/invite/l1?code=XY', savedAt: DateTime(2026))
+            .joinCode,
+        isNull,
       );
       expect(
         PendingLink(path: '/invite/l1', savedAt: DateTime(2026)).joinCode,
