@@ -157,7 +157,7 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
       Supabase-Dashboard → Authentication → Users → „Add user“ → E-Mail und Passwort, „Auto Confirm User“ an; in der
       App meldet man sich damit über „Mit Passwort anmelden“ an. Zugangsdaten nur in App Store Connect eintragen.
 - [ ] Auf Mamas iPhone: App „TestFlight“ aus dem App Store laden, Einladung öffnen, „Avo“ installieren, anmelden.
-- Hinweis: Liste per Link teilen geht erst nach Paket F2 (Route `/join` fehlt), Konto löschen erst nach F9.
+- Hinweis: Liste per Link teilen geht erst nach Paket F2 (Route `/join` fehlt), Konto löschen erst nach F9 und den Schritten in §8.
 
 ## 7. Domain und Webseite
 
@@ -194,9 +194,41 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
 
 ## 8. Vor dem App Store (nach den ersten TestFlight-Tagen)
 
-- [ ] **Konto löschen:** Die App ruft die Edge Function `delete-account` auf, die es weder im Repo noch in Supabase gibt
-      (geprüft 27.11.2026). Apple verlangt Kontolöschung in der App (Richtlinie 5.1.1(v)). Paket F9 schreibt sie, du
-      deployst sie danach mit `supabase functions deploy delete-account --project-ref rtwzzerhgieyxsijemsd`.
+- [ ] **Konto löschen** (Paket F9, Code liegt im Repo, Apple-Pflicht nach Richtlinie 5.1.1(v)). Geht danach auch schon
+      für TestFlight. Der Reihe nach:
+      1. Vorher prüfen (nur lesen). Am 28.11.2026 schon gelaufen und in Ordnung; nur wiederholen, wenn du viel später
+         anwendest. Erwartet genau drei Zeilen: `recipe_collections_created_by_fkey`, `shopping_history_list_id_fkey`,
+         `shopping_items_added_by_fkey`:
+         ```sql
+         select conrelid::regclass, conname from pg_constraint
+         where contype = 'f' and confdeltype in ('a', 'r')
+           and confrelid in ('auth.users'::regclass, 'public.users'::regclass, 'public.shopping_lists'::regclass,
+                             'public.recipes'::regclass, 'public.shopping_history'::regclass);
+         ```
+         Dann Migration anwenden: Inhalt von `supabase/migrations/20261128000000_f9_delete_account.sql` im
+         Supabase-SQL-Editor einfügen und ausführen. Danach prüfen (nur lesen), erwartet `false` und `true`:
+         ```sql
+         select has_function_privilege('authenticated', 'public.delete_account(uuid)', 'execute') as authenticated_darf,
+                has_function_privilege('service_role', 'public.delete_account(uuid)', 'execute') as service_role_darf;
+         ```
+      2. Function deployen:
+         ```bash
+         supabase functions deploy delete-account --project-ref rtwzzerhgieyxsijemsd
+         ```
+      3. Optional, für Apple empfohlen: Apple verlangt seit 2022, dass Apps mit „Mit Apple anmelden“ beim Löschen den
+         Token widerrufen; ohne die Secrets kann die App-Prüfung das bemängeln. Löschen funktioniert trotzdem.
+         Apple Developer → Certificates, Identifiers & Profiles → Keys → neuer Key mit „Sign in with Apple“ für die
+         primäre App ID `com.dominik.shoply`. Die `.p8`-Datei lässt sich nur einmal laden; Key ID und Team ID notieren.
+         ```bash
+         supabase secrets set APPLE_TEAM_ID=<Team-ID> APPLE_KEY_ID=<Key-ID> APPLE_PRIVATE_KEY="$(cat AuthKey_<Key-ID>.p8)" --project-ref rtwzzerhgieyxsijemsd
+         ```
+         Dann die Function noch einmal deployen (Befehl aus Schritt 2). Ohne diese Secrets klappt das Löschen trotzdem; nur bleibt die Verknüpfung in den Apple-ID-Einstellungen der
+         Person stehen, bis sie sie dort entfernt.
+      4. Mit einem Wegwerf-Konto in der App testen (Profil → Konto → Konto löschen), nie mit deinem echten. Bei
+         Google und E-Mail fragt die App direkt vor dem Löschen noch einmal nach der Anmeldung. Erwartet:
+         Das Konto ist weg (Anmelden mit derselben Mail legt ein neues, leeres an), geteilte Listen des Kontos gehören
+         danach dem Mitglied, das zuerst beigetreten ist, Listen ohne weitere Mitglieder sind gelöscht. Schnellprüfung: Das Konto fehlt danach in Supabase →
+         Authentication → Users.
 - [ ] F10-Migration (Listen- und Profil-Rechte) nach Test auf einem Supabase-Branch anwenden.
 - [ ] Abo-Belege serverseitig prüfen (OPEN-ISSUES §2); heute kann sich ein Konto selbst auf Pro setzen.
 - [ ] App Store Connect → App → **App-Datenschutz** ausfüllen. Erste Frage „Daten erheben?“: Ja. Tracking: **Nein**.

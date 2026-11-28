@@ -498,16 +498,19 @@ Fehlt oder falsch:
 11. **Push**: Firebase/Google als Empfänger von Token und Benachrichtigungsinhalt fehlt.
 12. **Rechtsgrundlage Analytics**: „berechtigtes Interesse“; Analytics startet ohne Einwilligung (`analytics_service.dart:19`). Nach
     § 25 TDDDG rechtlich prüfen.
-13. **Löschen**: Erklärung verweist auf E-Mail und Kontoeinstellungen; die In-App-Löschung ist nicht beschrieben (und hängt an einer
-    fehlenden Function, s. 6).
+13. **Löschen**: Erklärung verweist auf E-Mail und Kontoeinstellungen; die In-App-Löschung ist nicht beschrieben. Sie löscht Konto, Profil, eigene Rezepte und
+    die eigenen Dateien (Profilfoto, Essensfotos, Rezeptbilder); geteilte Listen gehen an das zuerst beigetretene Mitglied, Artikel in fremden Listen bleiben ohne Namen.
+    In fremden Einkäufen bleibt der Name der Person als Text (Zahler-, Einkäufer-, Teilnehmername), die Verknüpfung zum
+    Konto fällt weg; Benachrichtigungen anderer, die sie nennen, werden gelöscht
+    (Function seit F9 im Repo, Deploy: OWNER.md §8).
 14. „Wir erheben keine Daten von Dritten“ widerspricht dem Abschnitt Social Login (Name/E-Mail von Apple/Google) und den Health-Lesewerten.
 
 ---
 
 ## 6. Nebenbefunde (außerhalb von Manifest und Labels, kurz)
 
-- App ruft Edge Function `delete-account` auf (`lib/presentation/screens/profile/account/account_backend_supabase.dart:196`), im Repo gibt
-  es sie nicht (`supabase/functions/` ohne `delete-account`; `docs/redesign/a8-stand.md:35`). Apple verlangt In-App-Kontolöschung.
+- App ruft Edge Function `delete-account` auf (`lib/presentation/screens/profile/account/account_backend_supabase.dart:196`), im Repo liegt
+  sie seit F9 (`supabase/functions/delete-account`), deployt ist sie noch nicht (OWNER.md §8). Apple verlangt In-App-Kontolöschung.
 - `debugPrint` mit der Google-E-Mail (`lib/data/services/supabase_service.dart:159`): widerspricht „nie Nutzerdaten loggen“.
 - Das Widget bekommt den Supabase-Access-Token über App-Group-UserDefaults (`ios/Runner/AppDelegate.swift:223-224`), nicht über den Schlüsselbund.
 - Profilbilder liegen öffentlich (`profile_picture_service.dart:30`, `getPublicUrl`), `docs/redesign/abschlussbericht-A.md:50` spricht von

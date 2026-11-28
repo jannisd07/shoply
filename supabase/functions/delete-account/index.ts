@@ -59,7 +59,12 @@ interface EdgeRuntimeGlobal {
 function background(task: Promise<void>): void {
   const guarded = task.catch(() => console.log("[delete-account] cleanup=failed"));
   const runtime = (globalThis as unknown as { EdgeRuntime?: EdgeRuntimeGlobal }).EdgeRuntime;
-  runtime?.waitUntil?.(guarded);
+  if (runtime?.waitUntil) {
+    runtime.waitUntil(guarded);
+  } else {
+    // Outside Supabase (local serve): the promise still runs, the isolate may just not wait for it.
+    console.log("[delete-account] cleanup=no_wait_until");
+  }
 }
 
 Deno.serve(createHandler({

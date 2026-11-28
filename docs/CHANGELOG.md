@@ -2,6 +2,15 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-11-28: F9 Konto löschen: Edge Function und SQL-Funktion (nicht deployt)
+
+- Neue Edge Function `delete-account` (JWT, Frische der Anmeldung, Apple-Identity-Token) und SQL-Funktion
+  `public.delete_account` löschen Konto, Daten und Auth-Nutzer in einer Transaktion; Storage-Dateien danach über die
+  API, Apple-Token-Widerruf optional. Geteilte Listen gehen an das zuerst beigetretene Mitglied, eigene Rezepte werden
+  gelöscht, Artikel in fremden Listen bleiben ohne Namen.
+- App: Apple-Identity-Token wird mitgeschickt, ein abgelehnter Nachweis (403) führt zu erneuter Bestätigung.
+- Migration und Deploy stehen aus: `docs/finish/OWNER.md` §8.
+
 ## 2026-11-27: Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall (Fertig-Phase F5)
 
 - Avo-Tab: Inhalt scrollt sichtbar unter Composer, Tab-Bar und Toolbar (Scroll-Kante folgt dem Gerät), angeheftetes

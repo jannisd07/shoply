@@ -300,11 +300,27 @@ lokalen Providern: `/history` (V4, Monatsrückblick), `/history/:tripId` (V5), `
 ## Backend (Supabase)
 
 - Tabellen siehe [CLAUDE.md](../CLAUDE.md) ("Supabase Schema"). RLS überall über `auth.uid()`.
-- Edge Functions in `supabase/functions/`: `send-push-notification`, `extract-shopping-list`, `expire-subscriptions`.
+- Edge Functions in `supabase/functions/`: `send-push-notification`, `extract-shopping-list`, `expire-subscriptions`, `delete-account` (siehe unten).
   Änderungen dort werden erst mit `supabase functions deploy <name>` live.
 - SQL-Migrationen liegen in `database/migrations/` (historisch) und `supabase/migrations/`. Sie werden von Hand im
   Supabase-SQL-Editor ausgeführt.
 - `upsert` auf `user_preferences` braucht `onConflict: 'user_id'`.
+
+### Konto löschen
+
+Die App bestätigt zuerst die Anmeldung (Apple: Identity Token mit Nonce, Google: erneute Anmeldung, E-Mail: Code,
+`account_backend_supabase.dart`) und ruft dann die Edge Function `delete-account` auf. Sie prüft das JWT und dass die
+Sitzung aus einer frischen Anmeldung stammt, höchstens 10 Minuten alt (bei Google und E-Mail aus dem `amr`-Eintrag im
+JWT; `supabase/functions/delete-account/handler.ts`, Apple-Prüfung in `apple.ts`). Danach löscht die SQL-Funktion
+`public.delete_account(uuid)` alles in einer Transaktion, auch den Auth-Nutzer
+(`supabase/migrations/20261128000000_f9_delete_account.sql`): eigene Listen mit weiteren Mitgliedern gehen an das
+Mitglied, das zuerst beigetreten ist, die übrigen werden gelöscht; Rezepte der Person werden gelöscht; Artikel in
+fremden Listen bleiben ohne ihren Namen. Einkäufe, die die Person erfasst hat, die aber jemand anderes bezahlt hat,
+gehen an den Zahler; offene Beträge, die andere der Person schulden, gelten als beglichen; Benachrichtigungen anderer,
+die die Person nennen, werden gelöscht. In fremden Einkäufen bleibt der Name der Person als Text stehen (Zahler-,
+Einkäufer- und Teilnehmername), nur die Verknüpfung zum Konto fällt weg. Die Function antwortet 200 gleich nach dem
+Datenbankschritt; Storage-Dateien (direktes Löschen in `storage.objects` ist gesperrt) und der Apple-Token-Widerruf
+(nur mit gesetzten Apple-Secrets) laufen danach im Hintergrund und ändern das Ergebnis nicht.
 
 ## Plattformen
 
