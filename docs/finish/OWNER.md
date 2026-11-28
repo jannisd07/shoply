@@ -96,7 +96,10 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
       „Shoply“, unter „App-Informationen“ umbenennen.
 - [ ] App → Abonnements: eine Gruppe mit `shoply_premium_monthly` (2,99 $/Monat) und `shoply_premium_yearly`
       (29,99 $/Jahr), je mit Einführungsangebot „14 Tage kostenlos“, Status „Bereit zur Einreichung“. In TestFlight
-      laufen Käufe über die Sandbox und kosten nichts.
+      laufen Käufe über die Sandbox und kosten nichts. **Seit F5 zeigt die Paywall eine Testphase nur noch, wenn
+      StoreKit dieses Gratis-Angebot meldet** (und Apple die Apple-ID dafür zulässt): fehlt das Einführungsangebot an
+      einem Abo, steht dort nur „Abonnieren“. Für Tests im Simulator gehört dasselbe Angebot in eine
+      StoreKit-Konfiguration (`ios/Runner/Configuration.storekit` ist gitignored und fehlt auf diesem Mac).
 - [ ] Nur falls das Archivieren mit einem Signierfehler abbricht: developer.apple.com → Identifiers →
       `com.dominik.shoply` braucht Push Notifications, Sign in with Apple, App Groups (`group.com.shoply.app`,
       `group.com.dominik.shoply`), HealthKit, Associated Domains; `com.dominik.shoply.ShoppingListWidget` braucht
