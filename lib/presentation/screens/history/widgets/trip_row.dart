@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,6 +14,7 @@ import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/history_view_provider.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
+import 'package:shoply/presentation/widgets/design/press_highlight.dart';
 import 'package:shoply/presentation/widgets/design/row_actions.dart';
 
 // D2-FuerDich `.row`: min 64, padding 10 × 16, gap 12, chevron 8 × 14.
@@ -19,6 +23,10 @@ const double _kPadV = 10; // D2
 const double _kGap = AvoSpacing.m; // D2 12
 const double _kSyncIcon = 10; // D2 sync mark behind the amount
 const double _kFailIcon = 15; // D2
+
+/// The amount column moves under the text once it is wider than this share
+/// of the text area (large text, 320 pt).
+const double _kTrailingShare = 0.45;
 
 /// Which [TripRow] (verlauf-kosten.md V4, V11).
 enum TripRowVariant {
@@ -166,6 +174,8 @@ class TripRow extends ConsumerWidget {
       AvoTextStyle.subhead,
       color: colors.secondaryLabel,
     );
+    // A row that can be sent again says so in words, not only to VoiceOver.
+    final retryLine = failed && onRetry != null;
     final texts = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -174,18 +184,26 @@ class TripRow extends ConsumerWidget {
         Text(sub, style: secondary),
         if (debtText != null)
           Text(debtText, style: context.text(AvoTextStyle.subhead)),
+        if (retryLine)
+          Text(
+            context.tr('hist_row_retry'),
+            style: context.text(
+              AvoTextStyle.subhead,
+              color: colors.destructive,
+            ),
+          ),
       ],
     );
-    Widget trailingFor(bool below) => Column(
-      crossAxisAlignment: below ? CrossAxisAlignment.start : CrossAxisAlignment.end,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (failed) ...[
-          AvoIcon(
-            AvoIcons.exclamationmarkCircle,
-            size: _kFailIcon,
-            color: colors.destructive,
-          ),
+    // The lines at the end, top to bottom: [TripRowLayout] aligns them to
+    // the end beside the text and to the start below it.
+    final lines = <Widget>[
+      if (failed) ...[
+        AvoIcon(
+          AvoIcons.exclamationmarkCircle,
+          size: _kFailIcon,
+          color: colors.destructive,
+        ),
+        if (!retryLine)
           Text(
             context.tr('common_not_saved'),
             style: context.text(
@@ -193,37 +211,35 @@ class TripRow extends ConsumerWidget {
               color: colors.destructive,
             ),
           ),
-        ] else if (amount != null || sending)
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (amount != null)
-                Text(
-                  amount,
-                  style: context.text(AvoTextStyle.headline, tabular: true),
-                ),
-              if (sending) ...[
-                const SizedBox(width: AvoSpacing.xs),
-                AvoIcon(
-                  AvoIcons.sync,
-                  size: _kSyncIcon,
-                  color: colors.secondaryLabel,
-                ),
-              ],
+      ] else if (amount != null || sending)
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (amount != null)
+              Text(
+                amount,
+                style: context.text(AvoTextStyle.headline, tabular: true),
+              ),
+            if (sending) ...[
+              const SizedBox(width: AvoSpacing.xs),
+              AvoIcon(
+                AvoIcons.sync,
+                size: _kSyncIcon,
+                color: colors.secondaryLabel,
+              ),
             ],
+          ],
+        ),
+      if (savingsText != null && !failed)
+        Text(
+          savingsText,
+          style: context.text(
+            AvoTextStyle.footnote,
+            color: colors.tint,
+            weight: FontWeight.w600,
           ),
-        if (savingsText != null && !failed)
-          Text(
-            savingsText,
-            style: context.text(
-              AvoTextStyle.footnote,
-              color: colors.tint,
-              weight: FontWeight.w600,
-            ),
-          ),
-      ],
-    );
-    final hasTrailing = failed || amount != null || sending || savingsText != null;
+        ),
+    ];
 
     final body = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: _kRowMin),
@@ -239,48 +255,13 @@ class TripRow extends ConsumerWidget {
               StoreBadge(chainId: trip.storeChainId),
               const SizedBox(width: _kGap),
             ],
+            // One layout pass places the amount; no text is measured in
+            // build.
             Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  // The amount moves under the text when it would take
-                  // more than 45 % of the row (measured; large text, 320 pt).
-                  final style = context.text(AvoTextStyle.headline, tabular: true);
-                  final wide = [?amount, ?savingsText].any((t) {
-                    final painter = TextPainter(
-                      text: TextSpan(text: t, style: style),
-                      textDirection: Directionality.of(context),
-                      textScaler: MediaQuery.textScalerOf(context),
-                      maxLines: 1,
-                    )..layout();
-                    final w = painter.width;
-                    painter.dispose();
-                    return w > constraints.maxWidth * 0.45;
-                  });
-                  final below = stacked || wide;
-                  if (below) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        texts,
-                        if (hasTrailing) ...[
-                          const SizedBox(height: AvoSpacing.xxs),
-                          trailingFor(true),
-                        ],
-                      ],
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: texts),
-                      if (hasTrailing) ...[
-                        const SizedBox(width: AvoSpacing.s),
-                        trailingFor(false),
-                      ],
-                    ],
-                  );
-                },
+              child: TripRowLayout(
+                stacked: stacked,
+                lines: lines,
+                child: texts,
               ),
             ),
             const SizedBox(width: AvoSpacing.s),
@@ -303,12 +284,13 @@ class TripRow extends ConsumerWidget {
       trailingActions: swipeActions,
       menuItems: menuItems,
     );
+    // The pressed fill sits inside the swipe, so it runs edge to edge and
+    // moves with the row.
     final row = RowActions(
       exposeSemantics: false,
       trailingActions: swipeActions,
       menuItems: menuItems,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: PressHighlight(
         onTap: tap,
         child: ExcludeSemantics(child: body),
       ),
@@ -347,4 +329,210 @@ String debtLine(BuildContext context, TripDebt debt, {bool spoken = false}) {
     debt.owedToMe ? 'hist_trip_owes_you' : 'hist_trip_you_owe',
     params: {'name': name, 'amount': amount},
   );
+}
+
+/// The text column of a [TripRow] with its [lines] at the end (amount,
+/// "ca. … gespart", the sync or error mark): beside the text, top aligned
+/// and each line flush with the end, while the widest line takes at most
+/// 45 % of the width; otherwise, and always when [stacked], below the text
+/// and flush with the start. It decides from the laid-out lines, so no
+/// build ever measures text.
+class TripRowLayout extends MultiChildRenderObjectWidget {
+  TripRowLayout({
+    super.key,
+    required Widget child,
+    List<Widget> lines = const [],
+    this.stacked = false,
+  }) : super(children: [child, ...lines]);
+
+  /// Always put the lines below (accessibility text sizes).
+  final bool stacked;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderTripRowLayout(
+    stacked: stacked,
+    textDirection: Directionality.of(context),
+  );
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderTripRowLayout)
+      ..stacked = stacked
+      ..textDirection = Directionality.of(context);
+  }
+}
+
+class _TripRowParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderTripRowLayout extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _TripRowParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _TripRowParentData> {
+  _RenderTripRowLayout({
+    required bool stacked,
+    required TextDirection textDirection,
+  }) : _stacked = stacked,
+       _textDirection = textDirection;
+
+  // The gaps of the former Row and Column: 8 beside the text, 2 below it.
+  static const double _gap = AvoSpacing.s;
+  static const double _runGap = AvoSpacing.xxs;
+
+  bool _stacked;
+  set stacked(bool value) {
+    if (value == _stacked) return;
+    _stacked = value;
+    markNeedsLayout();
+  }
+
+  TextDirection _textDirection;
+  set textDirection(TextDirection value) {
+    if (value == _textDirection) return;
+    _textDirection = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _TripRowParentData) {
+      child.parentData = _TripRowParentData();
+    }
+  }
+
+  List<RenderBox> get _lines {
+    final out = <RenderBox>[];
+    var child = firstChild == null ? null : childAfter(firstChild!);
+    while (child != null) {
+      out.add(child);
+      child = childAfter(child);
+    }
+    return out;
+  }
+
+  bool _beside(double width, double linesWidth) =>
+      !_stacked && linesWidth <= width * _kTrailingShare;
+
+  /// The size and, in child order, the offset of every child.
+  ({Size size, List<Offset> offsets}) _place(
+    BoxConstraints constraints,
+    ChildLayouter layoutChild,
+  ) {
+    final main = firstChild;
+    if (main == null) return (size: constraints.smallest, offsets: const []);
+    final width = constraints.maxWidth.isFinite
+        ? constraints.maxWidth
+        : computeMaxIntrinsicWidth(double.infinity);
+    final rtl = _textDirection == TextDirection.rtl;
+    final lineSizes = [
+      for (final line in _lines)
+        layoutChild(line, BoxConstraints(maxWidth: width)),
+    ];
+    final linesWidth = lineSizes.fold<double>(
+      0,
+      (a, s) => math.max(a, s.width),
+    );
+    final linesHeight = lineSizes.fold<double>(0, (a, s) => a + s.height);
+    final offsets = <Offset>[];
+    if (lineSizes.isEmpty || _beside(width, linesWidth)) {
+      final gap = lineSizes.isEmpty ? 0.0 : _gap + linesWidth;
+      final s = layoutChild(
+        main,
+        BoxConstraints(maxWidth: math.max(0, width - gap)),
+      );
+      final size = constraints.constrain(
+        Size(width, math.max(s.height, linesHeight)),
+      );
+      offsets.add(Offset(rtl ? size.width - s.width : 0, 0));
+      var y = 0.0;
+      for (final l in lineSizes) {
+        offsets.add(Offset(rtl ? 0 : size.width - l.width, y));
+        y += l.height;
+      }
+      return (size: size, offsets: offsets);
+    }
+    final s = layoutChild(main, BoxConstraints(maxWidth: width));
+    final size = constraints.constrain(
+      Size(width, s.height + _runGap + linesHeight),
+    );
+    offsets.add(Offset(rtl ? size.width - s.width : 0, 0));
+    var y = s.height + _runGap;
+    for (final l in lineSizes) {
+      offsets.add(Offset(rtl ? size.width - l.width : 0, y));
+      y += l.height;
+    }
+    return (size: size, offsets: offsets);
+  }
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) =>
+      _place(constraints, ChildLayoutHelper.dryLayoutChild).size;
+
+  @override
+  void performLayout() {
+    final placed = _place(constraints, ChildLayoutHelper.layoutChild);
+    size = placed.size;
+    var child = firstChild;
+    var i = 0;
+    while (child != null && i < placed.offsets.length) {
+      (child.parentData! as _TripRowParentData).offset = placed.offsets[i];
+      child = childAfter(child);
+      i++;
+    }
+  }
+
+  double _linesMaxWidth() => _lines.fold<double>(
+    0,
+    (a, l) => math.max(a, l.getMaxIntrinsicWidth(double.infinity)),
+  );
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    var w = firstChild?.getMinIntrinsicWidth(height) ?? 0;
+    for (final l in _lines) {
+      w = math.max(w, l.getMinIntrinsicWidth(height));
+    }
+    return w;
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    final main = firstChild?.getMaxIntrinsicWidth(height) ?? 0;
+    final lines = _linesMaxWidth();
+    if (lines == 0) return main;
+    // Stacked, the lines sit below the text: the wider of the two.
+    return _stacked ? math.max(main, lines) : main + _gap + lines;
+  }
+
+  double _intrinsicHeight(
+    double width,
+    double Function(RenderBox box, double width) height,
+  ) {
+    final main = firstChild;
+    if (main == null) return 0;
+    final lines = _lines;
+    if (lines.isEmpty) return height(main, width);
+    final lw = math.min(_linesMaxWidth(), width);
+    if (_beside(width, lw)) {
+      final lh = lines.fold<double>(0, (a, l) => a + height(l, lw));
+      return math.max(height(main, math.max(0, width - _gap - lw)), lh);
+    }
+    final lh = lines.fold<double>(0, (a, l) => a + height(l, width));
+    return height(main, width) + _runGap + lh;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      _intrinsicHeight(width, (box, w) => box.getMinIntrinsicHeight(w));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      _intrinsicHeight(width, (box, w) => box.getMaxIntrinsicHeight(w));
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }

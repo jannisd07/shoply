@@ -61,15 +61,12 @@ void main() {
       expect(find.text('November, bisher'), findsOneWidget);
       // Only typed amounts count: 42,80 + 23,10.
       expect(find.text('NOVEMBER'), findsOneWidget);
-      expect(find.text('OKTOBER'), findsOneWidget);
       expect(find.text('Lidl'), findsOneWidget);
       expect(find.text('42,80\u00a0€'), findsOneWidget);
       expect(
         find.text('Wocheneinkauf · Heute, 10:00 · 3 Artikel'),
         findsOneWidget,
       );
-      // Someone else's trip says who.
-      expect(find.textContaining('von Lena'), findsOneWidget);
       // No savings anywhere with offers hidden.
       expect(find.textContaining('gespart'), findsNothing);
       expect(
@@ -80,6 +77,16 @@ void main() {
         find.bySemanticsLabel(RegExp(r'Lidl, Wocheneinkauf, Heute, 10:00, 3 Artikel, 42,80 Euro')),
         findsOneWidget,
       );
+      // The months are built as they scroll in (audit-ios P1-4): October is
+      // its own section further down.
+      await tester.scrollUntilVisible(
+        find.text('OKTOBER'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('OKTOBER'), findsOneWidget);
+      // Someone else's trip says who.
+      expect(find.textContaining('von Lena'), findsOneWidget);
       handle.dispose();
     });
 

@@ -58,21 +58,38 @@ bool isOwnTrip(WidgetRef ref, ShoppingHistory trip) {
 /// The name for item comparisons ("Milch" = "milch ").
 String _key(String name) => name.trim().toLowerCase();
 
+/// [name] as [openItemNames] holds it.
+String itemNameKey(String name) => _key(name);
+
+/// The comparison names of the items open (not checked) on a list.
+Set<String> openItemNames(List<ShoppingItemModel> open) => {
+  for (final i in open)
+    if (!i.isChecked) _key(i.name),
+};
+
 /// Items of [trip] that are not open on the list [open] already.
 List<ShoppingHistoryItem> itemsToReadd(
   ShoppingHistory trip,
   List<ShoppingItemModel> open,
+) => itemsToReaddOf(trip, openItemNames(open));
+
+/// Items of [trip] whose name is not in [openNames] ([openItemNames]), each
+/// name once.
+List<ShoppingHistoryItem> itemsToReaddOf(
+  ShoppingHistory trip,
+  Set<String> openNames,
 ) {
-  final there = {
-    for (final i in open)
-      if (!i.isChecked) _key(i.name),
-  };
   final seen = <String>{};
   return [
     for (final item in trip.items)
-      if (!there.contains(_key(item.name)) && seen.add(_key(item.name))) item,
+      if (!openNames.contains(_key(item.name)) && seen.add(_key(item.name)))
+        item,
   ];
 }
+
+/// Whether the item named [name] is open on a list with [openNames].
+bool isOpenOn(Set<String> openNames, String name) =>
+    openNames.contains(_key(name));
 
 /// "Alle wieder auf die Liste" (V5): adds what is not already open on
 /// [listId] with its quantity and without old prices, then "9 Artikel auf
@@ -93,7 +110,14 @@ Future<void> readdTrip(
       ref.read(itemsNotifierProvider(listId)).valueOrNull ??
       const <ShoppingItemModel>[];
   final items = only ?? itemsToReadd(trip, open);
-  if (items.isEmpty) return;
+  if (items.isEmpty) {
+    // The menu closed: say why nothing changed.
+    AvoToast.show(
+      context,
+      message: context.tr('hist_readd_all_open', params: {'list': listName}),
+    );
+    return;
+  }
   final repo = ref.read(itemRepositoryProvider);
   try {
     final result = await repo.addItemsSkippingOpen(listId, [
@@ -143,9 +167,23 @@ Future<void> readdTrip(
     debugPrint('❌ [HISTORY] Re-add failed: ${e.runtimeType}');
     unawaited(AvoHaptics.error());
     if (context.mounted) {
-      AvoToast.show(context, message: context.tr('common_not_saved'));
+      AvoToast.show(context, message: context.tr('hist_readd_failed'));
     }
   }
+}
+
+/// Reads the split of [trip] ahead of a delete, which must name an older
+/// settled split (W11 M1), and keeps it while the subscription is open.
+/// Called when a swipe or a long press on a row starts (never on a plain
+/// touch or a scroll), so the question after it needs no network. Null for
+/// trips that cannot be deleted (someone else's) or have no split yet (not
+/// saved).
+ProviderSubscription<Object?>? keepTripSplitsWarm(
+  WidgetRef ref,
+  ShoppingHistory trip,
+) {
+  if (isLocalTripId(trip.id) || !isOwnTrip(ref, trip)) return null;
+  return ref.listenManual(tripSplitsProvider(trip.id), (_, _) {});
 }
 
 /// V13 "Einkauf vom 7. Nov. löschen?" with the text for the case, then the
@@ -162,7 +200,13 @@ Future<bool> confirmAndDeleteTrip(
   // The row only knows open (and lately settled) shares; an older settled
   // split must still be named in the question (W11 M1).
   var split = hasSplit;
-  if (!split && !isLocalTripId(trip.id)) {
+  // Usually read already: the row read it when the swipe or long press
+  // started ([keepTripSplitsWarm]), V5 shows it. Then it asks at once.
+  final known = split || isLocalTripId(trip.id)
+      ? null
+      : ref.read(tripSplitsProvider(trip.id)).valueOrNull;
+  if (known != null) split = known.isNotEmpty;
+  if (!split && known == null && !isLocalTripId(trip.id)) {
     // Keep the auto-dispose provider alive while it reads.
     final keep = ref.listenManual(tripSplitsProvider(trip.id), (_, _) {});
     try {

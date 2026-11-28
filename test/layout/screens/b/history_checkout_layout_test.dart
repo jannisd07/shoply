@@ -10,10 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:shoply/presentation/screens/history/checkout/checkout_data.dart';
 import 'package:shoply/presentation/screens/history/checkout/checkout_screen.dart';
-import 'package:shoply/presentation/screens/history/trip_amount_screen.dart'
-    show AmountCheckNote, TripTotalGroup;
 import 'package:shoply/presentation/screens/history/widgets/savings_line.dart';
 import 'package:shoply/presentation/screens/history/widgets/store_choice_chips.dart';
+import 'package:shoply/presentation/screens/history/widgets/trip_total_group.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart' show SplitMember;
 import 'package:shoply/presentation/widgets/design/amount_field.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';

@@ -19,6 +19,7 @@ const Map<String, String> historyEn = {
   'hist_checkout_source_list': "This list's store",
   'hist_checkout_source_learned': 'Same as last time',
   'hist_checkout_source_location': 'Found from your location',
+  'hist_checkout_resuming': "An earlier trip on this list isn't saved yet. Saving completes it.",
   'hist_checkout_location_hint':
       'With your location, {app} can tell which store you\'re in.',
   'hist_checkout_location_use': 'Use location',
@@ -37,6 +38,12 @@ const Map<String, String> historyEn = {
   'hist_savings_sentence':
       'About {amount} saved through offers, according to the retailer',
   'hist_checkout_save': 'Save trip',
+  // V1 and V7: what saving does, a failed save, adding a name.
+  'hist_b2_save_failed': 'Not saved yet. The trip is in your history and will be sent again automatically. Your items stay checked until then.',
+  'hist_b2_checkout_what_happens': 'The checked items leave the list and go to your history.',
+  'hist_b2_checkout_what_happens_one': 'The checked item leaves the list and goes to your history.',
+  'hist_b2_saving': 'Saving',
+  'hist_b2_split_add_confirm': 'Add',
   'hist_checkout_empty_title': 'Nothing in the cart yet.',
   'hist_checkout_empty_body':
       'Check off what goes into your cart. Only then does a trip go into your history.',
@@ -66,7 +73,7 @@ const Map<String, String> historyEn = {
   'hist_split_undo_failed': "Couldn't undo the split.",
   'hist_location_title': 'Find your store by location?',
   'hist_location_body':
-      '{app} checks your location once when you finish shopping and looks up nearby stores on OpenStreetMap. You can turn this off in Settings.',
+      '{app} checks your location once when you finish shopping to find stores nearby (through OpenStreetMap). You can turn this off in Settings.',
   'hist_location_continue': 'Continue',
   // B8b (W11): Verlauf, Einkauf-Detail, Betrag, Kosten teilen, Offene
   // Beträge, Home (V4–V13). Plural texts are split into `_one` and the
@@ -102,7 +109,7 @@ const Map<String, String> historyEn = {
   'hist_weekday_7': 'Sundays',
   'hist_chart_first': "From your second month on, you'll see your history here.",
   'hist_tip_amount': 'Tip: Enter the amount when you finish shopping to see your spending here.',
-  'hist_list_end': 'No older trips.',
+  'hist_list_end': "That's all of your trips.",
   'hist_items': '{n} items',
   'hist_items_one': '1 item',
   'hist_trip_by': 'by {name}',
@@ -150,6 +157,7 @@ const Map<String, String> historyEn = {
   'hist_readd_all_open': 'Everything is already on {list}.',
   'hist_readd_done': '{n} items added to {list}',
   'hist_readd_done_one': '1 item added to {list}',
+  'hist_readd_failed': "Couldn't add to the list.",
   'hist_item_readd': 'Add to list',
   'hist_item_readd_to': 'Add to {list}',
   'hist_item_readd_done': '{name} added to {list}',
@@ -175,6 +183,7 @@ const Map<String, String> historyEn = {
   'hist_split_reopened_toast': '{name}: open again',
   'hist_split_load_failed': "Couldn't load the split.",
   'hist_row_not_saved': 'Not saved.',
+  'hist_row_retry': 'Not saved. Tap to try again.',
   'hist_remind': 'Remind',
   'hist_remind_text': 'Quick reminder: {amount} for our “{list}” shop at {store} on {date}. Thanks.',
   'hist_remind_text_no_store': 'Quick reminder: {amount} for our “{list}” shop on {date}. Thanks.',
@@ -282,6 +291,7 @@ const Map<String, String> historyDe = {
   'hist_checkout_source_list': 'Markt dieser Liste',
   'hist_checkout_source_learned': 'Wie beim letzten Mal',
   'hist_checkout_source_location': 'Erkannt über deinen Standort',
+  'hist_checkout_resuming': 'Ein früherer Einkauf dieser Liste ist noch nicht gespeichert. Speichern schließt ihn ab.',
   'hist_checkout_location_hint':
       'Mit deinem Standort erkennt {app} den Markt selbst.',
   'hist_checkout_location_use': 'Standort verwenden',
@@ -301,6 +311,12 @@ const Map<String, String> historyDe = {
       'Mit {a}, {b} und {n} weiteren. Danach legst du die Anteile fest.',
   'hist_savings_sentence': 'Ca. {amount} durch Angebote gespart, laut Händler',
   'hist_checkout_save': 'Einkauf speichern',
+  // V1 und V7: was das Speichern tut, Fehler beim Speichern, Name hinzufügen.
+  'hist_b2_save_failed': 'Noch nicht gespeichert. Der Einkauf steht im Verlauf und wird automatisch noch einmal gesendet. Bis dahin bleiben deine Artikel abgehakt.',
+  'hist_b2_checkout_what_happens': 'Die abgehakten Artikel verschwinden von der Liste und stehen danach im Verlauf.',
+  'hist_b2_checkout_what_happens_one': 'Der abgehakte Artikel verschwindet von der Liste und steht danach im Verlauf.',
+  'hist_b2_saving': 'Wird gespeichert',
+  'hist_b2_split_add_confirm': 'Hinzufügen',
   'hist_checkout_empty_title': 'Noch nichts im Wagen.',
   'hist_checkout_empty_body':
       'Hake ab, was du in den Wagen legst. Erst dann kommt ein Einkauf in deinen Verlauf.',
@@ -330,7 +346,7 @@ const Map<String, String> historyDe = {
   'hist_split_undo_failed': 'Widerrufen hat nicht geklappt.',
   'hist_location_title': 'Markt per Standort erkennen?',
   'hist_location_body':
-      '{app} fragt beim Abschluss einmal deinen Standort ab und sucht Märkte in der Nähe über OpenStreetMap. Ausschalten kannst du das in den Einstellungen.',
+      '{app} fragt beim Abschluss einmal deinen Standort ab, um Märkte in deiner Nähe zu finden (über OpenStreetMap). Das kannst du in den Einstellungen ausschalten.',
   'hist_location_continue': 'Weiter',
   // B8b (W11), siehe oben.
   'hist_title': 'Verlauf',
@@ -364,7 +380,7 @@ const Map<String, String> historyDe = {
   'hist_weekday_7': 'sonntags',
   'hist_chart_first': 'Ab dem zweiten Monat siehst du hier deinen Verlauf.',
   'hist_tip_amount': 'Tipp: Gib beim Abschluss den Betrag ein, dann siehst du hier deine Ausgaben.',
-  'hist_list_end': 'Ältere Einkäufe gibt es nicht.',
+  'hist_list_end': 'Das sind alle deine Einkäufe.',
   'hist_items': '{n} Artikel',
   'hist_items_one': '1 Artikel',
   'hist_trip_by': 'von {name}',
@@ -412,6 +428,7 @@ const Map<String, String> historyDe = {
   'hist_readd_all_open': 'Alles steht schon auf {list}.',
   'hist_readd_done': '{n} Artikel auf {list}',
   'hist_readd_done_one': '1 Artikel auf {list}',
+  'hist_readd_failed': 'Konnte nicht auf die Liste gesetzt werden.',
   'hist_item_readd': 'Auf die Liste',
   'hist_item_readd_to': 'Auf {list}',
   'hist_item_readd_done': '{name} auf {list}',
@@ -437,6 +454,7 @@ const Map<String, String> historyDe = {
   'hist_split_reopened_toast': '{name}: wieder offen',
   'hist_split_load_failed': 'Die Aufteilung konnte nicht geladen werden.',
   'hist_row_not_saved': 'Nicht gespeichert.',
+  'hist_row_retry': 'Nicht gespeichert. Zum Wiederholen tippen.',
   'hist_remind': 'Erinnern',
   'hist_remind_text': 'Kleine Erinnerung: {amount} für unseren Einkauf „{list}“ bei {store} am {date}. Danke.',
   'hist_remind_text_no_store': 'Kleine Erinnerung: {amount} für unseren Einkauf „{list}“ am {date}. Danke.',
@@ -450,7 +468,7 @@ const Map<String, String> historyDe = {
   'hist_amount_save': 'Betrag speichern',
   'hist_trip_context': '{list} · {store} · {date}',
   'hist_amount_split_note': 'Die Anteile werden neu berechnet. Wer schon bezahlt hat und einen neuen Anteil bekommt, gilt wieder als offen.',
-  'hist_amount_split_custom_note': 'Die Aufteilung ist individuell. Prüf die Anteile danach unter Kosten teilen.',
+  'hist_amount_split_custom_note': 'Die Aufteilung ist individuell. Prüfe die Anteile danach unter Kosten teilen.',
   'hist_amount_clear_note': 'Ohne Betrag zählt dieser Einkauf nicht zu deinen Ausgaben.',
   'hist_amount_saved': 'Betrag gespeichert',
   'hist_amount_save_failed': 'Betrag nicht gespeichert',

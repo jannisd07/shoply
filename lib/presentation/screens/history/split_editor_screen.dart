@@ -14,15 +14,18 @@ import 'package:shoply/data/services/trip_split_math.dart';
 import 'package:shoply/presentation/screens/history/history_actions.dart'
     show leaveGoneTrip, tripLookupProvider;
 import 'package:shoply/presentation/screens/history/trip_amount_screen.dart'
-    show TripTotalGroup, tripContextLine;
+    show tripContextLine;
+import 'package:shoply/presentation/screens/history/widgets/trip_total_group.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/expense_split_provider.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart';
 import 'package:shoply/presentation/widgets/design/amount_field.dart';
+import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avatar.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/full_screen_editor.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
+import 'package:shoply/presentation/widgets/design/press_highlight.dart';
 import 'package:shoply/presentation/widgets/design/row_actions.dart';
 import 'package:shoply/presentation/widgets/design/segmented_control.dart';
 import 'package:shoply/presentation/widgets/design/select_circle.dart';
@@ -404,7 +407,7 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
         _gone = true;
         leaveGoneTrip(context);
       }
-      return FullScreenEditor(title: title, child: const SkeletonSection(rows: 3, withImage: false));
+      return FullScreenEditor(title: title, leading: EditorLeading.back, child: const SkeletonSection(rows: 3, withImage: false));
     }
     final splitsAsync = ref.watch(tripSplitsProvider(trip.id));
     final members = trip.listId == null
@@ -413,7 +416,7 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
     if (_people == null) {
       final splits = splitsAsync.valueOrNull;
       if (splits == null && splitsAsync.isLoading) {
-        return FullScreenEditor(title: title, child: const SkeletonSection(rows: 3, withImage: false));
+        return FullScreenEditor(title: title, leading: EditorLeading.back, child: const SkeletonSection(rows: 3, withImage: false));
       }
       if (splits != null && splits.isNotEmpty) {
         _init(trip, splits, members);
@@ -421,7 +424,7 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
         _membersFailed = members.isEmpty && trip.listId != null;
         _init(trip, splits ?? const [], members);
       } else {
-        return FullScreenEditor(title: title, child: const SkeletonSection(rows: 3, withImage: false));
+        return FullScreenEditor(title: title, leading: EditorLeading.back, child: const SkeletonSection(rows: 3, withImage: false));
       }
     }
     final people = _people!;
@@ -460,20 +463,31 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Semantics(
-                label: context.tr('hist_split_add_person'),
-                textField: true,
-                child: CupertinoTextField(
-                  controller: _name,
-                  focusNode: _nameFocus,
-                  autofocus: true,
-                  placeholder: context.tr('hist_split_name_placeholder'),
-                  textCapitalization: TextCapitalization.words,
-                  style: context.text(AvoTextStyle.body),
-                  placeholderStyle: context.text(AvoTextStyle.body, color: colors.placeholder),
-                  decoration: null,
-                  padding: const EdgeInsets.symmetric(vertical: AvoSpacing.m - AvoSpacing.xxs),
-                  onSubmitted: (_) => _addName(),
+              _NameEntry(
+                field: Semantics(
+                  label: context.tr('hist_split_add_person'),
+                  textField: true,
+                  child: CupertinoTextField(
+                    controller: _name,
+                    focusNode: _nameFocus,
+                    autofocus: true,
+                    placeholder: context.tr('hist_split_name_placeholder'),
+                    textCapitalization: TextCapitalization.words,
+                    style: context.text(AvoTextStyle.body),
+                    placeholderStyle: context.text(AvoTextStyle.body, color: colors.placeholder),
+                    decoration: null,
+                    padding: const EdgeInsets.symmetric(vertical: AvoSpacing.m - AvoSpacing.xxs),
+                    onSubmitted: (_) => _addName(),
+                  ),
+                ),
+                // A visible way to take the name, not only the Return key;
+                // off while the field is empty.
+                add: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _name,
+                  builder: (context, value, _) => AppButton.plain(
+                    label: context.tr('hist_b2_split_add_confirm'),
+                    onPressed: value.text.trim().isEmpty ? null : _addName,
+                  ),
                 ),
               ),
               if (_nameTaken != null)
@@ -503,9 +517,9 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
         Semantics(
           button: true,
           label: context.tr('hist_split_add_person'),
+          onTap: () => setState(() => _adding = true),
           excludeSemantics: true,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          child: PressHighlight(
             onTap: () => setState(() => _adding = true),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
@@ -532,6 +546,8 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
     final payer = _payerPerson;
     return FullScreenEditor(
       title: title,
+      // Pushed from the right (CupertinoPage): back, not a cover's X.
+      leading: EditorLeading.back,
       dirty: _dirty,
       doneLabel: context.tr('hist_split_save'),
       doneEnabled: shares != null,
@@ -556,6 +572,7 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
                 MenuValueRow(
                   title: context.tr('hist_split_paid_by'),
                   value: _display(payer),
+                  semanticHint: context.tr('hist_opens_menu'),
                   items: [
                     for (var i = 0; i < people.length; i++)
                       AvoMenuItem(
@@ -857,10 +874,7 @@ class _ParticipantRow extends StatelessWidget {
       onTap: onToggle,
       customSemanticsActions: actions.isEmpty ? null : actions,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onToggle,
-        child: Row(
+      child: Row(
           children: [
             SelectCircle(selected: selected, onChanged: (_) => onToggle(), semanticLabel: name),
             if (!stacked) ...[
@@ -884,7 +898,6 @@ class _ParticipantRow extends StatelessWidget {
             ),
           ],
         ),
-      ),
     );
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: _kRowMin),
@@ -905,10 +918,39 @@ class _ParticipantRow extends StatelessWidget {
       ),
     );
     // Name-only people swipe "Entfernen"; the row reads it as its own action.
+    // A tap anywhere on the row toggles it, with the iOS pressed fill (the
+    // circle and the share field keep their own taps).
     return RowActions(
       exposeSemantics: false,
       trailingActions: remove,
-      child: row,
+      child: PressHighlight(onTap: onToggle, child: row),
+    );
+  }
+}
+
+/// The name field of "Person hinzufügen" with its "Hinzufügen" button:
+/// side by side, the button under the field from AX1 on.
+class _NameEntry extends StatelessWidget {
+  const _NameEntry({required this.field, required this.add});
+
+  final Widget field;
+  final Widget add;
+
+  @override
+  Widget build(BuildContext context) {
+    if (context.isAccessibilityText) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [field, add],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: field),
+        const SizedBox(width: AvoSpacing.s),
+        add,
+      ],
     );
   }
 }

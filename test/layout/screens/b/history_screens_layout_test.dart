@@ -133,6 +133,20 @@ void main() {
     afterPump: _shows('WER TEILT'),
   );
   layoutMatrix(
+    'V7 Kosten teilen, Name eingeben mit "Hinzufügen"',
+    (context) => _de(const SplitEditorScreen(tripId: 't1'), full),
+    afterPump: (tester) async {
+      final add = find.text('Person hinzufügen');
+      await tester.ensureVisible(add);
+      await tester.pump();
+      await tester.tap(add);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.enterText(find.byType(EditableText).last, 'Magdalena-Sophie Müller');
+      await tester.pump();
+      expect(find.textContaining('Hinzufügen', skipOffstage: false), findsWidgets);
+    },
+  );
+  layoutMatrix(
     'V8 Offene Beträge',
     (context) => _de(const OpenBalancesScreen(), full),
     

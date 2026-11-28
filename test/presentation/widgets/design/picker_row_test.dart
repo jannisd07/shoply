@@ -196,6 +196,45 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('a menu row reads an optional hint after its value', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await _pump(
+      tester,
+      InsetSection(
+        children: [
+          MenuValueRow(
+            title: 'Bezahlt von',
+            value: 'Du',
+            semanticHint: 'Öffnet ein Menü.',
+            items: [AvoMenuItem(label: 'Du', checked: true, onSelected: () {})],
+          ),
+          MenuValueRow(
+            title: 'Liste',
+            value: 'Einkauf',
+            items: [AvoMenuItem(label: 'Einkauf', onSelected: () {})],
+          ),
+        ],
+      ),
+    );
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Bezahlt von')),
+      isSemantics(
+        label: 'Bezahlt von',
+        value: 'Du',
+        hint: 'Öffnet ein Menü.',
+        isButton: true,
+      ),
+    );
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Liste')).getSemanticsData().hint,
+      isEmpty,
+      reason: 'no hint unless given',
+    );
+    handle.dispose();
+  });
+
   test('time text is parsed in the usual forms', () {
     expect(parsePickerTime('9:00'), (hour: 9, minute: 0));
     expect(parsePickerTime('09.30'), (hour: 9, minute: 30));

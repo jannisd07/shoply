@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,7 @@ import 'package:shoply/data/services/store_chain_directory.dart';
 import 'package:shoply/data/services/trip_money_format.dart';
 import 'package:shoply/presentation/screens/history/history_format.dart';
 import 'package:shoply/presentation/screens/history/history_paths.dart';
+import 'package:shoply/presentation/screens/history/widgets/savings_line.dart';
 import 'package:shoply/presentation/screens/history/widgets/trip_row.dart'
     show tripDateTexts;
 import 'package:shoply/presentation/screens/offers/widgets/offers_page.dart';
@@ -25,6 +27,7 @@ import 'package:shoply/presentation/widgets/design/avatar.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
+import 'package:shoply/presentation/widgets/design/press_highlight.dart';
 import 'package:shoply/presentation/widgets/design/row_actions.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
@@ -32,6 +35,7 @@ import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 
 const double _kRowMin = 64; // D2
 const double _kPadV = 10; // D2
+const double _kSeparatorIndent = 68; // D2
 const String _kDoneOpenKey = 'hist_balances_done_open_v1';
 
 /// V8 "Offene Beträge" (`/splits`): who owes whom, one row per share (trip
@@ -50,36 +54,72 @@ class OpenBalancesScreen extends ConsumerStatefulWidget {
 class _OpenBalancesScreenState extends ConsumerState<OpenBalancesScreen> {
   bool? _doneOpen;
 
+  /// Counts the taps per share, so only the newest save decides its row.
+  final Map<String, int> _paidTurn = {};
+
+  /// The newest choice per share and its save.
+  final Map<String, ({bool paid, Future<bool> saving})> _latest = {};
+
   Future<void> _refresh() => ref.read(openSharesProvider.notifier).refresh();
 
+  /// "Bezahlt" / "Zurückgezahlt" / "Wieder offen": the row moves at once
+  /// (optimistic) and the toast comes in the same frame; a failed save
+  /// replaces it with "Nicht gespeichert." (the row says so too).
   Future<void> _setPaid(OpenShare share, bool paid, {bool toast = true}) async {
     final me = ref.read(authUserIdProvider);
     final owedToMe = me != null && share.isOwedTo(me);
     final name = _person(context, share, owedToMe: owedToMe);
-    final ok = await ref.read(openSharesProvider.notifier).setPaid(share.splitId, paid);
+    final id = share.splitId;
+    final notifier = ref.read(openSharesProvider.notifier);
+    final turn = (_paidTurn[id] ?? 0) + 1;
+    _paidTurn[id] = turn;
+    final saving = notifier.setPaid(id, paid);
+    _latest[id] = (paid: paid, saving: saving);
+    if (toast) {
+      final message = !paid
+          ? context.tr('hist_split_reopened_toast', params: {'name': name})
+          : (owedToMe
+                ? context.tr('hist_split_paid_toast', params: {'name': name})
+                : context.tr('hist_split_repaid_toast', params: {'name': name}));
+      AvoToast.show(
+        context,
+        message: message,
+        actionLabel: context.tr('common_undo'),
+        onAction: () => unawaited(_setPaid(share, !paid, toast: false)),
+      );
+      final view = View.maybeOf(context);
+      if (view != null) {
+        unawaited(
+          SemanticsService.sendAnnouncement(view, message, Directionality.of(context)),
+        );
+      }
+    }
+    final ok = await saving;
     if (!mounted) return;
-    if (!ok) {
-      unawaited(AvoHaptics.error());
+    if (_paidTurn[id] != turn) {
+      // A newer tap on this share (its "Widerrufen") decides the row. A
+      // late refusal of this older save put back an old state and marked
+      // the row: once the newest choice is saved, send it again, so the
+      // row shows it without "Nicht gespeichert".
+      final latest = _latest[id];
+      if (!ok && latest != null) {
+        unawaited(
+          latest.saving.then((saved) {
+            if (saved && mounted) unawaited(notifier.setPaid(id, latest.paid));
+          }),
+        );
+      }
       return;
     }
-    if (!toast) return;
-    final message = !paid
-        ? context.tr('hist_split_reopened_toast', params: {'name': name})
-        : (owedToMe
-              ? context.tr('hist_split_paid_toast', params: {'name': name})
-              : context.tr('hist_split_repaid_toast', params: {'name': name}));
-    AvoToast.show(
-      context,
-      message: message,
-      actionLabel: context.tr('common_undo'),
-      onAction: () => unawaited(_setPaid(share, !paid, toast: false)),
-    );
-    final view = View.maybeOf(context);
-    if (view != null) {
-      unawaited(
-        SemanticsService.sendAnnouncement(view, message, Directionality.of(context)),
-      );
-    }
+    if (ok) return;
+    unawaited(AvoHaptics.error());
+    AvoToast.show(context, message: context.tr('hist_row_not_saved'));
+  }
+
+  void _toggleDone(bool open) {
+    setState(() => _doneOpen = !open);
+    final prefs = ref.read(sharedPreferencesProvider).valueOrNull;
+    unawaited(prefs?.setBool(_kDoneOpenKey, !open));
   }
 
   @override
@@ -154,6 +194,30 @@ class _OpenBalancesScreenState extends ConsumerState<OpenBalancesScreen> {
       ]);
     }
 
+    final indent = context.isAccessibilityText ? AvoSpacing.l : _kSeparatorIndent;
+    // A row that is paid shrinks out of its group and grows into
+    // "Erledigt" (and back on undo) instead of jumping in one frame.
+    Widget group(List<OpenShare> rows, {required bool Function(OpenShare) owedToMe}) =>
+        InsetSection(
+          children: [
+            SpringRows(
+              separatorIndent: indent,
+              rows: [
+                for (final s in rows)
+                  SpringRow(
+                    s.splitId,
+                    _BalanceRow(
+                      share: s,
+                      owedToMe: owedToMe(s),
+                      failed: state.failed.contains(s.splitId),
+                      onPaid: (p) => unawaited(_setPaid(s, p)),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+
     int sum(List<OpenShare> l) => l.fold(0, (a, s) => a + s.amountCents);
     Widget section(String header, List<OpenShare> rows, {required bool owedToMe}) {
       final total = sum(rows);
@@ -179,23 +243,14 @@ class _OpenBalancesScreenState extends ConsumerState<OpenBalancesScreen> {
                 ),
               ),
             ),
-            InsetSection(
-              separatorIndent: context.isAccessibilityText ? AvoSpacing.l : 68, // D2
-              children: [
-                for (final s in rows)
-                  _BalanceRow(
-                    share: s,
-                    owedToMe: owedToMe,
-                    failed: state.failed.contains(s.splitId),
-                    onPaid: (p) => unawaited(_setPaid(s, p)),
-                  ),
-              ],
-            ),
+            group(rows, owedToMe: (_) => owedToMe),
           ],
         ),
       );
     }
 
+    // The groups stay in the tree while they empty, so the last row of a
+    // group shrinks away with its heading.
     final children = <Widget>[
       if (offline)
         Padding(
@@ -214,8 +269,20 @@ class _OpenBalancesScreenState extends ConsumerState<OpenBalancesScreen> {
         ),
       if (owed.isEmpty && owe.isEmpty)
         OffersLead(context.tr('hist_balances_all_settled'), style: AvoTextStyle.body, top: AvoSpacing.l),
-      if (owed.isNotEmpty) section(context.tr('hist_balances_owed_to_you'), owed, owedToMe: true),
-      if (owe.isNotEmpty) section(context.tr('hist_balances_you_owe'), owe, owedToMe: false),
+      SpringCollapse(
+        key: const ValueKey<String>('owed'),
+        visible: owed.isNotEmpty,
+        child: owed.isEmpty
+            ? const SizedBox.shrink()
+            : section(context.tr('hist_balances_owed_to_you'), owed, owedToMe: true),
+      ),
+      SpringCollapse(
+        key: const ValueKey<String>('owe'),
+        visible: owe.isNotEmpty,
+        child: owe.isEmpty
+            ? const SizedBox.shrink()
+            : section(context.tr('hist_balances_you_owe'), owe, owedToMe: false),
+      ),
       if (done.isNotEmpty) ...[
         const SizedBox(height: AvoSpacing.section),
         Semantics(
@@ -226,12 +293,9 @@ class _OpenBalancesScreenState extends ConsumerState<OpenBalancesScreen> {
             params: {'n': '${done.length}'},
           ),
           excludeSemantics: true,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              setState(() => _doneOpen = !doneOpen);
-              unawaited(prefs?.setBool(_kDoneOpenKey, !doneOpen));
-            },
+          onTap: () => _toggleDone(doneOpen),
+          child: PressHighlight(
+            onTap: () => _toggleDone(doneOpen),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
               child: Padding(
@@ -244,34 +308,70 @@ class _OpenBalancesScreenState extends ConsumerState<OpenBalancesScreen> {
                         style: context.text(AvoTextStyle.body),
                       ),
                     ),
-                    AnimatedRotation(
-                      turns: doneOpen ? 0.5 : 0,
-                      duration: context.reduceMotion ? Duration.zero : AvoMotion.fadeReduced,
-                      child: AvoIcon(AvoIcons.chevronDown, color: context.colors.secondaryLabel),
-                    ),
+                    _SpringChevron(open: doneOpen),
                   ],
                 ),
               ),
             ),
           ),
         ),
-        if (doneOpen)
-          InsetSection(
-            separatorIndent: context.isAccessibilityText ? AvoSpacing.l : 68, // D2
-            children: [
-              for (final s in done)
-                _BalanceRow(
-                  share: s,
-                  owedToMe: me != null && s.isOwedTo(me),
-                  failed: state.failed.contains(s.splitId),
-                  onPaid: (p) => unawaited(_setPaid(s, p)),
-                ),
-            ],
-          ),
       ],
+      // "Erledigt" unfolds on a spring (Reduce Motion: a short fade).
+      SpringCollapse(
+        key: const ValueKey<String>('done'),
+        visible: doneOpen && done.isNotEmpty,
+        child: done.isEmpty
+            ? const SizedBox.shrink()
+            : group(done, owedToMe: (s) => me != null && s.isOwedTo(me)),
+      ),
     ];
     return page(children);
   }
+}
+
+/// The chevron of "Erledigt": half a turn on [AvoMotion.standard] from where
+/// it is; with Reduce Motion it flips at once.
+class _SpringChevron extends StatefulWidget {
+  const _SpringChevron({required this.open});
+
+  final bool open;
+
+  @override
+  State<_SpringChevron> createState() => _SpringChevronState();
+}
+
+class _SpringChevronState extends State<_SpringChevron>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _turn = AnimationController.unbounded(
+    vsync: this,
+    value: widget.open ? 0.5 : 0,
+  );
+
+  @override
+  void didUpdateWidget(covariant _SpringChevron oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.open == widget.open) return;
+    final target = widget.open ? 0.5 : 0.0;
+    if (context.reduceMotion) {
+      _turn.value = target;
+      return;
+    }
+    _turn.animateWith(
+      SpringSimulation(AvoMotion.standard, _turn.value, target, _turn.velocity),
+    );
+  }
+
+  @override
+  void dispose() {
+    _turn.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(
+    turns: _turn,
+    child: AvoIcon(AvoIcons.chevronDown, color: context.colors.secondaryLabel),
+  );
 }
 
 /// The other person of a share: who owes me, or whom I owe.
@@ -424,7 +524,8 @@ class _BalanceRow extends ConsumerWidget {
       ),
     );
     // Open shares swipe "Bezahlt" / "Zurückgezahlt" (a translated label);
-    // every row long-presses its menu.
+    // every row long-presses its menu. The pressed fill sits inside the
+    // swipe, edge to edge.
     return RowActions(
       exposeSemantics: false,
       trailingActions: [
@@ -432,11 +533,7 @@ class _BalanceRow extends ConsumerWidget {
           SwipeAction(label: action, icon: AvoIcons.check, onPressed: () => onPaid(true)),
       ],
       menuItems: menu,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: view,
-        child: row,
-      ),
+      child: PressHighlight(onTap: view, child: row),
     );
   }
 }

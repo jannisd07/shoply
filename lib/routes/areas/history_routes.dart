@@ -99,13 +99,18 @@ final Map<AppBranch, List<RouteBase>> historyBranchRoutes = {
 
 /// Full-screen roots above the tab bar, with absolute paths.
 final List<RouteBase> historyRootRoutes = [
-  // V1 "Einkauf abschließen" (opened through `openCheckoutFlow`).
+  // V1 "Einkauf abschließen" (opened through `openCheckoutFlow`): pushed
+  // from the right like V6 and V7, a cross-fade with Reduce Motion.
   GoRoute(
     path: checkoutPattern,
-    builder: (context, state) => CheckoutScreen(
-      listId: state.pathParameters['listId']!,
-      splitStepAvailable: historyChildRouteRegistered(historySplitChildPath),
-      tripDetailAvailable: historyChildRouteRegistered(historyTripChildPath),
+    pageBuilder: (context, state) => _fullScreenPage(
+      context,
+      state,
+      CheckoutScreen(
+        listId: state.pathParameters['listId']!,
+        splitStepAvailable: historyChildRouteRegistered(historySplitChildPath),
+        tripDetailAvailable: historyChildRouteRegistered(historyTripChildPath),
+      ),
     ),
   ),
 ];

@@ -17,10 +17,9 @@ import 'package:shoply/presentation/providers/offer_display_prefs_provider.dart'
 import 'package:shoply/presentation/providers/store_choice_provider.dart';
 import 'package:shoply/presentation/screens/history/checkout/checkout_data.dart';
 import 'package:shoply/presentation/screens/history/history_paths.dart';
-import 'package:shoply/presentation/screens/history/trip_amount_screen.dart'
-    show AmountCheckNote, amountNeedsCheck;
 import 'package:shoply/presentation/screens/history/widgets/savings_line.dart';
 import 'package:shoply/presentation/screens/history/widgets/store_choice_chips.dart';
+import 'package:shoply/presentation/screens/history/widgets/trip_total_group.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
 import 'package:shoply/presentation/state/trip_history_provider.dart';
@@ -74,7 +73,9 @@ class CheckoutOutcome {
 ///
 /// Closes with a [CheckoutOutcome] when the trip was saved, with nothing
 /// when closed. With a typed amount or a changed market, closing asks
-/// "Änderungen verwerfen?" and the swipe back is off.
+/// "Änderungen verwerfen?" and the swipe back is off, but not once the
+/// trip is in the history (saving, or "Nicht gespeichert"). When a trip of
+/// the list still waits, V1 completes that one (F3 I1).
 class CheckoutScreen extends ConsumerStatefulWidget {
   const CheckoutScreen({
     super.key,
@@ -123,12 +124,78 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   bool _hintMarked = false;
   bool _saveFailed = false;
 
+  /// The local id of the trip the server refused at once ("Nicht
+  /// gespeichert"). V1 holds it ([TripHistoryController.hold]); the next tap
+  /// sends this same trip again with what V1 shows now
+  /// ([TripHistoryController.retry] with the request), so a part that
+  /// reached the server is completed, never stored twice.
+  String? _failed;
+
+  /// The trip on its way while V1 waits for a quick "no".
+  String? _sending;
+
+  /// A trip of this list that still waits for the server (saved offline,
+  /// closed after "Nicht gespeichert"): its items are still checked, so V1
+  /// completes this trip instead of saving them a second time (F3 I1). V1
+  /// holds it, opens with its market, amount and split, says so in one line
+  /// and sends it with what V1 shows at the tap
+  /// ([TripHistoryController.retry] with the request, same trip id).
+  String? _resume;
+
+  /// The controller that holds [_failed] / [_resume] / sends [_sending].
+  TripHistoryController? _owner;
+
+  /// The "Nicht gespeichert" row, scrolled into view when it appears (at
+  /// large text it may sit above the visible part).
+  final GlobalKey _failedRowKey = GlobalKey(debugLabel: 'CheckoutFailed');
+
+  @override
+  void initState() {
+    super.initState();
+    final controller = ref.read(tripHistoryProvider.notifier);
+    final waiting = controller.waitingTripOf(widget.listId);
+    final earlier = waiting == null ? null : controller.waitingRequest(waiting);
+    if (waiting == null || earlier == null) return;
+    controller.hold(waiting);
+    _owner = controller;
+    _resume = waiting;
+    // What the waiting trip has; the preselection and "(hier)" stay out.
+    _preselected = true;
+    _touchedStore = true;
+    _chain = earlier.chainId;
+    _initialChain = earlier.chainId;
+    _source = earlier.chainId == null ? null : earlier.storeSource?.name;
+    final cents = earlier.totalCostCents;
+    if (cents != null) _amount = _initialAmount = AmountInput.valid(cents);
+    _split = earlier.splitPlanned;
+  }
+
+  /// V1 closes while it holds a refused or waiting trip or waits for one:
+  /// the trip goes on by itself ("Nicht gespeichert" in the history, sent
+  /// again later, a refusal as a toast). Nothing the person saved is lost.
+  @override
+  void dispose() {
+    final id = _failed ?? _sending ?? _resume;
+    if (id != null) _owner?.handOver(id);
+    super.dispose();
+  }
+
   String get _lang => Localizations.localeOf(context).languageCode;
 
   String? _initialChain;
 
-  /// A typed amount, or a market other than the one V1 opened with.
-  bool get _dirty => !_amount.isEmpty || (_touchedStore && _chain != _initialChain);
+  /// The amount V1 opened with (a waiting trip's, else empty).
+  AmountInput _initialAmount = const AmountInput.empty();
+
+  /// An amount or a market other than the ones V1 opened with. Once the
+  /// trip is in the history (on its way, or "Nicht gespeichert" after a
+  /// failure), closing discards nothing: the trip goes on by itself, so V1
+  /// does not ask "Änderungen verwerfen?" then (F3 I3).
+  bool get _dirty =>
+      _failed == null &&
+      !_saving &&
+      (_amount != _initialAmount ||
+          (_touchedStore && _chain != _initialChain));
 
   void _choose(String? chainId, {String source = 'user'}) {
     setState(() {
@@ -225,8 +292,17 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       checkoutSavingsCentsProvider((listId: widget.listId, chainId: _chain)),
     );
     final controller = ref.read(tripHistoryProvider.notifier);
-    final pending = controller.checkout(request);
-    final localId = controller.localIdOf(request) ?? '';
+    _owner = controller;
+    // After "Nicht gespeichert", or for a trip of this list that still
+    // waits, that same trip goes again, with the market, amount, split and
+    // cart V1 shows now (same trip id, never a second trip).
+    final held = _failed ?? _resume;
+    final pending = held != null && controller.waitingRequest(held) != null
+        ? controller.retry(held, request: request)
+        : controller.checkout(request);
+    final localId = controller.localIdOf(request) ?? held ?? '';
+    _failed = null;
+    _sending = localId;
 
     // Saving never waits for the network: offline it closes at once, online
     // it waits briefly only to catch a synchronous "no" (list gone, a member
@@ -241,6 +317,10 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       );
     }
     if (!mounted) return;
+    _sending = null;
+    // Answered: a waiting trip V1 completed is now V1's own (failed again)
+    // or gone (saved, refused).
+    _resume = null;
 
     switch (result) {
       case CheckoutAlreadyCompleted(:final byName, :final tripId):
@@ -256,15 +336,17 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         });
         return;
       case CheckoutPending(failed: true, :final localTripId):
-        // Online and refused at once (server error): nothing is saved and
-        // the items stay checked. V1 stays open, saying so, and the next
-        // tap tries again (no second entry in the history).
-        unawaited(controller.undo(localTripId));
+        // Online and refused at once (server error): the items stay
+        // checked. V1 stays open, saying so, holds the trip (no automatic
+        // resend meanwhile), and the next tap sends the same trip again.
+        controller.hold(localTripId);
+        _failed = localTripId;
         unawaited(AvoHaptics.error());
         setState(() {
           _saving = false;
           _saveFailed = true;
         });
+        WidgetsBinding.instance.addPostFrameCallback((_) => _showFailedRow());
         return;
       case CheckoutNothingChecked():
         setState(() => _saving = false);
@@ -291,6 +373,25 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             savingsCents: savings,
           ),
         );
+    }
+  }
+
+  /// Scrolls up to the "Nicht gespeichert" row (the first row of V1).
+  void _showFailedRow() {
+    final row = _failedRowKey.currentContext;
+    if (!mounted || row == null) return;
+    final position = Scrollable.maybeOf(row)?.position;
+    if (position == null || position.pixels <= position.minScrollExtent) return;
+    if (context.reduceMotion) {
+      position.jumpTo(position.minScrollExtent);
+    } else {
+      unawaited(
+        position.animateTo(
+          position.minScrollExtent,
+          duration: AvoMotion.fadeReduced,
+          curve: Curves.easeOut,
+        ),
+      );
     }
   }
 
@@ -354,11 +455,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     if (items == null) {
       return FullScreenEditor(
         title: title,
-        child: SkeletonSection(
-          rows: 2,
-          withImage: false,
-
-        ),
+        leading: EditorLeading.back,
+        child: SkeletonSection(rows: 2, withImage: false),
       );
     }
 
@@ -437,12 +535,26 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
     final amountCents = _amount.cents;
     final children = <Widget>[
-      if (_saveFailed)
+      // An earlier trip of this list still waits: saving completes it (I1).
+      if (_resume != null && !_saveFailed)
         Padding(
           padding: const EdgeInsets.only(bottom: AvoSpacing.m),
           child: StatusRow(
+            kind: StatusKind.pending,
+            text: context.tr('hist_checkout_resuming'),
+          ),
+        ),
+      if (_saveFailed)
+        Padding(
+          key: _failedRowKey,
+          padding: const EdgeInsets.only(bottom: AvoSpacing.m),
+          // What happened, that nothing is lost, and the way out right here
+          // (the big button below does the same).
+          child: StatusRow(
             kind: StatusKind.failed,
-            text: context.tr('common_not_saved'),
+            text: context.tr('hist_b2_save_failed'),
+            actionLabel: context.tr('common_try_again'),
+            onAction: () => unawaited(_save(checked, listName)),
           ),
         ),
       _Summary(listName: listName, checked: checked, open: open),
@@ -478,6 +590,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           AmountField(
             label: context.tr('hist_checkout_amount'),
             placeholder: context.tr('hist_checkout_amount_placeholder'),
+            initialCents: _initialAmount.cents,
             languageCode: _lang,
             // VoiceOver hears the error on the field itself (WCAG 3.3.1);
             // the error line adds it to the hint, so the note goes then.
@@ -525,13 +638,18 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
     return FullScreenEditor(
       title: title,
+      leading: EditorLeading.back,
       dirty: _dirty,
+      // While V1 waits for a quick "no" the button works (activity
+      // indicator, full opacity) instead of looking switched off.
       bottom: AppButton.primary(
         label: context.tr('hist_checkout_save'),
         icon: AvoIcon(AvoIcons.check, color: context.colors.onTint),
         size: AppButtonSize.large,
         expand: true,
-        onPressed: _amount.isInvalid || _saving
+        working: _saving,
+        workingLabel: context.tr('hist_b2_saving'),
+        onPressed: _amount.isInvalid
             ? null
             : () => unawaited(_save(checked, listName)),
       ),
@@ -616,6 +734,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   }) {
     return FullScreenEditor(
       title: title,
+      leading: EditorLeading.back,
       bottom: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -705,13 +824,20 @@ class _Summary extends StatelessWidget {
               },
             );
     }
-    return Semantics(
-      container: true,
-      label: left == null ? '$inCart.' : '$inCart. $left.',
-      excludeSemantics: true,
-      child: InsetSection(
-        children: [
-          Padding(
+    // Says what "Einkauf speichern" does before the tap: the checked items
+    // leave the list and appear in the history.
+    return InsetSection(
+      footer: context.tr(
+        n == 1
+            ? 'hist_b2_checkout_what_happens_one'
+            : 'hist_b2_checkout_what_happens',
+      ),
+      children: [
+        Semantics(
+          container: true,
+          label: left == null ? '$inCart.' : '$inCart. $left.',
+          excludeSemantics: true,
+          child: Padding(
             padding: const EdgeInsets.all(AvoSpacing.l),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -725,8 +851,8 @@ class _Summary extends StatelessWidget {
               ],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

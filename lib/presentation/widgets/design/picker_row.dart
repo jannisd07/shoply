@@ -956,6 +956,7 @@ class MenuValueRow extends StatefulWidget {
     required this.items,
     this.subtitle,
     this.leading,
+    this.semanticHint,
   });
 
   /// Row title ("Geschlecht").
@@ -972,6 +973,9 @@ class MenuValueRow extends StatefulWidget {
 
   /// Optional icon tile before the title.
   final Widget? leading;
+
+  /// Read by VoiceOver after the value ("Öffnet ein Menü.").
+  final String? semanticHint;
 
   @override
   State<MenuValueRow> createState() => _MenuValueRowState();
@@ -1038,6 +1042,7 @@ class _MenuValueRowState extends State<MenuValueRow> {
       enabled: enabled,
       label: sub == null ? widget.title : '${widget.title}, $sub',
       value: widget.value,
+      hint: widget.semanticHint,
       onTap: enabled ? _open : null,
       child: ExcludeSemantics(
         child: enabled

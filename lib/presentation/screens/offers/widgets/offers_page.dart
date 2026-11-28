@@ -36,11 +36,16 @@ enum OffersPageBottom {
 /// going back (S11 asks before it drops a change); without it the page
 /// pops, or goes to the list overview when it was opened on its own (a
 /// deep link).
+///
+/// [children] are built at once (short pages); [slivers] follow them and
+/// are built lazily as they scroll in (long pages: the history's months, a
+/// trip's articles, long result lists).
 class OffersPage extends StatefulWidget {
   const OffersPage({
     super.key,
     required this.title,
-    required this.children,
+    this.children = const [],
+    this.slivers = const [],
     this.largeTitle = true,
     this.close = false,
     this.trailing = const [],
@@ -52,8 +57,12 @@ class OffersPage extends StatefulWidget {
   /// Large and inline title.
   final String title;
 
-  /// The content below the title, top to bottom.
+  /// The content below the title, top to bottom, built at once.
   final List<Widget> children;
+
+  /// Slivers after [children] (`SliverList.builder`, `SliverToBoxAdapter`),
+  /// built lazily; for content that can grow long.
+  final List<Widget> slivers;
 
   final bool largeTitle;
 
@@ -75,7 +84,10 @@ class OffersPage extends StatefulWidget {
 class _OffersPageState extends State<OffersPage> {
   final _scroll = ScrollController();
   final _inline = ValueNotifier<bool>(false);
-  double _threshold = 41;
+  final _titleKey = GlobalKey();
+
+  /// One line of the large title: the threshold until the title is laid out.
+  double _lineHeight = 41;
 
   @override
   void initState() {
@@ -93,7 +105,13 @@ class _OffersPageState extends State<OffersPage> {
   }
 
   void _onScroll() {
-    final show = _scroll.hasClients && _scroll.offset > _threshold;
+    // The inline title appears once the whole large title (every line of a
+    // wrapped one) has scrolled away.
+    final box = _titleKey.currentContext?.findRenderObject();
+    final threshold = box is RenderBox && box.hasSize
+        ? box.size.height
+        : _lineHeight;
+    final show = _scroll.hasClients && _scroll.offset > threshold;
     if (_inline.value != show) _inline.value = show;
   }
 
@@ -109,7 +127,7 @@ class _OffersPageState extends State<OffersPage> {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    _threshold = context.typography.lineHeightOf(AvoTextStyle.largeTitle);
+    _lineHeight = context.typography.lineHeightOf(AvoTextStyle.largeTitle);
     final top = GlassToolbar.topOffset(context) + AvoSizes.toolbarButton;
     final bottom = widget.bottom == OffersPageBottom.tabBar
         ? ShellInsets.bottom(context)
@@ -144,6 +162,7 @@ class _OffersPageState extends State<OffersPage> {
                               header: true,
                               child: Text(
                                 widget.title,
+                                key: _titleKey,
                                 style: context.text(AvoTextStyle.largeTitle),
                               ),
                             ),
@@ -151,14 +170,16 @@ class _OffersPageState extends State<OffersPage> {
                         : const SizedBox.shrink(),
                   ),
                 ),
-                // Built at once: these pages are short, and every part
-                // keeps its size while the page scrolls.
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: widget.children,
+                // Built at once: short parts that keep their size while the
+                // page scrolls. Long content comes lazily in [slivers].
+                if (widget.children.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: widget.children,
+                    ),
                   ),
-                ),
+                ...widget.slivers,
                 SliverToBoxAdapter(child: SizedBox(height: bottom)),
               ],
             ),
