@@ -111,27 +111,13 @@ class AvoSettingsScreen extends ConsumerWidget {
             ),
             HighlightableRow(
               id: AvoSettingsRows.deleteConversation,
-              child: kept
-                  ? DestructiveRow(
-                      title: context.tr('avo_set_delete_conversation'),
-                      onTap: () => unawaited(_delete(context, ref)),
-                    )
-                  // Disabled "Gespräch löschen" (§10.1): VoiceOver says it is
-                  // dimmed. TODO(B): A's disabled DestructiveRow once it
-                  // exists (status-B, request 16), for the dimmed title.
-                  : Semantics(
-                      container: true,
-                      button: true,
-                      enabled: false,
-                      label: context.tr('avo_set_delete_conversation'),
-                      value: context.tr('avo_set_no_conversation'),
-                      child: ExcludeSemantics(
-                        child: ValueRow(
-                          title: context.tr('avo_set_delete_conversation'),
-                          value: context.tr('avo_set_no_conversation'),
-                        ),
-                      ),
-                    ),
+              // Without a conversation the row is disabled (§10.1): dimmed
+              // title, VoiceOver reads it as dimmed, the subtitle says why.
+              child: DestructiveRow(
+                title: context.tr('avo_set_delete_conversation'),
+                subtitle: kept ? null : context.tr('avo_set_no_conversation'),
+                onTap: kept ? () => unawaited(_delete(context, ref)) : null,
+              ),
             ),
           ],
         ),

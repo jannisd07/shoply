@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
+import 'package:shoply/presentation/screens/avo/widgets/avo_message_text.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 
 // D2 X-Avo user bubble (Kap. 2.2).
@@ -46,10 +47,12 @@ class AvoUserBubble extends StatelessWidget {
   final VoidCallback? onNoteAction;
   final VoidCallback? onEdit;
 
-  void _menu(BuildContext anchor) {
+  void _menu(BuildContext anchor, Offset finger, Widget preview) {
     if (text.isEmpty) return;
-    showAvoMenu(
+    showAvoMessageMenu(
       anchor,
+      finger: finger,
+      preview: preview,
       items: [
         AvoMenuItem(
           label: anchor.tr('avo_copy'),
@@ -72,51 +75,54 @@ class AvoUserBubble extends StatelessWidget {
         final maxWidth = axLarge
             ? (width - _axInset).clamp(0.0, width)
             : width * _maxWidthShare;
+        final body = ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.tintFill,
+              borderRadius: const BorderRadius.only(
+                topLeft: _round,
+                topRight: _round,
+                bottomLeft: _round,
+                bottomRight: _tail,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (photo != null)
+                  _Photo(
+                    bytes: photo!,
+                    width: maxWidth < _photoWidth ? maxWidth : _photoWidth,
+                    semanticLabel: context.tr('avo_photo_label'),
+                  ),
+                if (text.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: _padH,
+                      vertical: _padV,
+                    ),
+                    child: Text(
+                      text,
+                      style: context.text(
+                        AvoTextStyle.body,
+                        color: colors.onTint,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
         final bubble = Builder(
           builder: (anchor) => GestureDetector(
             // VoiceOver gets the same choices as custom actions.
             excludeFromSemantics: true,
-            onLongPress: () => _menu(anchor),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxWidth),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.tintFill,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: _round,
-                    topRight: _round,
-                    bottomLeft: _round,
-                    bottomRight: _tail,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (photo != null)
-                      _Photo(
-                        bytes: photo!,
-                        width: maxWidth < _photoWidth ? maxWidth : _photoWidth,
-                        semanticLabel: context.tr('avo_photo_label'),
-                      ),
-                    if (text.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: _padH,
-                          vertical: _padV,
-                        ),
-                        child: Text(
-                          text,
-                          style: context.text(
-                            AvoTextStyle.body,
-                            color: colors.onTint,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+            // At the finger (P1-3); a bubble that fits lifts as a preview.
+            onLongPressStart: (details) =>
+                _menu(anchor, details.globalPosition, body),
+            child: body,
           ),
         );
         final noteText = note;

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:shoply/core/design/design.dart';
+import 'package:shoply/presentation/screens/avo/avo_tab_screen.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_large_title.dart';
 import 'package:shoply/presentation/widgets/design/glass_toolbar.dart';
 
@@ -24,17 +26,30 @@ bool _largeTitleSeen(WidgetTester tester) {
   );
   final head = tester.getRect(find.byType(GlassToolbar));
   final below = tester.getRect(title).bottom > head.bottom + 0.5;
-  final opacities = tester.widgetList<Opacity>(
-    find.ancestor(of: title, matching: find.byType(Opacity)),
-  );
-  final shown = opacities.every((o) => o.opacity > 0);
-  return below && shown;
+  return below && _opaque(tester, title);
 }
 
-bool _smallTitleSeen(WidgetTester tester) => find
-    .descendant(of: find.byType(GlassToolbar), matching: find.text('Avo'))
-    .evaluate()
-    .isNotEmpty;
+/// No [Opacity] or [FadeTransition] above [finder] hides it.
+bool _opaque(WidgetTester tester, Finder finder) {
+  final opacities = tester.widgetList<Opacity>(
+    find.ancestor(of: finder, matching: find.byType(Opacity)),
+  );
+  final fades = tester.widgetList<FadeTransition>(
+    find.ancestor(of: finder, matching: find.byType(FadeTransition)),
+  );
+  return opacities.every((o) => o.opacity > 0) &&
+      fades.every((f) => f.opacity.value > 0);
+}
+
+/// The small title fades in over the head (F5 P3-15); it is not built at
+/// all while it is hidden.
+bool _smallTitleSeen(WidgetTester tester) {
+  final title = find.descendant(
+    of: find.byKey(avoInlineTitleKey),
+    matching: find.text('Avo'),
+  );
+  return title.evaluate().isNotEmpty && _opaque(tester, title);
+}
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -61,6 +76,8 @@ void main() {
       for (var offset = 0.0; offset <= 160; offset += 4) {
         position.jumpTo(offset.clamp(0.0, position.maxScrollExtent));
         await tester.pump();
+        // The two titles cross-fade (P3-15): checked once the fade is over.
+        await tester.pump(AvoMotion.fadeReduced);
         final large = _largeTitleSeen(tester);
         final small = _smallTitleSeen(tester);
         expect(large && small, isFalse, reason: 'both at offset $offset');

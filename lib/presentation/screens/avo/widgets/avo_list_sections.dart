@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -112,7 +113,16 @@ class AvoListSquare extends StatelessWidget {
       child: ItemThumb(
         size: AvoSizes.thumbSmall,
         radius: AvoRadii.imageSmall,
-        image: cover == null ? null : NetworkImage(cover),
+        // Decoded at its shown size, from the disk cache.
+        image: cover == null
+            ? null
+            : ResizeImage(
+                CachedNetworkImageProvider(cover),
+                width:
+                    (AvoSizes.thumbSmall *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round(),
+              ),
         placeholder: cover == null
             ? SizedBox.expand(
                 child: ColoredBox(

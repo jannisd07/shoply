@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:shoply/core/constants/app_brand.dart';
@@ -164,10 +164,7 @@ class AvoErrorSection extends StatelessWidget {
     final colors = context.colors;
     final error = AvoSymbolTile(
       neutral: true,
-      icon: AvoIcon(
-        AvoIcons.exclamationmarkCircle,
-        color: colors.destructive,
-      ),
+      icon: AvoIcon(AvoIcons.exclamationmarkCircle, color: colors.destructive),
     );
     switch (code) {
       case 'quota_exceeded':
@@ -194,7 +191,7 @@ class AvoErrorSection extends StatelessWidget {
           title: context.tr('avo_unavailable'),
           leading: const AvoSymbolTile(
             neutral: true,
-            icon: Icon(CupertinoIcons.exclamationmark_triangle),
+            icon: AvoIcon(AvoIcons.exclamationmarkTriangle),
           ),
         );
       case 'network_error':

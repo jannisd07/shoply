@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:shoply/presentation/screens/avo/avo_suggestions.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
@@ -15,8 +15,8 @@ Widget avoSuggestionGlyph(AvoSuggestionSymbol symbol, {required double size}) =>
       AvoSuggestionSymbol.leaf => AvoIcon(AvoIcons.leaf, size: size),
       AvoSuggestionSymbol.bookmark => AvoIcon(AvoIcons.bookmark, size: size),
       AvoSuggestionSymbol.list => AvoIcon(AvoIcons.listBullet, size: size),
-      AvoSuggestionSymbol.halfCircle => Icon(
-        CupertinoIcons.circle_lefthalf_fill,
+      AvoSuggestionSymbol.halfCircle => AvoIcon(
+        AvoIcons.circleLefthalfFill,
         size: size,
       ),
       AvoSuggestionSymbol.toggles => AvoIcon(AvoIcons.switch2, size: size),

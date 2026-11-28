@@ -94,7 +94,11 @@ void main() {
       const AvoSettingsScreen(),
       overrides: _overrides(FakeAvoBackend()),
     );
-    expect(find.byType(DestructiveRow), findsNothing);
+    // F5 P3-27: the row stays, disabled (dimmed title, VoiceOver "dimmed").
+    expect(
+      tester.widget<DestructiveRow>(find.byType(DestructiveRow)).onTap,
+      isNull,
+    );
     expect(find.text('Delete conversation'), findsOneWidget);
     expect(find.text('No conversation saved'), findsOneWidget);
     expect(find.text('Kept'), findsOneWidget);

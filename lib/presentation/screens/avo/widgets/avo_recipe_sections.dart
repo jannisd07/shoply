@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -54,8 +55,7 @@ class AvoRecipeRow extends ConsumerWidget {
       label: '$title, $meta',
       onTap: onTap,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: AvoPressRow(
         onTap: onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
@@ -70,9 +70,16 @@ class AvoRecipeRow extends ConsumerWidget {
                   ItemThumb(
                     size: _recipeImage,
                     radius: AvoRadii.imageSmall,
+                    // Decoded at its shown size, from the disk cache.
                     image: url == null || url.isEmpty
                         ? null
-                        : NetworkImage(url),
+                        : ResizeImage(
+                            CachedNetworkImageProvider(url),
+                            width:
+                                (_recipeImage *
+                                        MediaQuery.devicePixelRatioOf(context))
+                                    .round(),
+                          ),
                   ),
                   const SizedBox(width: AvoSpacing.m),
                 ],

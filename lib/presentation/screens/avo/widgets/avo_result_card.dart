@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/semantics.dart';
 
 import 'package:shoply/core/design/design.dart';
@@ -65,6 +66,88 @@ class AvoHairline extends StatelessWidget {
       child: ColoredBox(color: context.colors.separator),
     ),
   );
+}
+
+/// A tappable row of an Avo card with the iOS pressed fill: the fill shows
+/// once the tap wins (a scroll that starts on the row cancels it) and fades
+/// on the quick spring. Rows highlight instead of scaling, so they stay
+/// attached to the card's hairlines. Without [onTap] it is just [child].
+/// The caller's `Semantics` carries the tap for VoiceOver.
+class AvoPressRow extends StatefulWidget {
+  const AvoPressRow({super.key, required this.onTap, required this.child});
+
+  final VoidCallback? onTap;
+  final Widget child;
+
+  @override
+  State<AvoPressRow> createState() => _AvoPressRowState();
+}
+
+class _AvoPressRowState extends State<AvoPressRow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _press;
+
+  @override
+  void initState() {
+    super.initState();
+    _press = AnimationController.unbounded(vsync: this);
+  }
+
+  void _down() {
+    _press
+      ..stop()
+      ..value = 1;
+  }
+
+  void _up() {
+    if (context.reduceMotion) {
+      _press.value = 0;
+      return;
+    }
+    _press.animateWith(
+      SpringSimulation(AvoMotion.quick, _press.value, 0, _press.velocity),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant AvoPressRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onTap != null && widget.onTap == null) _up();
+  }
+
+  @override
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The same tree with or without onTap, so a row that turns inactive
+    // (e.g. after "Add") keeps its state and fades out its press.
+    final onTap = widget.onTap;
+    final fill = context.colors.fillStrong;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTapDown: onTap == null ? null : (_) => _down(),
+      onTapUp: onTap == null ? null : (_) => _up(),
+      onTapCancel: onTap == null ? null : _up,
+      onTap: onTap,
+      child: AnimatedBuilder(
+        animation: _press,
+        child: widget.child,
+        builder: (context, child) {
+          final t = _press.value.clamp(0.0, 1.0);
+          if (t == 0) return child!;
+          return ColoredBox(
+            color: fill.withValues(alpha: fill.a * t),
+            child: child,
+          );
+        },
+      ),
+    );
+  }
 }
 
 /// The 36 pt object square of a section head: an SF-style glyph on the
@@ -227,7 +310,6 @@ class AvoResultSection extends StatefulWidget {
 }
 
 // Kap. 3.5: details unfold on the standard spring (0.35 s, no overshoot).
-const Duration _unfold = Duration(milliseconds: 350); // D2 AvoMotion.standard
 const double _syncGlyph = 13; // D2 arrow.triangle.2.circlepath 13 pt
 
 class _AvoResultSectionState extends State<AvoResultSection> {
@@ -385,8 +467,7 @@ class _AvoResultSectionState extends State<AvoResultSection> {
           onTap: headTap,
           customSemanticsActions: customActions.isEmpty ? null : customActions,
           excludeSemantics: true,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          child: AvoPressRow(
             onTap: headTap,
             child: ConstrainedBox(
               // A tappable head keeps a 44 pt target.
@@ -400,8 +481,10 @@ class _AvoResultSectionState extends State<AvoResultSection> {
         if (rows.isNotEmpty) ...[
           const SizedBox(height: AvoSpacing.xs),
           AnimatedSize(
-            duration: context.reduceMotion ? Duration.zero : _unfold,
-            curve: Curves.easeOutCubic,
+            duration: context.reduceMotion
+                ? Duration.zero
+                : AvoMotion.standardSettle,
+            curve: AvoMotion.standardCurve,
             alignment: Alignment.topCenter,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

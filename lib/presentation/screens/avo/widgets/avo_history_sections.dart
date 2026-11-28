@@ -115,8 +115,7 @@ class _TripRow extends StatelessWidget {
       label: open ? '${t.listName}, $meta. $items' : '${t.listName}, $meta',
       onTap: t.items.isEmpty ? null : onToggle,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: AvoPressRow(
         onTap: t.items.isEmpty ? null : onToggle,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
@@ -323,42 +322,44 @@ class _RestockRow extends StatelessWidget {
           : null,
       onTap: canAdd ? add : null,
       excludeSemantics: true,
-      child: PressableScale(
-        onPressed: canAdd ? add : null,
-        child: Row(
-          children: [
-            circle,
-            const SizedBox(width: AvoSpacing.s),
-            Expanded(child: text),
-          ],
-        ),
+      child: Row(
+        children: [
+          circle,
+          const SizedBox(width: AvoSpacing.s),
+          Expanded(child: text),
+        ],
       ),
     );
     final undoable =
         change?.undo != null &&
         phase != AvoUndoPhase.undone &&
         phase != AvoUndoPhase.changedSince;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: _rowMinHeight),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AvoSpacing.l - (AvoSizes.hitTarget - _circle) / 2,
-          AvoSpacing.xs,
-          AvoSpacing.l,
-          AvoSpacing.xs,
-        ),
-        child: Row(
-          children: [
-            Expanded(child: main),
-            if (undoable)
-              AppButton.plain(
-                label: context.tr('avo_undo'),
-                working: phase == AvoUndoPhase.working,
-                onPressed: phase == AvoUndoPhase.idle
-                    ? () => chat.undoKey(key, change!.undo)
-                    : null,
-              ),
-          ],
+    // The whole row highlights while pressed (it never scales: it would
+    // detach from the hairlines). Adding and "Widerrufen" never coexist.
+    return AvoPressRow(
+      onTap: canAdd ? add : null,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: _rowMinHeight),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AvoSpacing.l - (AvoSizes.hitTarget - _circle) / 2,
+            AvoSpacing.xs,
+            AvoSpacing.l,
+            AvoSpacing.xs,
+          ),
+          child: Row(
+            children: [
+              Expanded(child: main),
+              if (undoable)
+                AppButton.plain(
+                  label: context.tr('avo_undo'),
+                  working: phase == AvoUndoPhase.working,
+                  onPressed: phase == AvoUndoPhase.idle
+                      ? () => chat.undoKey(key, change!.undo)
+                      : null,
+                ),
+            ],
+          ),
         ),
       ),
     );
