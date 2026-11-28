@@ -87,7 +87,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 |---|---|---|---|
 | iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | F2 (f2-teilen-a6bb2c) |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | offen (App installiert 27.11.2026) | F3 (worktree-f3-angebote-einkauf) |
-| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | ja (Dominik, Pro aktiv; 27.11.2026) | frei |
+| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | ja (Dominik, Pro aktiv; 27.11.2026) | F9 (ecstatic-clarke-a67150) |
 | iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | frei |
 | Avo Vorschau (iPhone 17 Pro) `CE628BBB-C9DB-4545-9ED1-318B894D5346` | 26.5 | offen | **reserviert für den Owner**: die Hauptsitzung installiert dort nach jedem fertigen Paket den aktuellen `main`. Sitzungen benutzen ihn nicht. |
 
@@ -105,7 +105,7 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 | F6 Kalorien und Wochenplan für TestFlight | erledigt (27.11.2026, 89d0aa4) | – | `screens/calories/`, Modul-Schalter |
 | F4 Apple-Gefühl Teil 1: Home, Listen-Tab, Profil, Onboarding | offen | F1, F2 | `screens/home/`, `screens/profile/`, `screens/onboarding/`, `screens/auth/`, `main_scaffold.dart` |
 | F8 Gesamttest wie die Mutter, Leistung, letzte Fehler | offen | F1–F7 | alles, nur Fehlerbehebung |
-| F9 Konto löschen: Edge Function `delete-account` | offen | – | neu `supabase/functions/delete-account/` (nicht deployen), `screens/profile/account/account_backend_supabase.dart`, `docs/finish/OWNER.md` |
+| F9 Konto löschen: Edge Function `delete-account` | in Arbeit (ecstatic-clarke-a67150, 28.11.2026 03:31) | – | neu `supabase/functions/delete-account/` (nicht deployen), `screens/profile/account/account_backend_supabase.dart`, `docs/finish/OWNER.md` |
 | F10 Server-Rechte: Listen und Profile (RLS) | offen | F2; `pg_policies` vom Owner (OWNER.md §1) | neue Migration in `supabase/migrations/` (nicht anwenden), `ListRepository.joinListWithCode`/`getListMembers`, `recipe_service.dart` (Autoren), `push_notification_service.dart`, `list_activity_service.dart`, `web/list.html` |
 
 ### F1 Liste und Einkaufsmodus
