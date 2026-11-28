@@ -87,7 +87,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 |---|---|---|---|
 | iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | frei |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | offen (App installiert 27.11.2026) | F3 (worktree-f3-angebote-einkauf) |
-| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | nein | F5 (f5-glas-1297f7) |
+| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | ja (Dominik, Pro aktiv; 27.11.2026) | frei |
 | iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | frei |
 | Avo Vorschau (iPhone 17 Pro) `CE628BBB-C9DB-4545-9ED1-318B894D5346` | 26.5 | offen | **reserviert für den Owner**: die Hauptsitzung installiert dort nach jedem fertigen Paket den aktuellen `main`. Sitzungen benutzen ihn nicht. |
 
@@ -101,7 +101,7 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 | F3 Angebote, Einkauf abschließen, Verlauf | in Arbeit (worktree-f3-angebote-einkauf, 27.11.2026 17:27) | – | `lib/presentation/screens/offers/`, `screens/history/`, B8-Dienste und -Provider |
 | F7 Release-Vorbereitung TestFlight | erledigt (27.11.2026, a64f976) | – | `pubspec.yaml` (Version), `ios/Runner/Info.plist`, `ios/PrivacyInfo.xcprivacy`, App-Name, `core/constants/legal_links.dart`, `docs/finish/OWNER.md` |
 | F2 Listen-Übersicht, Teilen, Beitreten | offen | F1 | `screens/lists/{all_lists,list_settings}_screen.dart`, Teilen-Widgets, `lib/routes/`, `ListRepository`, `web/` (AASA) |
-| F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | in Arbeit (f5-glas-1297f7, 27.11.2026 19:15) | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
+| F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | erledigt (28.11.2026, 6602187…fa131c9) | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
 | F6 Kalorien und Wochenplan für TestFlight | erledigt (27.11.2026, 89d0aa4) | – | `screens/calories/`, Modul-Schalter |
 | F4 Apple-Gefühl Teil 1: Home, Listen-Tab, Profil, Onboarding | offen | F1, F2 | `screens/home/`, `screens/profile/`, `screens/onboarding/`, `screens/auth/`, `main_scaffold.dart` |
 | F8 Gesamttest wie die Mutter, Leistung, letzte Fehler | offen | F1–F7 | alles, nur Fehlerbehebung |
@@ -215,6 +215,24 @@ eintragen.
 
 (Neueste oben. Je Paket 3–6 Zeilen.)
 
+**F5 (28.11.2026, 6602187…fa131c9):** Je Bereich eine Fundliste gegen iOS-26-Systemapps (Avo-Tab 27, Rezepte 29 + 26,
+Paywall 20 Funde), dann 7 Agents parallel. Avo-Tab: Inhalt läuft sichtbar unter Composer/Tab-Bar/Toolbar (deckendes
+Band unten war der Kern von „nicht Liquid Glass“), Kontextmenü am Finger, Tastatur verankert das Gespräch, kein toter
+Sprachknopf. Rezepte: Inline-Titel überall, gepinnte Suche, Kontextmenüs mit Vorschau (Karten, Zutaten, Schritte),
+iOS-Wischen, Ersteller-Seite im Tab (`/recipes/author/:id`), Kochmodus unter Glas, Editor mit Zeit-Rädern und
+mitgehendem Zurück-Wischen. Paywall: Ladezustand, Netz-Wechsel, Schließen nach `shoply://pro`, Testphase nur aus
+StoreKit (OWNER.md §4). Die 82 roten Rezepte-Tests und `avo_tab_root_test` waren lazy `late final`-Controller, jetzt in
+`initState` (8 Stellen). Geprüft: `dart analyze` 0/0, design_check ohne F5-Funde, betroffene Tests grün (zuletzt
++418 Avo, +1149 Rezepte/Editor/Kochmodus, +212 Paywall), Simulator-Build grün, Simulator (angemeldet, Pro): Avo-Tab,
+Rezepte-Tab mit Inline-Titel, Rezept-Detail mit Kontextmenü, Pro-Ansicht der Paywall. Nicht im Simulator gesehen:
+Kaufansicht (Konto ist Pro), Kochmodus, Editor, Tastatur im Avo-Tab (Last). Offen/neu: F4: Home-Hinweis verspricht
+fest 14 Tage (`home_pro_hint.dart`/`kProTrialDays`), soll `subscriptionTrialOffersProvider` nutzen; F8: voller Wisch
+über einem Textfeld im Rezept-Editor löst nur das Aufziehen aus (Test nutzt Aufziehen + Tippen), Glas-Budget im
+Avo-Tab jetzt bis 5 Flächen (Konzept 16 §1.4 sagt 3), Umsortieren im Editor bewusst nicht gebaut; Owner:
+`in_app_purchase_storekit` als direkte Abhängigkeit (heute `// ignore: depend_on_referenced_packages`). Aus F1: Aktionsleiste im
+Rezept-Detail liegt in `AvoToastClearance` (erledigt); Avo-Karte „hinzugefügt“ bei wartenden Artikeln und deaktivierte
+`GlassIconButton` (40 %) nicht gemacht, → F8.
+
 **F1 (28.11.2026, 873ccbb + 2cf551c):** Undo im Hinweis: Der Tipp kam erst nach Ablauf (4 s) an und traf die Zeile
 darunter; jetzt bleibt danach 0,8 s nur die „Widerrufen“-Stelle aktiv und führt die Aktion aus, und `GlassSurface`
 lässt keine Tipps mehr durch das native Glas (betrifft alle schwebenden Flächen). „Einkauf abschließen“ deckend, keine
@@ -255,11 +273,8 @@ Wer die Übernahme aus Apple Health baut, muss Leserechte in `HealthKitChannel.s
 
 ## Bekannte rote Tests
 
-- `test/screens/recipes/recipes_browse_screen_test.dart`, `recipes_browse_pages_test.dart`,
-  `recipes_screens_matrix_test.dart`: 82 rot („deactivated widget's ancestor“, Ticker), auch auf dem sauberen Stand
-  `1b00e22` mit Flutter 3.44.8 geprüft (F7, 27.11.2026: +320 −82). Nicht von F7; gehört zu F5 (Rezepte).
 - `test/layout/screens/b/history_checkout_layout_test.dart` (54 rot bis zum Abbruch) und
-  `test/avo/avo_tab_root_test.dart` („the tab root has no back button“, Fehler beim Abbau des Baums): im
+  `test/avo/avo_tab_root_test.dart` (seit F5 grün, lazy Controller): im
   abgebrochenen Suite-Lauf von F7 (27.11.2026, Stand `a64f976`, bis dahin +623 −38) rot; F7 berührt diese Bereiche
   nicht, gegen den sauberen Stand nicht geprüft. Gehören zu F3 bzw. F5.
 
