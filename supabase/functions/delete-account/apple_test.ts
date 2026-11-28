@@ -21,6 +21,7 @@ import {
   APPLE_REVOKE_URL,
   APPLE_TOKEN_URL,
   appleBundleId,
+  appleNonceHash,
   type AppleConfig,
   appleConfigFromEnv,
   AppleRequestError,
@@ -56,8 +57,11 @@ const JWKS = createLocalJWKSet({
 
 const CONFIG: AppleConfig = { teamId: "TEAM123456", keyId: "KEY1234567", privateKeyPem: P8_PEM, clientId: AUDIENCE };
 
+const NONCE_CLAIM = "hashed-nonce";
+
 interface TokenOptions {
   sub?: string | null;
+  nonce?: unknown;
   iat?: number | null;
   exp?: number | null;
   aud?: string;
@@ -68,7 +72,10 @@ interface TokenOptions {
 }
 
 async function identityToken(o: TokenOptions = {}): Promise<string> {
-  const jwt = new SignJWT({ nonce: "hashed-nonce", email: "x@privaterelay.appleid.com" })
+  const extra: Record<string, unknown> = { email: "x@privaterelay.appleid.com" };
+  const nonce = o.nonce === undefined ? NONCE_CLAIM : o.nonce;
+  if (nonce !== null) extra.nonce = nonce;
+  const jwt = new SignJWT(extra)
     .setProtectedHeader({ alg: o.alg ?? "RS256", kid: o.kid ?? KID })
     .setIssuer(o.iss ?? APPLE_ISSUER)
     .setAudience(o.aud ?? AUDIENCE);
@@ -94,8 +101,22 @@ async function assertTokenError(token: string, kind: "invalid" | "unavailable", 
 
 // --- identity token ---
 
-Deno.test("a valid Apple identity token yields its sub and iat", async () => {
-  assertEquals(await verify(await identityToken()), { sub: SUB, iat: NOW_S - 30 });
+Deno.test("a valid Apple identity token yields its sub, iat and nonce", async () => {
+  assertEquals(await verify(await identityToken()), { sub: SUB, iat: NOW_S - 30, nonce: NONCE_CLAIM });
+});
+
+Deno.test("a missing, empty or non-string nonce claim comes back as null", async () => {
+  for (const nonce of [null, "", 42]) {
+    assertEquals((await verify(await identityToken({ nonce }))).nonce, null, String(nonce));
+  }
+});
+
+Deno.test("appleNonceHash is the lowercase hex SHA-256 the app sends to Apple", async () => {
+  assertEquals(await appleNonceHash("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  assertEquals(await appleNonceHash(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  // UTF-8, like utf8.encode in the app.
+  assertEquals(await appleNonceHash("ü"), "607474ca475a9724d7360aba71a56d5df77e61350e3f724cfa1f46e857e2d85f");
+  assertEquals(/^[0-9a-f]{64}$/.test(await appleNonceHash("Nonce-With-UPPER_case.~")), true);
 });
 
 Deno.test("verification uses the given clock, not the machine's", async () => {
@@ -106,6 +127,7 @@ Deno.test("verification uses the given clock, not the machine's", async () => {
   assertEquals(await verifyAppleIdentityToken(token, { audience: AUDIENCE, now: old, jwks: JWKS }), {
     sub: SUB,
     iat: oldS - 10,
+    nonce: NONCE_CLAIM,
   });
   await assertTokenError(token, "invalid");
 });

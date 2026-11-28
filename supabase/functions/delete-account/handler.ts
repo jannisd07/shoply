@@ -1,33 +1,48 @@
 // Request handling of the `delete-account` function (package F9), with every
 // outside effect injected so the contract can be tested without network.
 //
-// POST {method: "apple"|"google"|"email", apple_identity_token?, apple_authorization_code?}
+// POST {method: "apple"|"google"|"email", apple_identity_token?, apple_nonce?, apple_authorization_code?}
 // Authorization: Bearer <user JWT>
 // 200 {ok: true}                              account deleted (DB + auth user in one transaction)
-// 400 {ok: false, error: "bad_request"}        no JSON, over 64 KB, unknown method, apple without token
+// 400 {ok: false, error: "bad_request"}        no JSON, over 64 KB, unknown method, apple without token or nonce
 // 401 {ok: false, error: "unauthorized"}       missing/invalid/anonymous JWT
-// 403 {ok: false, error: "reauth_required"}    sign-in not fresh / Apple token not valid for this account
+// 403 {ok: false, error: "reauth_required"}    session sign-in not fresh / Apple token not valid for this account
 // 405 {ok: false, error: "method_not_allowed"} anything but POST (OPTIONS: CORS preflight)
 // 500 {ok: false, error: "delete_failed"}      lookup or RPC failed; nothing was deleted
 //
-// Order: auth -> body -> reauth -> (Apple: code exchange) -> RPC
-// delete_account -> storage removal -> Apple revoke -> 200. Nothing is
-// deleted before the reauth check passed. Once the RPC succeeded the answer
-// is 200 whatever the best-effort steps after it do.
+// Order: auth -> body -> reauth -> RPC delete_account -> 200. Then, in the
+// background: Apple code exchange + revoke, then storage removal. Nothing is
+// deleted before the reauth check passed, and the single-use Apple code is
+// only spent once the account is gone. The answer goes out right after the
+// RPC, so a slow Storage or Apple call can never turn a deletion into an
+// error the app would read as "nothing was deleted".
+//
+// Freshness (10 min, 60 s skew into the future):
+// - google/email: the sign-in time of the calling session (JWT `amr`, see session.ts).
+// - apple: the identity token's `iat`; its `sub` must be the account's Apple id
+//   and its `nonce` the SHA-256 hex of the `apple_nonce` the app sends.
 //
 // Logs are fixed words and counts only: never user ids, emails, names,
-// tokens, codes or storage paths, and never an outside error message.
+// tokens, codes, nonces or storage paths, and never an outside error message.
 
 import { preflightResponse } from "../_shared/cors.ts";
 import { AiError } from "../_shared/errors.ts";
-import { jsonResponse, readJsonBody } from "../_shared/http.ts";
-import { type AppleIdentityClaims, AppleTokenError, type AppleTokenHint, type AppleTokens } from "./apple.ts";
+import {
+  type AppleIdentityClaims,
+  appleNonceHash,
+  AppleTokenError,
+  type AppleTokenHint,
+  type AppleTokens,
+} from "./apple.ts";
+import { jsonResponse, MAX_BODY_BYTES, readJsonBody } from "./http.ts";
+import type { CallerSession } from "./session.ts";
 
-export const MAX_BODY_BYTES = 64 * 1024;
 /** The app proceeds within 5 minutes; 10 leave room for the confirmation alert. */
 export const FRESH_WINDOW_MS = 10 * 60 * 1000;
 export const FUTURE_SKEW_MS = 60 * 1000;
 export const STORAGE_CHUNK = 100;
+/** Per Storage or Apple call, so the background clean-up always ends. */
+export const STEP_TIMEOUT_MS = 10_000;
 /**
  * The buckets delete_account lists. list-backgrounds is never touched: a list
  * handed over to another member may still show the image.
@@ -59,9 +74,8 @@ export interface AuthIdentity {
   identity_data?: Record<string, unknown>;
 }
 
-/** The parts of the admin user lookup the check reads. */
+/** The parts of the admin user lookup the check reads (`last_sign_in_at` is not one of them). */
 export interface AuthUser {
-  last_sign_in_at?: string | null;
   identities?: readonly AuthIdentity[] | null;
 }
 
@@ -76,8 +90,8 @@ export interface StorageObject {
 }
 
 export interface HandlerDeps {
-  /** The caller's user id; throws AiError (unauthorized / provider_error). */
-  authenticate(req: Request): Promise<string>;
+  /** The verified caller and the session's sign-in time; throws AiError (unauthorized / provider_error). */
+  authenticate(req: Request): Promise<CallerSession>;
   /** Admin lookup; null when the user does not exist, throws when the lookup fails. */
   getAuthUser(userId: string): Promise<AuthUser | null>;
   /** Verified claims; throws AppleTokenError (invalid -> 403, unavailable -> 500). */
@@ -88,23 +102,24 @@ export interface HandlerDeps {
   rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: unknown }>;
   /** Removes up to STORAGE_CHUNK objects of one bucket; throws when the Storage API fails. */
   removeStorage(bucket: string, paths: string[]): Promise<void>;
+  /**
+   * Keeps the clean-up running after the response (EdgeRuntime.waitUntil).
+   * The task never rejects. Default: let it run.
+   */
+  background?: (task: Promise<void>) => void;
+  /** Timeout per Storage or Apple call; default STEP_TIMEOUT_MS. */
+  stepTimeoutMs?: number;
   now?: () => Date;
   log?: (line: string) => void;
 }
 
 type DeleteRequest =
   | { method: "google" | "email" }
-  | { method: "apple"; identityToken: string; authorizationCode: string | null };
-
-/** What the revoke step will do; decided before the RPC because the code is single-use and short-lived. */
-type RevokePlan =
-  | { kind: "revoke"; token: string; hint: AppleTokenHint }
-  | { kind: "skip"; reason: "no_config" | "no_code" | "exchange_failed" | "no_token" }
-  | { kind: "none" };
+  | { method: "apple"; identityToken: string; nonce: string; authorizationCode: string | null };
 
 interface Prepared {
   userId: string;
-  revoke: RevokePlan;
+  request: DeleteRequest;
 }
 
 const RPC_COUNTS = ["lists_deleted", "lists_handed_over", "lists_left", "recipes_deleted", "trips_deleted"] as const;
@@ -119,6 +134,10 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
 /** Null for anything the contract calls bad_request. */
 function parseRequest(body: unknown): DeleteRequest | null {
   const fields = asRecord(body);
@@ -128,19 +147,14 @@ function parseRequest(body: unknown): DeleteRequest | null {
   if (typeof method !== "string" || !METHODS.includes(method)) return null;
   if (method !== "apple") return { method: method as "google" | "email" };
 
-  const token = fields.apple_identity_token;
-  if (typeof token !== "string" || token.length === 0) return null;
+  const token = nonEmptyString(fields.apple_identity_token);
+  const nonce = nonEmptyString(fields.apple_nonce);
+  if (token === null || nonce === null) return null;
   const code = fields.apple_authorization_code;
   let authorizationCode: string | null = null;
   if (typeof code === "string") authorizationCode = code.length > 0 ? code : null;
   else if (code !== undefined && code !== null) return null;
-  return { method: "apple", identityToken: token, authorizationCode };
-}
-
-function parseTime(value: unknown): number | null {
-  if (typeof value !== "string") return null;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
+  return { method: "apple", identityToken: token, nonce, authorizationCode };
 }
 
 function isFresh(atMs: number, now: Date): boolean {
@@ -183,16 +197,27 @@ function countsOf(result: unknown): string {
   }).join(" ");
 }
 
+/** Rejects after `ms`; the timer is cleared as soon as `work` settles. */
+function withTimeout<T>(work: PromiseLike<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("timed out")), ms);
+  });
+  return Promise.race([Promise.resolve(work), timeout]).finally(() => clearTimeout(timer));
+}
+
 export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Response> {
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? ((line: string) => console.log(line));
   const say = (step: string) => log(`[delete-account] ${step}`);
+  const stepTimeoutMs = deps.stepTimeoutMs ?? STEP_TIMEOUT_MS;
+  const background = deps.background ?? ((_task: Promise<void>) => {});
 
   /** Reauth for the request; a Response when it must stop here. */
-  async function checkReauth(request: DeleteRequest, userId: string): Promise<Response | null> {
+  async function checkReauth(request: DeleteRequest, session: CallerSession): Promise<Response | null> {
     let user: AuthUser | null;
     try {
-      user = await deps.getAuthUser(userId);
+      user = await deps.getAuthUser(session.userId);
     } catch {
       say("lookup=failed");
       return failure("delete_failed");
@@ -209,19 +234,20 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     };
 
     if (request.method !== "apple") {
-      // Any fresh sign-in counts, whatever its provider: the app signs in again
-      // with the account's own method (Google, or an email code) right before
-      // this call, and a sign-in of any kind inside the window proves the
-      // person holds the account now. A matching provider would add nothing.
-      const signedIn = parseTime(user.last_sign_in_at);
-      if (signedIn === null) return required("no_sign_in");
-      if (!isFresh(signedIn, at)) return required("stale");
+      // The calling session must itself be a fresh sign-in. Its provider does
+      // not matter: the app signs in again with the account's own method
+      // (Google, or an email code) right before this call, which starts a new
+      // session, and holding a session that new is the proof. A sign-in on
+      // another device or a token refresh does not make this session fresh.
+      if (session.sessionAuthAtMs === null) return required("no_amr");
+      if (!isFresh(session.sessionAuthAtMs, at)) return required("stale");
       say(`reauth=ok method=${request.method}`);
       return null;
     }
 
-    // Apple re-confirms without a new Supabase sign-in, so the signed identity
-    // token is the proof, and it must belong to this account's Apple identity.
+    // Apple re-confirms without a new Supabase session, so the signed identity
+    // token is the proof: issued for this request (nonce), for this account's
+    // Apple identity (sub), and recently (iat).
     const subjects = appleSubjects(user.identities);
     if (subjects.length === 0) return required("no_apple_identity");
     let claims: AppleIdentityClaims;
@@ -235,40 +261,18 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
       return required("token_invalid");
     }
     if (!subjects.includes(claims.sub)) return required("apple_mismatch");
+    if (claims.nonce === null || claims.nonce !== await appleNonceHash(request.nonce)) {
+      return required("nonce_mismatch");
+    }
     if (!isFresh(claims.iat * 1000, at)) return required("token_stale");
     say("reauth=ok method=apple");
     return null;
   }
 
-  /** Exchanges the code before the RPC: Apple's codes are single-use and expire within minutes. */
-  async function planRevoke(request: DeleteRequest): Promise<RevokePlan> {
-    if (request.method !== "apple") return { kind: "none" };
-    if (!deps.appleTokens) return { kind: "skip", reason: "no_config" };
-    if (!request.authorizationCode) return { kind: "skip", reason: "no_code" };
-    let tokens: AppleTokens;
-    try {
-      tokens = await deps.appleTokens.exchangeCode(request.authorizationCode);
-    } catch {
-      // Revoking is best effort; it never blocks the deletion.
-      say("apple_exchange=failed");
-      return { kind: "skip", reason: "exchange_failed" };
-    }
-    if (tokens.refreshToken) {
-      say("apple_exchange=ok");
-      return { kind: "revoke", token: tokens.refreshToken, hint: "refresh_token" };
-    }
-    if (tokens.accessToken) {
-      say("apple_exchange=ok");
-      return { kind: "revoke", token: tokens.accessToken, hint: "access_token" };
-    }
-    say("apple_exchange=no_token");
-    return { kind: "skip", reason: "no_token" };
-  }
-
   async function prepare(req: Request): Promise<Response | Prepared> {
-    let userId: string;
+    let session: CallerSession;
     try {
-      userId = await deps.authenticate(req);
+      session = await deps.authenticate(req);
     } catch (err) {
       if (err instanceof AiError && err.code === "unauthorized") {
         say("auth=unauthorized");
@@ -289,18 +293,47 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
       return failure("bad_request");
     }
 
-    const denied = await checkReauth(request, userId);
+    const denied = await checkReauth(request, session);
     if (denied) return denied;
-    return { userId, revoke: await planRevoke(request) };
+    return { userId: session.userId, request };
+  }
+
+  /** Exchange and revoke, only after the RPC: the code is single-use. Never throws. */
+  async function revokeApple(request: DeleteRequest): Promise<void> {
+    if (request.method !== "apple") return;
+    const apple = deps.appleTokens;
+    if (!apple) return say("apple_revoke=skipped reason=no_config");
+    if (!request.authorizationCode) return say("apple_revoke=skipped reason=no_code");
+
+    let tokens: AppleTokens;
+    try {
+      tokens = await withTimeout(apple.exchangeCode(request.authorizationCode), stepTimeoutMs);
+    } catch {
+      say("apple_exchange=failed");
+      return say("apple_revoke=skipped reason=exchange_failed");
+    }
+    const target: { token: string; hint: AppleTokenHint } | null = tokens.refreshToken
+      ? { token: tokens.refreshToken, hint: "refresh_token" }
+      : tokens.accessToken
+      ? { token: tokens.accessToken, hint: "access_token" }
+      : null;
+    if (!target) {
+      say("apple_exchange=no_token");
+      return say("apple_revoke=skipped reason=no_token");
+    }
+    say("apple_exchange=ok");
+    try {
+      await withTimeout(apple.revokeToken(target.token, target.hint), stepTimeoutMs);
+      say("apple_revoke=ok");
+    } catch {
+      say("apple_revoke=failed");
+    }
   }
 
   /** Removes the listed objects per bucket in chunks, each retried once. Never throws. */
   async function removeStorage(result: unknown): Promise<void> {
     const objects = storageOf(result);
-    if (!objects) {
-      say("storage=unreadable");
-      return;
-    }
+    if (!objects) return say("storage=unreadable");
     const byBucket = new Map<string, Set<string>>();
     let skipped = 0;
     for (const { bucket, name } of objects) {
@@ -315,7 +348,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
 
     const attempt = async (bucket: string, paths: string[]): Promise<boolean> => {
       try {
-        await deps.removeStorage(bucket, paths);
+        await withTimeout(deps.removeStorage(bucket, paths), stepTimeoutMs);
         return true;
       } catch {
         return false;
@@ -334,18 +367,19 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     say(`storage objects=${total} leftover=${leftover}${skipped > 0 ? ` skipped=${skipped}` : ""}`);
   }
 
-  async function revoke(plan: RevokePlan): Promise<void> {
-    if (plan.kind === "none") return;
-    if (plan.kind === "skip" || !deps.appleTokens) {
-      say(`apple_revoke=skipped reason=${plan.kind === "skip" ? plan.reason : "no_config"}`);
-      return;
-    }
+  /** Apple first: its code expires minutes after the sign-in, storage has no deadline. */
+  async function cleanUp(result: unknown, request: DeleteRequest): Promise<void> {
     try {
-      await deps.appleTokens.revokeToken(plan.token, plan.hint);
-      say("apple_revoke=ok");
+      await revokeApple(request);
     } catch {
       say("apple_revoke=failed");
     }
+    try {
+      await removeStorage(result);
+    } catch {
+      say("storage=failed");
+    }
+    say("cleanup=done");
   }
 
   return async (req) => {
@@ -377,14 +411,14 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     }
     say(`rpc=ok ${countsOf(result)}`);
 
-    // The account is gone from here on: what follows is best effort and the answer stays 200.
+    // The account is gone: answer now, clean up behind the response.
+    const response = jsonResponse({ ok: true });
+    say("respond status=200");
     try {
-      await removeStorage(result);
-      await revoke(prepared.revoke);
+      background(cleanUp(result, prepared.request));
     } catch {
-      say("cleanup=failed");
+      say("background=failed");
     }
-    say("done status=200");
-    return jsonResponse({ ok: true });
+    return response;
   };
 }

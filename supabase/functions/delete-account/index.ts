@@ -1,9 +1,11 @@
 // Supabase Edge Function `delete-account` (package F9, Apple guideline
 // 5.1.1(v)): deletes the caller's account after a fresh sign-in. Contract and
-// order of checks: handler.ts. Apple pieces: apple.ts. The deletion itself is
-// the RPC `public.delete_account` (one transaction: lists handed over or
-// deleted, recipes, trips, public.users and auth.users); this function then
-// removes the person's storage objects and revokes the Apple token.
+// order of checks: handler.ts. Session sign-in time: session.ts. Apple pieces:
+// apple.ts. The deletion itself is the RPC `public.delete_account` (one
+// transaction: lists handed over or deleted, recipes, trips, public.users and
+// auth.users). The function answers 200 right after it, then revokes the
+// Apple token and removes the person's storage objects in the background
+// (EdgeRuntime.waitUntil), each call with a 10 s timeout.
 //
 // Apply migration 20261128000000_f9_delete_account.sql first: without the RPC
 // every request ends in 500 delete_failed and nothing is deleted.
@@ -12,7 +14,8 @@
 // injected by Supabase (the service role is used only for the user lookup, the
 // RPC and storage). Optional, all three or none, for the Apple token revoke:
 // APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY (.p8, PKCS#8 PEM). Optional
-// APPLE_BUNDLE_ID (default com.dominik.shoply).
+// APPLE_BUNDLE_ID (default com.dominik.shoply). They are read once per
+// isolate, so deploy again after setting them.
 //
 // Deploy (owner only, after an explicit yes):
 //   supabase functions deploy delete-account --project-ref rtwzzerhgieyxsijemsd
@@ -31,6 +34,7 @@ import {
   verifyAppleIdentityToken,
 } from "./apple.ts";
 import { createHandler } from "./handler.ts";
+import { authenticateSession } from "./session.ts";
 
 /** Builds on first use, so a missing secret becomes a delete_failed, not a crash at boot. */
 function once<T>(make: () => T): () => T {
@@ -47,8 +51,19 @@ const admin = once((): SupabaseClient =>
 const appleConfig = appleConfigFromEnv();
 const appleAudience = appleBundleId();
 
+interface EdgeRuntimeGlobal {
+  waitUntil?: (task: Promise<unknown>) => void;
+}
+
+/** Keeps the isolate alive for the clean-up on Supabase; elsewhere the promise just runs. */
+function background(task: Promise<void>): void {
+  const guarded = task.catch(() => console.log("[delete-account] cleanup=failed"));
+  const runtime = (globalThis as unknown as { EdgeRuntime?: EdgeRuntimeGlobal }).EdgeRuntime;
+  runtime?.waitUntil?.(guarded);
+}
+
 Deno.serve(createHandler({
-  authenticate: (req) => getUserId(req),
+  authenticate: (req) => authenticateSession(req, (r) => getUserId(r)),
   getAuthUser: async (userId) => {
     const { data, error } = await admin().auth.admin.getUserById(userId);
     if (error) {
@@ -69,4 +84,5 @@ Deno.serve(createHandler({
     const { error } = await admin().storage.from(bucket).remove(paths);
     if (error) throw new Error("storage remove failed");
   },
+  background,
 }));

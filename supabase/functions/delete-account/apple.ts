@@ -36,6 +36,8 @@ export interface AppleIdentityClaims {
   sub: string;
   /** Seconds since the epoch. */
   iat: number;
+  /** The nonce the app passed to Apple (the SHA-256 hex of its raw nonce), null when absent. */
+  nonce: string | null;
 }
 
 /**
@@ -92,12 +94,22 @@ export async function verifyAppleIdentityToken(
     const unavailable = !(err instanceof errors.JOSEError) || KEYS_UNAVAILABLE.has(err.code);
     throw new AppleTokenError(unavailable ? "unavailable" : "invalid");
   }
-  const { sub, iat, exp } = payload;
+  const { sub, iat, exp, nonce } = payload;
   // jose only checks the time claims that are present; a token without them would never age.
   if (typeof sub !== "string" || sub.length === 0 || typeof iat !== "number" || typeof exp !== "number") {
     throw new AppleTokenError("invalid");
   }
-  return { sub, iat };
+  return { sub, iat, nonce: typeof nonce === "string" && nonce.length > 0 ? nonce : null };
+}
+
+/**
+ * Lowercase hex SHA-256 of the raw nonce, the form the app hands Apple
+ * (`sha256.convert(utf8.encode(raw)).toString()`), so it equals the token's
+ * `nonce` claim only for the request that asked Apple for this token.
+ */
+export async function appleNonceHash(rawNonce: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawNonce));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export interface AppleConfig {
