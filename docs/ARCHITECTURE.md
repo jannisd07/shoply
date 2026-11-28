@@ -127,6 +127,8 @@ lokalen Providern: `/history` (V4, Monatsrückblick), `/history/:tripId` (V5), `
 - Der Rezepte-Tab lädt die Liste **einmal** über `recipesProvider`. Neu, Top-Autoren, Kategorien, "Für dich" und
   Suche werden im Speicher berechnet (`screens/recipes/recipes_home_data.dart`). Suche: lokaler Filter, 250 ms Debounce.
 - `refreshRecipeData(ref)` invalidiert alles Rezept-bezogene.
+- Die Ersteller-Seite liegt im Rezepte-Tab (`/recipes/author/:authorId`, Pfad über `creatorPath()`), damit die
+  Tab-Leiste bleibt; `/author/:id` aus Links leitet dorthin weiter.
 - Aufrufe zählt nur `RecipeService.trackRecipeView` (einmal pro Öffnen). Keyword-Labels: `recipe_auto_labeler.dart`.
 - Karten in Scroll-Listen benutzen **kein** `AdaptiveGlass` mehr (jedes war eine native UiKitView). Glas nur noch
   auf fester Chrome (Suchkopf, Buttons).

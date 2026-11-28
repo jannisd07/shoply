@@ -2,6 +2,22 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-11-27: Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall (Fertig-Phase F5)
+
+- Avo-Tab: Inhalt scrollt sichtbar unter Composer, Tab-Bar und Toolbar (Scroll-Kante folgt dem Gerät), angeheftetes
+  Statusband und Kontext-Kapsel sind Glas; Gespräch bleibt beim Öffnen der Tastatur unten verankert; Kontextmenü an
+  der Fingerposition (lange Antworten), „Teilen“; Zeilen mit Tipp-Hervorhebung (`AvoPressRow`); Streamen baut nur
+  den letzten Block neu; neun neue `AvoIcons`, keine CupertinoIcons mehr im Avo-Tab.
+- Rezepte: Inline-Titel in der Toolbar auf allen Seiten, Suchfeld bleibt bei aktiver Suche oben stehen,
+  Kontextmenüs mit Vorschau (Karten, Bibliothek, Zutaten, Schritte), iOS-Wischen über `SwipeActions`, Ersteller-Seite
+  liegt jetzt im Rezepte-Tab (`/recipes/author/:id`, `/author/:id` leitet weiter), Suche zwischengespeichert,
+  Offline-Leerzustände. Kochmodus: Seiten laufen unter die Glasleisten, Portionen inline. Editor: Zeiten als
+  Inline-Räder statt Minuten-Stepper, Zurück-Wischen folgt dem Finger, Kopf schwebt über dem Inhalt.
+- Paywall: Ladezustand statt sofortigem Fehler, Offline-Zustand reagiert auf das Netz, Schließen funktioniert auch
+  nach `shoply://pro`, Testphase nur noch, wenn StoreKit ein Gratis-Angebot meldet, schwebende Glas-Kaufleiste,
+  Wiederherstellen meldet echte Fehler.
+- Neu in `AvoMotion`: `AvoSpringCurve`, `standardCurve`, `standardSettle` (Feder für `AnimatedSize` u. Ä.).
+
 ## 2026-11-27: Liste und Einkaufsmodus fertig für TestFlight (Fertig-Phase, F1)
 
 - Rückgängig im Hinweis hakt nichts mehr ab: Ein Tipp, der erst nach Ablauf des Hinweises ankam, traf die Zeile
