@@ -76,7 +76,7 @@ void main() {
     expect(id, 'new');
   });
 
-  testWidgets('without a market: "No fixed store", nothing saved', (
+  testWidgets('without a market: "No store", nothing saved', (
     tester,
   ) async {
     final stores = _Stores();
@@ -94,7 +94,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('No fixed store'), findsOneWidget);
+    expect(find.text('No store'), findsOneWidget);
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
     expect(stores.writes, isEmpty);

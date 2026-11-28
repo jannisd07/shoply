@@ -59,6 +59,16 @@ class LiquidGlassContainer extends StatelessWidget {
       children: [
         Positioned.fill(
           child: UiKitView(
+            // The native view reads its parameters only when it is created:
+            // a new view for new parameters, or a button that turns enabled
+            // keeps untinted glass under its white label.
+            key: ValueKey((
+              cornerRadius,
+              isCircle,
+              interactive,
+              clearStyle,
+              tint?.toARGB32(),
+            )),
             viewType: 'shoply/liquid_glass',
             creationParams: <String, dynamic>{
               'cornerRadius': cornerRadius,

@@ -149,7 +149,7 @@ void main() {
       expect(find.text('Store order'), findsOneWidget);
       expect(find.text('Show offers'), findsOneWidget);
       expect(find.text('Store for this list'), findsOneWidget);
-      expect(find.text('No fixed store'), findsOneWidget);
+      expect(find.text('No store'), findsOneWidget);
       expect(find.text('MEMBERS (2)'), findsOneWidget);
       expect(find.text('You · Creator'), findsOneWidget);
       expect(find.text('Invite people'), findsOneWidget);
