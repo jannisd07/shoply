@@ -2,6 +2,25 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-11-27: Liste und Einkaufsmodus fertig für TestFlight (Fertig-Phase, F1)
+
+- Rückgängig im Hinweis hakt nichts mehr ab: Ein Tipp, der erst nach Ablauf des Hinweises ankam, traf die Zeile
+  darunter. Danach bleibt 0,8 s nur die Stelle von „Widerrufen“ aktiv und führt die Aktion noch aus. Schwebende
+  Glas-Flächen (`GlassSurface`) nehmen Tipps auf ihrer ganzen Form an, statt sie durch das native Glas an Zeilen
+  dahinter durchzulassen. Neu: `AvoToastClearance` hält den Hinweis über Eingabeleiste, Vorschlägen und
+  „Einkauf abschließen“ (Liste, Einkaufsmodus, Avo-Tab).
+- „Einkauf abschließen“ ist vor dem ersten Haken deckendes Glas mit gedämpfter Schrift statt halb durchsichtig
+  (schwebender `AppButton` deaktiviert); `AppButton.heightOf` statt kopierter Maße.
+- Keine leeren grauen Kästchen neben Artikeln: ohne mögliches Bild rückt die Zeile bündig, in Abschnitten mit Bildern
+  und im Artikel-Vollbild steht ein ruhiges Beutel-Symbol; Trennlinien beginnen an der Textkante.
+- Return im Eingabefeld schickt ab, die Tastatur bleibt offen.
+- Offline: Hinzufügen, Abhaken, Ändern und Löschen laufen über `ItemWriteQueue` (erst gespeichert, dann gesendet, je
+  Konto und Zeile in Tipp-Reihenfolge, Client-UUID, Mengen-Erhöhung relativ). Rückgängig beim Löschen bringt dieselbe
+  Zeile zurück, auch im Artikel-Vollbild. „Einkauf abschließen“ wartet höchstens 2 s auf wartende Änderungen.
+- Kategorie: Ein Tiefkühl-Hinweis im Namen (Tiefkühl…, TK, tiefgekühlt, gefroren) gewinnt vor dem Lebensmittelwort;
+  Gefrierbeutel und andere Behälter bleiben Haushalt.
+- Haptik: nativer Kanal `shoply/haptics` (Erfolg, Warnung, Fehler) statt Rückfall auf einfache Vibration.
+
 ## 2026-11-27: Kalorien für TestFlight (Fertig-Phase, F6)
 
 - Gewicht (`/calories/weight`) und „Was kann ich essen?“ (`/calories/ideas`) in D2 neu gebaut; die alten Screens Woche

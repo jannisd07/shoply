@@ -31,6 +31,18 @@ eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F1
         and tablename in ('users', 'shopping_lists', 'list_members', 'shopping_items')
       order by tablename, cmd, policyname;
       ```
+- [ ] Im selben Durchgang für F1 (Offline-Warteschlange) nachsehen, ob ein Trigger `shopping_items.updated_at` selbst
+      setzt (nur lesen):
+      ```sql
+      select tgname, pg_get_triggerdef(oid)
+      from pg_trigger
+      where tgrelid = 'public.shopping_items'::regclass and not tgisinternal;
+      ```
+      Zwei Antworten zählen: Darf ein INSERT auf `shopping_items` eine von der App gewählte `id` mitgeben (Policy oben;
+      sonst nimmt die App die Server-ID, und ein Hinzufügen nach Verbindungsabbruch kann doppelt ankommen)? Setzt ein
+      Trigger `updated_at` (dann kann eine Mengen-Erhöhung nach verlorener Antwort doppelt zählen)? Ergebnis in
+      `docs/finish/PLAN.md` bei F10 vermerken. Nicht nötig für TestFlight; die sichere Lösung wäre später eine RPC
+      `increase_item(id, delta, op_id)` (Migration).
 - [ ] Alten Gemini-Key loswerden: Zeile `geminiApiKey` aus `lib/core/config/env.dart` löschen (auf beiden Macs, wird
       nirgends benutzt; im Release-Build 1.2.0 steckt er nachweislich nicht, aber in alten Builds), den Key in Google AI
       Studio widerrufen. Falls du die CI nutzt: Secret `ENV_DART_BASE64` neu
