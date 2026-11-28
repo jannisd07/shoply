@@ -33,9 +33,12 @@ const Map<String, String> paywallEn = {
   'pro_trial_start_monthly': '{date}: subscription starts, {price} a month',
   'pro_trial_used': 'You have already used the trial.',
   'pro_cta_trial': 'Try {days} days free',
+  'pro_cta_trial_month': 'Try 1 month free',
+  'pro_cta_trial_months': 'Try {months} months free',
   'pro_cta_subscribe': 'Subscribe',
   'pro_cta_monthly': 'Subscribe for {price} a month',
   'pro_cta_working': 'Buying…',
+  'pro_cta_loading': 'Loading…',
   'pro_footnote_yearly':
       'Then {price} a year. Renews automatically. Cancel anytime in your iPhone settings.',
   'pro_footnote_monthly':
@@ -59,7 +62,6 @@ const Map<String, String> paywallEn = {
   'pro_restore_failed': 'Restoring didn’t work.',
   'pro_active_title': 'You have {pro}',
   'pro_active_trial': 'Trial until {date}',
-  'pro_active_until': 'Active until {date}',
   'pro_active_cancelled': 'Cancelled · active until {date}',
   'pro_active': 'Active',
   'pro_manage': 'Manage subscription',
@@ -101,9 +103,12 @@ const Map<String, String> paywallDe = {
   'pro_trial_start_monthly': '{date}: Abo beginnt, {price} im Monat',
   'pro_trial_used': 'Die Testphase hast du schon genutzt.',
   'pro_cta_trial': '{days} Tage gratis testen',
+  'pro_cta_trial_month': '1 Monat gratis testen',
+  'pro_cta_trial_months': '{months} Monate gratis testen',
   'pro_cta_subscribe': 'Abonnieren',
   'pro_cta_monthly': 'Für {price} im Monat abonnieren',
   'pro_cta_working': 'Wird gekauft …',
+  'pro_cta_loading': 'Wird geladen …',
   'pro_footnote_yearly':
       'Danach {price} pro Jahr. Verlängert sich automatisch. Jederzeit in den iPhone-Einstellungen kündbar.',
   'pro_footnote_monthly':
@@ -127,7 +132,6 @@ const Map<String, String> paywallDe = {
   'pro_restore_failed': 'Wiederherstellen hat nicht geklappt.',
   'pro_active_title': 'Du hast {pro}',
   'pro_active_trial': 'Testphase bis {date}',
-  'pro_active_until': 'Aktiv bis {date}',
   'pro_active_cancelled': 'Gekündigt · aktiv bis {date}',
   'pro_active': 'Aktiv',
   'pro_manage': 'Abo verwalten',

@@ -1,7 +1,19 @@
 import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
+
 import 'package:in_app_purchase/in_app_purchase.dart';
+// A transitive dependency of in_app_purchase (its iOS implementation); it is
+// the only place StoreKit's introductory offers can be read.
+// ignore: depend_on_referenced_packages
+import 'package:in_app_purchase_storekit/in_app_purchase_storekit.dart';
+// ignore: depend_on_referenced_packages
+import 'package:in_app_purchase_storekit/store_kit_2_wrappers.dart';
+// ignore: depend_on_referenced_packages
+import 'package:in_app_purchase_storekit/store_kit_wrappers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import 'package:shoply/data/services/supabase_service.dart';
 
 /// Subscription product IDs - must match App Store Connect / Google Play Console
@@ -17,12 +29,184 @@ class SubscriptionProducts {
 /// Subscription status enum
 enum SubscriptionStatus { unknown, notSubscribed, subscribed, expired, pending }
 
+/// Where the store query for the products stands.
+enum ProductsLoad {
+  /// Not asked yet (the service starts in the background after launch).
+  idle,
+
+  /// Waiting for the App Store.
+  loading,
+
+  /// The products arrived.
+  loaded,
+
+  /// The App Store did not answer in time, answered with an error or
+  /// returned no products.
+  failed,
+}
+
+/// Unit of a [ProTrialOffer].
+enum ProTrialUnit { day, week, month, year }
+
+/// A free trial the App Store offers with a subscription (its introductory
+/// offer with the payment mode "free trial"), e.g. 2 weeks or 1 month.
+@immutable
+class ProTrialOffer {
+  /// A trial of [count] × [unit].
+  const ProTrialOffer({required this.count, required this.unit, this.eligible});
+
+  /// How many [unit]s the trial lasts.
+  final int count;
+
+  /// The unit of [count].
+  final ProTrialUnit unit;
+
+  /// Apple's answer whether this Apple ID still gets the offer; null when
+  /// StoreKit cannot say (StoreKit 1, or the check failed).
+  final bool? eligible;
+
+  /// The free trial in [product]'s introductory offer; null without one
+  /// (no offer, a paid offer, Android, plain test products).
+  static ProTrialOffer? of(ProductDetails product) {
+    if (product is AppStoreProduct2Details) {
+      for (final offer
+          in product.sk2Product.subscription?.promotionalOffers ??
+              const <SK2SubscriptionOffer>[]) {
+        if (offer.type != SK2SubscriptionOfferType.introductory ||
+            offer.paymentMode != SK2SubscriptionOfferPaymentMode.freeTrial) {
+          continue;
+        }
+        final unit = switch (offer.period.unit) {
+          SK2SubscriptionPeriodUnit.day => ProTrialUnit.day,
+          SK2SubscriptionPeriodUnit.week => ProTrialUnit.week,
+          SK2SubscriptionPeriodUnit.month => ProTrialUnit.month,
+          SK2SubscriptionPeriodUnit.year => ProTrialUnit.year,
+        };
+        return _make(offer.period.value * math.max(1, offer.periodCount), unit);
+      }
+      return null;
+    }
+    if (product is AppStoreProductDetails) {
+      final intro = product.skProduct.introductoryPrice;
+      if (intro == null ||
+          intro.paymentMode != SKProductDiscountPaymentMode.freeTrail) {
+        return null;
+      }
+      final unit = switch (intro.subscriptionPeriod.unit) {
+        SKSubscriptionPeriodUnit.day => ProTrialUnit.day,
+        SKSubscriptionPeriodUnit.week => ProTrialUnit.week,
+        SKSubscriptionPeriodUnit.month => ProTrialUnit.month,
+        SKSubscriptionPeriodUnit.year => ProTrialUnit.year,
+      };
+      return _make(
+        intro.subscriptionPeriod.numberOfUnits *
+            math.max(1, intro.numberOfPeriods),
+        unit,
+      );
+    }
+    return null;
+  }
+
+  static ProTrialOffer? _make(int count, ProTrialUnit unit) =>
+      count > 0 ? ProTrialOffer(count: count, unit: unit) : null;
+
+  /// This offer with Apple's eligibility answer.
+  ProTrialOffer withEligible(bool? value) =>
+      ProTrialOffer(count: count, unit: unit, eligible: value);
+
+  /// Length in days for day and week trials; null for months and years.
+  int? get days => switch (unit) {
+    ProTrialUnit.day => count,
+    ProTrialUnit.week => count * 7,
+    _ => null,
+  };
+
+  /// Length in months for month and year trials; null for days and weeks.
+  int? get months => switch (unit) {
+    ProTrialUnit.month => count,
+    ProTrialUnit.year => count * 12,
+    _ => null,
+  };
+
+  /// The day the subscription starts when the trial begins on [start]
+  /// (calendar months; the 31st becomes the last day of a shorter month).
+  DateTime endFrom(DateTime start) {
+    final d = days;
+    if (d != null) return DateTime(start.year, start.month, start.day + d);
+    final month = start.month + months!;
+    final lastDay = DateTime(start.year, month + 1, 0).day;
+    return DateTime(start.year, month, math.min(start.day, lastDay));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProTrialOffer &&
+      other.count == count &&
+      other.unit == unit &&
+      other.eligible == eligible;
+
+  @override
+  int get hashCode => Object.hash(count, unit, eligible);
+}
+
+/// Asks StoreKit 2 whether this Apple ID may still use [productId]'s
+/// introductory offer.
+typedef IntroEligibilityCheck = Future<bool> Function(String productId);
+
 /// Service for handling in-app subscriptions (iOS & Android)
 class SubscriptionService {
-  static final SubscriptionService instance = SubscriptionService._();
-  SubscriptionService._();
+  static final SubscriptionService instance = SubscriptionService._(
+    InAppPurchase.instance,
+  );
 
-  final InAppPurchase _iap = InAppPurchase.instance;
+  SubscriptionService._(
+    this._iap, {
+    this.productsTimeout = const Duration(seconds: 10),
+    this.serverTimeout = const Duration(seconds: 15),
+    this.restoreSettle = const Duration(seconds: 1),
+    IntroEligibilityCheck? introEligible,
+  }) : _introEligible =
+           introEligible ?? SK2Product.isIntroductoryOfferEligible;
+
+  /// A service on [iap] with short waits, for tests.
+  @visibleForTesting
+  factory SubscriptionService.test(
+    InAppPurchase iap, {
+    Duration productsTimeout = const Duration(milliseconds: 50),
+    Duration serverTimeout = const Duration(milliseconds: 50),
+    Duration restoreSettle = const Duration(milliseconds: 10),
+    IntroEligibilityCheck? introEligible,
+  }) => SubscriptionService._(
+    iap,
+    productsTimeout: productsTimeout,
+    serverTimeout: serverTimeout,
+    restoreSettle: restoreSettle,
+    introEligible: introEligible ?? (_) async => true,
+  );
+
+  final InAppPurchase _iap;
+
+  /// How long the App Store may take for the products before the paywall
+  /// says it cannot be reached.
+  final Duration productsTimeout;
+
+  /// How long Apple may take to say whether the trial is still open; the
+  /// shorter of 3 s and [productsTimeout].
+  Duration get _eligibilityTimeout {
+    const cap = Duration(seconds: 3);
+    return productsTimeout < cap ? productsTimeout : cap;
+  }
+
+  /// How long a call to the account (`activate_subscription`, the status
+  /// row) may take; the purchase stays valid in StoreKit either way.
+  final Duration serverTimeout;
+
+  /// How long a restore waits for StoreKit to replay a transaction after
+  /// `restorePurchases()` returned (it sends them before it returns, the
+  /// stream delivers them a moment later). Only "nothing found" waits it out.
+  final Duration restoreSettle;
+
+  final IntroEligibilityCheck _introEligible;
 
   // Stream subscription for purchase updates
   StreamSubscription<List<PurchaseDetails>>? _subscription;
@@ -52,6 +236,25 @@ class SubscriptionService {
   bool _isLoading = false;
   bool get isLoading => _isLoading;
 
+  /// Where the product query stands; the paywall shows "loading" until it
+  /// is [ProductsLoad.loaded] or [ProductsLoad.failed].
+  final ValueNotifier<ProductsLoad> productsLoad = ValueNotifier(
+    ProductsLoad.idle,
+  );
+  Future<void>? _productsInFlight;
+
+  /// The free trial per product id, as StoreKit reports it (set together
+  /// with the products).
+  final ValueNotifier<Map<String, ProTrialOffer>> trialOffers = ValueNotifier(
+    const {},
+  );
+
+  /// Purchases being written to the account right now.
+  final Set<Future<void>> _activations = {};
+
+  /// Completed when a restore sees its first replayed transaction.
+  Completer<void>? _restoreSeen;
+
   // SharedPreferences key
   static const String _subscriptionKey = 'subscription_status';
   static const String _subscriptionExpiryKey = 'subscription_expiry';
@@ -64,6 +267,7 @@ class SubscriptionService {
     final available = await _iap.isAvailable();
     if (!available) {
       debugPrint('⚠️ [SUBSCRIPTION] In-app purchases not available');
+      productsLoad.value = ProductsLoad.failed;
       _status = SubscriptionStatus.notSubscribed;
       _statusController.add(_status);
       await refreshStatusForCurrentUser();
@@ -81,7 +285,7 @@ class SubscriptionService {
     );
 
     // Load products from store
-    await _loadProducts();
+    await loadProducts();
 
     // The account entitlement (users.subscription_*) is the source of truth.
     // No silent restorePurchases() here: StoreKit restore also returns lapsed
@@ -93,8 +297,16 @@ class SubscriptionService {
     debugPrint('✅ [SUBSCRIPTION] Subscription service initialized');
   }
 
-  /// Load products from the store
+  /// Loads the products (and their free trials) from the store; a call
+  /// while one runs joins it. Ends in [ProductsLoad.loaded] or
+  /// [ProductsLoad.failed], at the latest after [productsTimeout].
+  Future<void> loadProducts() =>
+      _productsInFlight ??= _loadProducts().whenComplete(
+        () => _productsInFlight = null,
+      );
+
   Future<void> _loadProducts() async {
+    productsLoad.value = ProductsLoad.loading;
     debugPrint('💳 [SUBSCRIPTION] Loading products...');
     debugPrint(
       '💳 [SUBSCRIPTION] Requesting IDs: ${SubscriptionProducts.allIds}',
@@ -102,9 +314,9 @@ class SubscriptionService {
 
     try {
       final stopwatch = Stopwatch()..start();
-      final response = await _iap.queryProductDetails(
-        SubscriptionProducts.allIds,
-      );
+      final response = await _iap
+          .queryProductDetails(SubscriptionProducts.allIds)
+          .timeout(productsTimeout);
       stopwatch.stop();
 
       debugPrint(
@@ -136,13 +348,22 @@ class SubscriptionService {
         debugPrint(
           '❌ [SUBSCRIPTION] Error details: ${response.error?.details}',
         );
-        _errorController.add('Failed to load subscription options');
+        productsLoad.value = ProductsLoad.failed;
         return;
       }
 
-      _products = response.productDetails;
-      _productsController.add(_products);
-      debugPrint('✅ [SUBSCRIPTION] Loaded ${_products.length} products');
+      if (response.productDetails.isEmpty) {
+        productsLoad.value = ProductsLoad.failed;
+      } else {
+        // Trials first, so the paywall switches its label only once.
+        trialOffers.value = await _trialOffersOf(response.productDetails);
+        _products = response.productDetails;
+        _productsController.add(_products);
+        productsLoad.value = ProductsLoad.loaded;
+      }
+      debugPrint(
+        '✅ [SUBSCRIPTION] Loaded ${response.productDetails.length} products',
+      );
 
       for (final product in _products) {
         debugPrint(
@@ -157,11 +378,47 @@ class SubscriptionService {
           '⚠️ [SUBSCRIPTION] No products AND no errors — StoreKit config may not be linked to scheme',
         );
       }
+    } on TimeoutException {
+      debugPrint('❌ [SUBSCRIPTION] Product query timed out');
+      productsLoad.value = ProductsLoad.failed;
     } catch (e, st) {
       debugPrint('❌ [SUBSCRIPTION] Exception in _loadProducts: $e');
       debugPrint('❌ [SUBSCRIPTION] Stack trace: $st');
-      _errorController.add('Failed to load products: $e');
+      productsLoad.value = ProductsLoad.failed;
     }
+  }
+
+  /// The free trials of [products], with Apple's eligibility where
+  /// StoreKit 2 can tell it.
+  Future<Map<String, ProTrialOffer>> _trialOffersOf(
+    List<ProductDetails> products,
+  ) async {
+    // All products at once, with one short wait: the prices are already
+    // there, so an unknown eligibility must not hold the paywall.
+    final entries = await Future.wait(
+      products.map((product) async {
+        final offer = ProTrialOffer.of(product);
+        if (offer == null) return null;
+        bool? eligible;
+        if (product is AppStoreProduct2Details) {
+          try {
+            eligible = await _introEligible(
+              product.id,
+            ).timeout(_eligibilityTimeout);
+          } catch (e) {
+            debugPrint(
+              '⚠️ [SUBSCRIPTION] Trial eligibility unknown: ${e.runtimeType}',
+            );
+          }
+        }
+        return MapEntry(product.id, offer.withEligible(eligible));
+      }),
+    );
+    final offers = <String, ProTrialOffer>{
+      for (final entry in entries)
+        if (entry != null) entry.key: entry.value,
+    };
+    return offers;
   }
 
   /// Handle purchase updates
@@ -181,7 +438,13 @@ class SubscriptionService {
 
         case PurchaseStatus.purchased:
         case PurchaseStatus.restored:
-          _handleSuccessfulPurchase(purchase);
+          final activation = _handleSuccessfulPurchase(purchase);
+          _activations.add(activation);
+          unawaited(
+            activation.whenComplete(() => _activations.remove(activation)),
+          );
+          final seen = _restoreSeen;
+          if (seen != null && !seen.isCompleted) seen.complete();
           break;
 
         case PurchaseStatus.error:
@@ -274,36 +537,39 @@ class SubscriptionService {
 
   /// Restore previous purchases (user-initiated "Restore purchases").
   ///
+  /// Waits until the replayed transactions are written to the account
+  /// (each call has [serverTimeout]) and returns whether Avo Pro is active
+  /// then. Throws when StoreKit fails, so the paywall can say so.
+  ///
   /// Note: until receipts are validated server-side, a restored transaction
   /// is trusted as an active subscription for one period from now.
-  Future<void> restorePurchases() async {
+  Future<bool> restorePurchases() async {
     debugPrint('💳 [SUBSCRIPTION] Restoring purchases...');
 
     _isLoading = true;
-    final statusBeforeRestore = _status;
-
+    final seen = _restoreSeen = Completer<void>();
     try {
       await _iap.restorePurchases();
-
-      // restorePurchases() returns before StoreKit has replayed the
-      // transactions; give them time to arrive on purchaseStream.
-      await Future.delayed(const Duration(seconds: 2));
+      // StoreKit sends the transactions before restorePurchases() returns;
+      // the stream delivers them a moment later.
+      if (!seen.isCompleted) {
+        await seen.future.timeout(restoreSettle, onTimeout: () {});
+      }
+      await Future.wait(List.of(_activations));
 
       // If no subscription was restored, mark as not subscribed
       if (_status == SubscriptionStatus.unknown) {
         _status = SubscriptionStatus.notSubscribed;
         _statusController.add(_status);
       }
-
-      _isLoading = false;
       debugPrint('✅ [SUBSCRIPTION] Restore complete. Status: $_status');
+      return _status == SubscriptionStatus.subscribed;
     } catch (e) {
-      debugPrint('❌ [SUBSCRIPTION] Restore error: $e');
+      debugPrint('❌ [SUBSCRIPTION] Restore error: ${e.runtimeType}');
+      rethrow;
+    } finally {
+      if (identical(_restoreSeen, seen)) _restoreSeen = null;
       _isLoading = false;
-      if (statusBeforeRestore != SubscriptionStatus.subscribed) {
-        _status = SubscriptionStatus.notSubscribed;
-      }
-      _statusController.add(_status);
     }
   }
 
@@ -325,7 +591,8 @@ class SubscriptionService {
           .from('users')
           .select('subscription_status, subscription_expires_at')
           .eq('id', user.id)
-          .maybeSingle();
+          .maybeSingle()
+          .timeout(serverTimeout);
 
       final subscriptionStatus = response?['subscription_status'] as String?;
       final expiry = _parseExpiry(response?['subscription_expires_at']);
@@ -389,16 +656,18 @@ class SubscriptionService {
         '${purchase.productID}-${purchase.verificationData.serverVerificationData.hashCode}';
 
     try {
-      await SupabaseService.instance.client.rpc(
-        'activate_subscription',
-        params: {
-          'user_uuid': user.id,
-          'tier': tier,
-          'transaction_id_param': transactionId,
-          'platform_param': _platformForCurrentDevice(),
-          'expiry_date_param': expiry.toIso8601String(),
-        },
-      );
+      await SupabaseService.instance.client
+          .rpc(
+            'activate_subscription',
+            params: {
+              'user_uuid': user.id,
+              'tier': tier,
+              'transaction_id_param': transactionId,
+              'platform_param': _platformForCurrentDevice(),
+              'expiry_date_param': expiry.toIso8601String(),
+            },
+          )
+          .timeout(serverTimeout);
       await refreshStatusForCurrentUser();
       debugPrint('✅ [SUBSCRIPTION] Account entitlement saved');
     } catch (e) {
@@ -484,7 +753,7 @@ class SubscriptionService {
   /// Retry loading products (for UI retry button)
   Future<void> retryLoadProducts() async {
     debugPrint('💳 [SUBSCRIPTION] Retrying product load...');
-    await _loadProducts();
+    await loadProducts();
   }
 
   /// Dispose resources
@@ -493,5 +762,7 @@ class SubscriptionService {
     _statusController.close();
     _errorController.close();
     _productsController.close();
+    productsLoad.dispose();
+    trialOffers.dispose();
   }
 }

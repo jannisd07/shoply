@@ -1,13 +1,18 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:intl/intl.dart';
 
 import 'package:shoply/core/constants/app_brand.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
+import 'package:shoply/data/services/subscription_service.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/glass_icon_button.dart';
+import 'package:shoply/presentation/widgets/design/glass_toolbar.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
 import 'package:shoply/presentation/widgets/design/pro_gate.dart';
 import 'package:shoply/presentation/widgets/design/select_circle.dart';
@@ -43,7 +48,8 @@ class PaywallData {
     this.monthlyPrice,
     this.savingPercent,
     this.pricesCached = false,
-    this.trialDays,
+    this.loading = false,
+    this.trial,
     this.trialUsed = false,
     this.problem,
     this.purchasing = false,
@@ -72,8 +78,13 @@ class PaywallData {
   /// so the main action waits (same label, disabled).
   final bool pricesCached;
 
-  /// Length of the free trial the account may still start; null without one.
-  final int? trialDays;
+  /// StoreKit has not answered yet (no error before its answer or its
+  /// timeout): the main action shows its working state.
+  final bool loading;
+
+  /// The free trial StoreKit offers for the chosen [plan] and this Apple ID
+  /// still gets; null without one (then nothing promises a trial).
+  final ProTrialOffer? trial;
 
   /// The account already had its trial.
   final bool trialUsed;
@@ -81,7 +92,8 @@ class PaywallData {
   /// The problem to show above the plans, if any.
   final PaywallProblem? problem;
 
-  /// A purchase sheet is open: everything but the store sheet waits.
+  /// A purchase sheet is open: the main action and the plans wait, closing
+  /// stays possible.
   final bool purchasing;
 
   /// "Käufe wiederherstellen" is running.
@@ -102,13 +114,18 @@ class PaywallData {
   /// Whether the main action can start a purchase.
   bool get canBuy =>
       !purchasing &&
+      !loading &&
       !pending &&
       !pricesCached &&
       problem != PaywallProblem.offline &&
       (plan == PaywallPlan.yearly ? yearlyPrice : monthlyPrice) != null;
 
+  /// Whether "Käufe wiederherstellen" can start (it needs the App Store).
+  bool get canRestore =>
+      !purchasing && !restoring && problem != PaywallProblem.offline;
+
   /// A trial runs with the purchase.
-  bool get withTrial => trialDays != null && !trialUsed;
+  bool get withTrial => trial != null && !trialUsed;
 
   /// Copy with other values.
   PaywallData copyWith({
@@ -125,7 +142,8 @@ class PaywallData {
     monthlyPrice: monthlyPrice,
     savingPercent: savingPercent,
     pricesCached: pricesCached,
-    trialDays: trialDays,
+    loading: loading,
+    trial: trial,
     trialUsed: trialUsed,
     problem: clearProblem ? null : (problem ?? this.problem),
     purchasing: purchasing ?? this.purchasing,
@@ -163,30 +181,68 @@ class PaywallActions {
 }
 
 /// The Avo Pro paywall as a full screen (Konzept 18 §8): close, title,
-/// benefits, plans, trial timeline, a pinned action bar with the legal
+/// benefits, plans, trial timeline, a floating action bar with the legal
 /// links. Never a sheet, never a countdown, no mascot.
-class PaywallView extends StatelessWidget {
+///
+/// The close button sits in a [GlassToolbar] over a [ScrollEdgeFade]; the
+/// title moves into the toolbar once it scrolls under it. The action bar
+/// floats over the content with a fade above it (the content scrolls
+/// beneath and ends above it); from AX1 on it is part of the content.
+class PaywallView extends StatefulWidget {
   /// Creates the paywall for [data].
   const PaywallView({super.key, required this.data, required this.actions});
 
   final PaywallData data;
   final PaywallActions actions;
 
-  /// The action bar stops being pinned from this text scale on (AX1): it
-  /// would take more than a quarter of the screen (Konzept 18 §8.10).
+  /// The action bar stops floating from this text scale on (AX1): it would
+  /// take more than a quarter of the screen (Konzept 18 §8.10).
   static const double _pinnedMaxScale = 1.6;
 
   @override
+  State<PaywallView> createState() => _PaywallViewState();
+}
+
+class _PaywallViewState extends State<PaywallView> {
+  final ValueNotifier<bool> _titleInBar = ValueNotifier(false);
+  final ValueNotifier<double> _barHeight = ValueNotifier(0);
+
+  @override
+  void dispose() {
+    _titleInBar.dispose();
+    _barHeight.dispose();
+    super.dispose();
+  }
+
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0) return false;
+    // The large title has scrolled under the toolbar.
+    final threshold =
+        AvoSpacing.s + context.typography.lineHeightOf(AvoTextStyle.largeTitle);
+    _titleInBar.value = n.metrics.pixels > threshold;
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final data = widget.data;
+    final actions = widget.actions;
     final colors = context.colors;
     final scale = MediaQuery.textScalerOf(context).scale(17) / 17;
-    final pinned = scale < _pinnedMaxScale;
-    final bar = _ActionBar(data: data, actions: actions);
-    final top = MediaQuery.paddingOf(context).top;
+    final pinned = scale < PaywallView._pinnedMaxScale;
+    final bar = _ActionBar(data: data, actions: actions, floating: pinned);
+    final title = data.active
+        ? _proText(context, 'pro_active_title')
+        : AppBrand.proName;
 
     final content = <Widget>[
-      SizedBox(height: top + AvoSizes.toolbarButton + AvoSpacing.l),
-      _Header(data: data),
+      SizedBox(
+        height:
+            GlassToolbar.topOffset(context) +
+            AvoSizes.toolbarButton +
+            AvoSpacing.s,
+      ),
+      _Header(data: data, title: title),
       const SizedBox(height: AvoSpacing.section),
       _Benefits(data: data),
       if (!data.active) ...[
@@ -205,39 +261,148 @@ class PaywallView extends StatelessWidget {
         const SizedBox(height: AvoSpacing.section),
         _Trial(data: data),
       ],
-      if (!pinned) ...[const SizedBox(height: AvoSpacing.section), bar],
-      const SizedBox(height: AvoSpacing.section),
+      if (pinned)
+        // The end of the content clears the floating bar.
+        ValueListenableBuilder<double>(
+          valueListenable: _barHeight,
+          builder: (context, height, _) =>
+              SizedBox(height: height + AvoSpacing.section),
+        )
+      else ...[
+        const SizedBox(height: AvoSpacing.section),
+        bar,
+        const SizedBox(height: AvoSpacing.section),
+      ],
     ];
 
     return ColoredBox(
       color: colors.background,
       child: Stack(
         children: [
-          Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: content,
-                  ),
+          Positioned.fill(
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onScroll,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: content,
                 ),
               ),
-              if (pinned) bar,
-            ],
-          ),
-          Positioned(
-            top: top + AvoSpacing.xs,
-            left: AvoSpacing.screen,
-            child: GlassIconButton(
-              icon: const AvoIcon(AvoIcons.xmark),
-              semanticLabel: context.tr('pro_close'),
-              onPressed: data.purchasing ? null : actions.onClose,
             ),
           ),
+          const Positioned(top: 0, left: 0, right: 0, child: ScrollEdgeFade()),
+          Positioned(
+            top: GlassToolbar.topOffset(context),
+            left: 0,
+            right: 0,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _titleInBar,
+              builder: (context, inBar, _) => GlassToolbar(
+                leading: GlassIconButton(
+                  icon: const AvoIcon(AvoIcons.xmark),
+                  semanticLabel: context.tr('pro_close'),
+                  // Free during a purchase: StoreKit finishes it anyway.
+                  onPressed: actions.onClose,
+                ),
+                title: inBar ? title : null,
+              ),
+            ),
+          ),
+          if (pinned)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _SizeReporter(
+                onHeight: (h) => _barHeight.value = h,
+                child: _FloatingBar(child: bar),
+              ),
+            ),
         ],
       ),
     );
+  }
+}
+
+/// Height of the fade above the floating action bar. // D2 (as the 24 pt
+/// fade under the toolbar)
+const double _barFade = 24;
+
+/// The floating action bar: the screen background behind it and a fade
+/// above it, so the content scrolling beneath stays out of the way of the
+/// glass button and the small print.
+class _FloatingBar extends StatelessWidget {
+  const _FloatingBar({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = context.colors.background;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: 0,
+          right: 0,
+          top: -_barFade,
+          height: _barFade,
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [base, base.withValues(alpha: 0)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        ColoredBox(color: base, child: child),
+      ],
+    );
+  }
+}
+
+/// Reports its child's height after layout (the floating bar grows with
+/// the text size), so the content can end above it.
+class _SizeReporter extends SingleChildRenderObjectWidget {
+  const _SizeReporter({required this.onHeight, required super.child});
+
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderSizeReporter(onHeight);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSizeReporter renderObject,
+  ) {
+    renderObject.onHeight = onHeight;
+  }
+}
+
+class _RenderSizeReporter extends RenderProxyBox {
+  _RenderSizeReporter(this.onHeight);
+
+  ValueChanged<double> onHeight;
+  double? _reported;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == _reported) return;
+    _reported = height;
+    // Not during layout: the listener rebuilds the scroll content.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (attached) onHeight(height);
+    });
   }
 }
 
@@ -245,9 +410,10 @@ String _proText(BuildContext context, String key, [Map<String, String>? p]) =>
     context.tr(key, params: {'pro': AppBrand.proName, ...?p});
 
 class _Header extends StatelessWidget {
-  const _Header({required this.data});
+  const _Header({required this.data, required this.title});
 
   final PaywallData data;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
@@ -259,12 +425,7 @@ class _Header extends StatelessWidget {
         children: [
           Semantics(
             header: true,
-            child: Text(
-              data.active
-                  ? _proText(context, 'pro_active_title')
-                  : AppBrand.proName,
-              style: context.text(AvoTextStyle.title1, weight: FontWeight.w700),
-            ),
+            child: Text(title, style: context.text(AvoTextStyle.largeTitle)),
           ),
           const SizedBox(height: AvoSpacing.xs),
           Text(
@@ -298,6 +459,9 @@ class _Benefits extends StatelessWidget {
   }
 }
 
+/// Benefit symbol size. // D2 (22 pt symbols in the D2 list rows)
+const double _benefitIcon = 22;
+
 class _BenefitRow extends StatelessWidget {
   const _BenefitRow({required this.info, required this.highlighted});
 
@@ -319,7 +483,7 @@ class _BenefitRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ExcludeSemantics(
-              child: AvoIcon(info.icon, size: 22, color: colors.tint),
+              child: AvoIcon(info.icon, size: _benefitIcon, color: colors.tint),
             ),
             const SizedBox(width: AvoSpacing.m),
             Expanded(
@@ -437,7 +601,9 @@ class _Plans extends StatelessWidget {
   }
 }
 
-class _PlanRow extends StatelessWidget {
+/// A plan row: the whole row chooses the plan. It highlights the moment a
+/// finger goes down and springs back on release (like the settings rows).
+class _PlanRow extends StatefulWidget {
   const _PlanRow({
     required this.title,
     required this.price,
@@ -453,57 +619,125 @@ class _PlanRow extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<_PlanRow> createState() => _PlanRowState();
+}
+
+class _PlanRowState extends State<_PlanRow>
+    with SingleTickerProviderStateMixin {
+  /// 0 = resting, 1 = fully highlighted.
+  late final AnimationController _highlight;
+
+  @override
+  void initState() {
+    super.initState();
+    _highlight = AnimationController.unbounded(vsync: this);
+  }
+
+  void _press() {
+    _highlight
+      ..stop()
+      ..value = 1;
+  }
+
+  void _release() {
+    if (context.reduceMotion) {
+      _highlight.animateTo(
+        0,
+        duration: AvoMotion.fadeReduced,
+        curve: Curves.easeOut,
+      );
+      return;
+    }
+    _highlight.animateWith(
+      SpringSimulation(
+        AvoMotion.quick,
+        _highlight.value,
+        0,
+        _highlight.velocity,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _highlight.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final badge = saving;
+    final badge = widget.saving;
+    final onTap = widget.onTap;
+    final fill = colors.fillStrong;
+    final row = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AvoSpacing.l,
+          vertical: AvoSpacing.m,
+        ),
+        child: Row(
+          children: [
+            ExcludeSemantics(
+              child: SelectCircle(
+                selected: widget.selected,
+                onChanged: onTap == null ? null : (_) => onTap(),
+                semanticLabel: widget.title,
+              ),
+            ),
+            const SizedBox(width: AvoSpacing.m),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.title,
+                    style: context.text(AvoTextStyle.headline),
+                  ),
+                  const SizedBox(height: AvoSpacing.xxs),
+                  Text(
+                    widget.price,
+                    style: context.text(
+                      AvoTextStyle.subhead,
+                      color: colors.secondaryLabel,
+                      tabular: true,
+                    ),
+                  ),
+                  if (badge != null) ...[
+                    const SizedBox(height: AvoSpacing.xs),
+                    _SavingCapsule(text: badge),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     return Semantics(
       inMutuallyExclusiveGroup: true,
-      selected: selected,
+      selected: widget.selected,
       button: true,
+      enabled: onTap != null,
+      onTap: onTap,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTapDown: onTap == null ? null : (_) => _press(),
+        onTapUp: onTap == null ? null : (_) => _release(),
+        onTapCancel: onTap == null ? null : _release,
         onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AvoSpacing.l,
-              vertical: AvoSpacing.m,
-            ),
-            child: Row(
-              children: [
-                ExcludeSemantics(
-                  child: SelectCircle(
-                    selected: selected,
-                    onChanged: onTap == null ? null : (_) => onTap!(),
-                    semanticLabel: title,
-                  ),
-                ),
-                const SizedBox(width: AvoSpacing.m),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: context.text(AvoTextStyle.headline)),
-                      const SizedBox(height: AvoSpacing.xxs),
-                      Text(
-                        price,
-                        style: context.text(
-                          AvoTextStyle.subhead,
-                          color: colors.secondaryLabel,
-                          tabular: true,
-                        ),
-                      ),
-                      if (badge != null) ...[
-                        const SizedBox(height: AvoSpacing.xs),
-                        _SavingCapsule(text: badge),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+        child: AnimatedBuilder(
+          animation: _highlight,
+          builder: (context, child) {
+            final t = _highlight.value.clamp(0.0, 1.0);
+            return ColoredBox(
+              color: fill.withValues(alpha: fill.a * t),
+              child: child,
+            );
+          },
+          child: row,
         ),
       ),
     );
@@ -561,12 +795,12 @@ class _Trial extends StatelessWidget {
         ),
       );
     }
-    final days = data.trialDays;
-    if (days == null) return const SizedBox.shrink();
+    final trial = data.trial;
+    if (trial == null) return const SizedBox.shrink();
     final locale = Localizations.localeOf(context).toLanguageTag();
-    final day = DateFormat('EEE, d. MMM', locale);
+    final day = DateFormat.MMMEd(locale);
     final today = data.today ?? DateTime.now();
-    final start = DateTime(today.year, today.month, today.day + days);
+    final start = trial.endFrom(DateTime(today.year, today.month, today.day));
     final yearly = data.plan == PaywallPlan.yearly;
     final price =
         (yearly ? data.yearlyPrice : data.monthlyPrice) ??
@@ -627,11 +861,34 @@ class _TrialStep extends StatelessWidget {
   }
 }
 
+/// Size of the clock symbol next to "Wartet auf Freigabe". // D2
+const double _pendingIcon = 20;
+
+/// The text of the main action with a trial: "14 Tage gratis testen",
+/// "1 Monat gratis testen".
+String _trialLabel(BuildContext context, ProTrialOffer trial) {
+  final days = trial.days;
+  if (days != null) {
+    return context.tr('pro_cta_trial', params: {'days': '$days'});
+  }
+  final months = trial.months ?? 1;
+  return months == 1
+      ? context.tr('pro_cta_trial_month')
+      : context.tr('pro_cta_trial_months', params: {'months': '$months'});
+}
+
 class _ActionBar extends StatelessWidget {
-  const _ActionBar({required this.data, required this.actions});
+  const _ActionBar({
+    required this.data,
+    required this.actions,
+    required this.floating,
+  });
 
   final PaywallData data;
   final PaywallActions actions;
+
+  /// The bar floats over the content (glass button); false inside it.
+  final bool floating;
 
   @override
   Widget build(BuildContext context) {
@@ -651,7 +908,11 @@ class _ActionBar extends StatelessWidget {
     } else if (data.pending) {
       main = Row(
         children: [
-          AvoIcon(AvoIcons.clock, size: 20, color: colors.secondaryLabel),
+          AvoIcon(
+            AvoIcons.clock,
+            size: _pendingIcon,
+            color: colors.secondaryLabel,
+          ),
           const SizedBox(width: AvoSpacing.s),
           Expanded(
             child: Text(
@@ -663,17 +924,23 @@ class _ActionBar extends StatelessWidget {
       );
     } else {
       final label = data.withTrial
-          ? context.tr('pro_cta_trial', params: {'days': '${data.trialDays}'})
+          ? _trialLabel(context, data.trial!)
           : !yearly && price != null
           ? context.tr('pro_cta_monthly', params: {'price': price})
           : context.tr('pro_cta_subscribe');
+      // Busy (buying, or StoreKit has not answered): the indicator shows,
+      // taps are blocked, the button keeps its size and is not dimmed.
+      final busy = data.purchasing || data.loading;
       main = AppButton.primary(
         label: label,
         expand: true,
         size: AppButtonSize.large,
-        working: data.purchasing,
-        workingLabel: context.tr('pro_cta_working'),
-        onPressed: data.canBuy ? actions.onBuy : null,
+        floating: floating,
+        working: busy,
+        workingLabel: context.tr(
+          data.purchasing ? 'pro_cta_working' : 'pro_cta_loading',
+        ),
+        onPressed: busy || data.canBuy ? actions.onBuy : null,
       );
     }
 
@@ -681,6 +948,9 @@ class _ActionBar extends StatelessWidget {
         ? (yearly ? 'pro_footnote_yearly' : 'pro_footnote_monthly')
         : (yearly ? 'pro_footnote_yearly_now' : 'pro_footnote_monthly_now');
     final linksEnabled = !data.purchasing;
+    // "…" while StoreKit loads, so the small print keeps its lines.
+    final shownPrice = price ?? context.tr('pro_price_loading');
+    final footnote = !data.active && (price != null || data.loading);
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -693,10 +963,10 @@ class _ActionBar extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           main,
-          if (!data.active && price != null) ...[
+          if (footnote) ...[
             const SizedBox(height: AvoSpacing.s),
             Text(
-              context.tr(footKey, params: {'price': price}),
+              context.tr(footKey, params: {'price': shownPrice}),
               textAlign: TextAlign.center,
               style: context.text(
                 AvoTextStyle.footnote,
@@ -710,9 +980,7 @@ class _ActionBar extends StatelessWidget {
               _FootLink(
                 label: context.tr('pro_restore'),
                 working: data.restoring,
-                onTap: linksEnabled && !data.restoring
-                    ? actions.onRestore
-                    : null,
+                onTap: data.canRestore ? actions.onRestore : null,
               ),
               _FootLink(
                 label: context.tr('pro_terms'),
@@ -730,6 +998,11 @@ class _ActionBar extends StatelessWidget {
   }
 }
 
+/// Spinner next to "Käufe wiederherstellen". // D2
+const double _linkSpinnerRadius = 6;
+
+/// A small tint link under the main action, at least 44 × 44 pt; it
+/// shrinks and dims while pressed.
 class _FootLink extends StatelessWidget {
   const _FootLink({required this.label, this.onTap, this.working = false});
 
@@ -743,9 +1016,9 @@ class _FootLink extends StatelessWidget {
     return Semantics(
       button: true,
       enabled: onTap != null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
+      onTap: onTap,
+      child: PressableScale(
+        onPressed: onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             minHeight: AvoSizes.hitTarget,
@@ -757,7 +1030,7 @@ class _FootLink extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (working) ...[
-                  const CupertinoActivityIndicator(radius: 6),
+                  const CupertinoActivityIndicator(radius: _linkSpinnerRadius),
                   const SizedBox(width: AvoSpacing.xs),
                 ],
                 Flexible(

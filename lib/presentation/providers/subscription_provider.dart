@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:shoply/data/services/subscription_service.dart';
@@ -49,6 +52,28 @@ final subscriptionProductsProvider = StreamProvider<List<ProductDetails>>((
   }
 });
 
+/// Where the product query stands (loading, loaded, failed).
+final subscriptionProductsLoadProvider = StreamProvider<ProductsLoad>((ref) {
+  final service = ref.watch(subscriptionServiceProvider);
+  return _valuesOf(service.productsLoad);
+});
+
+/// The free trial per product id that StoreKit reports.
+final subscriptionTrialOffersProvider =
+    StreamProvider<Map<String, ProTrialOffer>>((ref) {
+      final service = ref.watch(subscriptionServiceProvider);
+      return _valuesOf(service.trialOffers);
+    });
+
+/// The current value of [listenable], then every change.
+Stream<T> _valuesOf<T>(ValueListenable<T> listenable) =>
+    Stream<T>.multi((controller) {
+      void emit() => controller.add(listenable.value);
+      emit();
+      listenable.addListener(emit);
+      controller.onCancel = () => listenable.removeListener(emit);
+    });
+
 /// Subscription error provider
 final subscriptionErrorProvider = StreamProvider<String>((ref) {
   final service = ref.watch(subscriptionServiceProvider);
@@ -89,11 +114,15 @@ class SubscriptionNotifier
   }
 
   /// Restore purchases, then publish the resulting status (the service only
-  /// emits one when the status actually changed).
-  Future<void> restore() async {
+  /// emits one when the status actually changed). Returns whether Avo Pro
+  /// is active; rethrows when StoreKit fails.
+  Future<bool> restore() async {
     state = const AsyncValue.loading();
-    await _service.restorePurchases();
-    if (mounted) state = AsyncValue.data(_service.status);
+    try {
+      return await _service.restorePurchases();
+    } finally {
+      if (mounted) state = AsyncValue.data(_service.status);
+    }
   }
 
   @override

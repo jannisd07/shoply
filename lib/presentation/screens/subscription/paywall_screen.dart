@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/cupertino.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,9 +23,11 @@ import 'package:shoply/presentation/screens/subscription/widgets/paywall_view.da
 import 'package:shoply/presentation/widgets/design/pro_gate.dart';
 import 'package:shoply/presentation/widgets/design/success_moment.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
+import 'package:shoply/routes/route_paths.dart';
 
-/// Length of the free trial: what `activate_trial` grants on the first
-/// purchase. StoreKit's own offer is not read yet (pro-konzept §2.1).
+/// Length of the free trial `activate_trial` grants; only the home hint
+/// still uses it. The paywall shows a trial only when StoreKit reports one
+/// for the plan ([ProTrialOffer]).
 const int kProTrialDays = 14;
 
 /// Apple's page for managing subscriptions ("Abo verwalten").
@@ -32,10 +35,13 @@ final Uri kManageSubscriptionsUrl = Uri.parse(
   'https://apps.apple.com/account/subscriptions',
 );
 
-/// Whether the device is online; overridden in tests.
-final paywallOnlineProvider = Provider<bool>(
-  (ref) => ConnectivityService.instance.isOnline,
-);
+/// Whether the device is online, following every change while the paywall
+/// is open; overridden in tests.
+final paywallOnlineProvider = StreamProvider.autoDispose<bool>((ref) async* {
+  final connectivity = ConnectivityService.instance;
+  yield connectivity.isOnline;
+  yield* connectivity.onStatusChanged;
+});
 
 /// The Avo Pro paywall (`/pro?feature=<id>`, Konzept 18 §8). Pops with
 /// `true` after a purchase so [ProGate.run] can continue the action.
@@ -54,6 +60,26 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   bool _purchasing = false;
   bool _restoring = false;
   PaywallProblem? _problem;
+
+  /// Whether this paywall already asked the store itself.
+  bool _askedStore = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Opened before the service asked the store (it starts in the
+    // background after launch): ask now instead of waiting.
+    ref.listenManual(subscriptionProductsLoadProvider, (_, next) {
+      if (_askedStore || next.valueOrNull != ProductsLoad.idle) return;
+      _askedStore = true;
+      unawaited(ref.read(subscriptionServiceProvider).loadProducts());
+    }, fireImmediately: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _savePrices(ref.read(subscriptionProductsProvider).valueOrNull);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -74,32 +100,45 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
       setState(() => _purchasing = false);
       _failed();
     });
+    // StoreKit's answer is saved for the next opening (K18-10).
+    ref.listen(
+      subscriptionProductsProvider,
+      (_, next) => _savePrices(next.valueOrNull),
+    );
 
     final products =
         ref.watch(subscriptionProductsProvider).valueOrNull ??
         const <ProductDetails>[];
-    final service = ref.watch(subscriptionServiceProvider);
-    final online = ref.watch(paywallOnlineProvider);
+    final load =
+        ref.watch(subscriptionProductsLoadProvider).valueOrNull ??
+        ProductsLoad.idle;
+    final offers =
+        ref.watch(subscriptionTrialOffersProvider).valueOrNull ??
+        const <String, ProTrialOffer>{};
+    final online = ref.watch(paywallOnlineProvider).valueOrNull ?? true;
     final active = ref.watch(isSubscribedProvider);
     final status = ref.watch(subscriptionStatusProvider).valueOrNull;
     final details = ref.watch(proSubscriptionDetailsProvider).valueOrNull;
 
     final locale = Localizations.localeOf(context).toLanguageTag();
     final live = PaywallPrices.from(products, locale);
-    final cache = ref.watch(paywallPriceCacheProvider);
-    // The last store prices at once (K18-10); StoreKit's answer replaces
-    // them and is saved for the next opening.
-    final cached = live.isComplete ? null : cache?.read(locale);
+    // The last store prices at once (K18-10) until StoreKit answers.
+    final cached = live.isComplete
+        ? null
+        : ref.watch(paywallPriceCacheProvider)?.read(locale);
     final prices = cached ?? live;
-    if (live.isComplete) cache?.write(locale, live);
 
+    final storeFailed = products.isEmpty && load == ProductsLoad.failed;
     final problem =
         _problem ??
         (!online
             ? PaywallProblem.offline
-            : products.isEmpty && !service.isLoading
+            : storeFailed
             ? PaywallProblem.store
             : null);
+    // Waiting for StoreKit: no error before its answer or the timeout.
+    final loading = online && products.isEmpty && !storeFailed;
+    final trial = paywallTrial(offers[_productId(_plan)], details);
 
     final data = PaywallData(
       feature: ProFeatures.info(widget.feature),
@@ -109,8 +148,9 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
       monthlyPrice: prices.monthly,
       savingPercent: prices.savingPercent,
       pricesCached: cached != null,
-      trialDays: details?.trialEligible == true ? kProTrialDays : null,
-      trialUsed: details != null && details.trialEndsAt != null,
+      loading: loading,
+      trial: trial.offer,
+      trialUsed: trial.used,
       problem: problem,
       purchasing: _purchasing,
       restoring: _restoring,
@@ -122,8 +162,8 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     return PaywallView(
       data: data,
       actions: PaywallActions(
-        onClose: () => Navigator.of(context).maybePop(),
-        onPlan: (plan) => setState(() => _plan = plan),
+        onClose: () => _leave(),
+        onPlan: _choosePlan,
         onBuy: () => _buy(products),
         onRestore: _restore,
         onRetry: _retry,
@@ -138,10 +178,37 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     );
   }
 
+  static String _productId(PaywallPlan plan) => plan == PaywallPlan.yearly
+      ? SubscriptionProducts.yearlyId
+      : SubscriptionProducts.monthlyId;
+
+  void _savePrices(List<ProductDetails>? products) {
+    if (!mounted || products == null || products.isEmpty) return;
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    final live = PaywallPrices.from(products, locale);
+    if (live.isComplete) ref.read(paywallPriceCacheProvider)?.write(locale, live);
+  }
+
+  /// Back to where the paywall came from; opened by a deep link
+  /// (`shoply://pro`) it is the only page, then home.
+  void _leave([bool? result]) {
+    if (GoRouter.maybeOf(context) == null) {
+      unawaited(Navigator.of(context).maybePop(result));
+    } else if (context.canPop()) {
+      context.pop(result);
+    } else {
+      context.go(RoutePaths.home);
+    }
+  }
+
+  void _choosePlan(PaywallPlan plan) {
+    if (plan == _plan) return;
+    unawaited(AvoHaptics.selection());
+    setState(() => _plan = plan);
+  }
+
   Future<void> _buy(List<ProductDetails> products) async {
-    final id = _plan == PaywallPlan.yearly
-        ? SubscriptionProducts.yearlyId
-        : SubscriptionProducts.monthlyId;
+    final id = _productId(_plan);
     ProductDetails? product;
     for (final p in products) {
       if (p.id == id) product = p;
@@ -154,12 +221,17 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     final opened = await ref
         .read(subscriptionNotifierProvider.notifier)
         .purchase(product);
-    if (!opened && mounted) setState(() => _purchasing = false);
+    // The store sheet did not open; the error listener may already have
+    // reported it.
+    if (!opened && mounted && _purchasing) {
+      setState(() => _purchasing = false);
+      _failed();
+    }
   }
 
   void _purchased() {
-    unawaited(AvoHaptics.success());
-    // The moment lives on the root overlay, so it stays after the pop.
+    // SuccessMoment brings its own success haptic. It lives on the root
+    // overlay, so it stays after the pop.
     unawaited(
       showSuccessMoment(
         context,
@@ -169,7 +241,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
         ),
       ),
     );
-    Navigator.of(context).pop(true);
+    _leave(true);
   }
 
   void _failed() {
@@ -182,8 +254,9 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
       _restoring = true;
       _problem = null;
     });
+    final bool restored;
     try {
-      await ref.read(subscriptionNotifierProvider.notifier).restore();
+      restored = await ref.read(subscriptionNotifierProvider.notifier).restore();
     } catch (e) {
       debugPrint('❌ [PAYWALL] Restore failed: ${e.runtimeType}');
       if (mounted) {
@@ -197,7 +270,6 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     }
     if (!mounted) return;
     setState(() => _restoring = false);
-    final restored = ref.read(isSubscribedProvider);
     if (restored) unawaited(AvoHaptics.success());
     AvoToast.show(
       context,
@@ -227,13 +299,29 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   }
 }
 
-/// The status line of "Du hast {pro}" (Konzept 18 §8.6).
+/// The trial the paywall may promise for a plan: StoreKit's free [offer]
+/// for it, if Apple says this Apple ID still gets it (StoreKit 1 cannot
+/// say; then the account decides). Without an offer nothing about a trial.
+({ProTrialOffer? offer, bool used}) paywallTrial(
+  ProTrialOffer? offer,
+  ProSubscriptionDetails? details,
+) {
+  if (offer == null) return (offer: null, used: false);
+  final eligible = offer.eligible ?? details?.trialEligible;
+  if (eligible == true) return (offer: offer, used: false);
+  final used =
+      offer.eligible == false || (details != null && details.trialEndsAt != null);
+  return (offer: null, used: used);
+}
+
+/// The status line of "Du hast {pro}" (Konzept 18 §8.6). A renewing
+/// subscription shows only "Aktiv": its end date is the app's own estimate.
 String paywallActiveStatus(
   BuildContext context,
   ProSubscriptionDetails? details,
 ) {
   final locale = Localizations.localeOf(context).toLanguageTag();
-  final date = DateFormat('EEE, d. MMM y', locale);
+  final date = DateFormat.yMMMEd(locale);
   final trialEnd = details?.trialEndsAt;
   final expires = details?.expiresAt;
   if (details != null && details.isTrial && trialEnd != null) {
@@ -245,12 +333,6 @@ String paywallActiveStatus(
   if (details?.status == 'cancelled' && expires != null) {
     return context.tr(
       'pro_active_cancelled',
-      params: {'date': date.format(expires)},
-    );
-  }
-  if (expires != null) {
-    return context.tr(
-      'pro_active_until',
       params: {'date': date.format(expires)},
     );
   }
