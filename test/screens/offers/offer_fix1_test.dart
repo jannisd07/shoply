@@ -463,7 +463,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      expect(find.text('REGION'), findsOneWidget, reason: 'first frames');
+      expect(find.text('POSTLEITZAHL'), findsOneWidget, reason: 'first frames');
       expect(done, 0);
       await tester.pumpAndSettle();
       expect(done, 0);
@@ -496,7 +496,7 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(done, 1);
-        expect(find.text('REGION'), findsNothing);
+        expect(find.text('POSTLEITZAHL'), findsNothing);
       }
     });
 
@@ -521,7 +521,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('Weiter'));
       await tester.pumpAndSettle();
-      expect(find.text('Bitte 5 Ziffern eingeben.'), findsOneWidget);
+      expect(find.text('Gib alle 5 Ziffern ein.'), findsOneWidget);
       expect(done, 0);
       expect(lookup.saved, isEmpty);
     });

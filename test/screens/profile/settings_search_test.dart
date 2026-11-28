@@ -131,9 +131,9 @@ void main() {
       expect(_titles('kündigen'), ['Avo Pro']);
       expect(_titles('Abo'), ['Avo Pro']);
       expect(_titles('Bildschirm an'), ['Listen']);
-      expect(_titles('PLZ'), ['Region']);
-      expect(_titles('Postleitzahl'), ['Region']);
-      expect(_titles('Lieblingsmarkt'), ['Lieblingsmärkte']);
+      expect(_titles('PLZ'), ['Postleitzahl']);
+      expect(_titles('Postleitzahl'), ['Postleitzahl']);
+      expect(_titles('Lieblingsmarkt'), ['Meine Märkte']);
       expect(_titles('email'), contains('Profil bearbeiten'));
     });
 
@@ -214,11 +214,11 @@ void main() {
       expect(_titles('Prospekt'), ['Preise & Angebote']);
       expect(_titles('Prospekt', killSwitch: true), isEmpty);
       expect(_titles('Angebot', killSwitch: true), isEmpty);
-      expect(_titles('PLZ', killSwitch: true), ['Region']);
+      expect(_titles('PLZ', killSwitch: true), ['Postleitzahl']);
       // The "Märkte" page first; its subpages follow through their path.
       final markets = _titles('Markt', killSwitch: true);
       expect(markets.first, 'Märkte');
-      expect(markets, containsAll(['Lieblingsmärkte', 'Region']));
+      expect(markets, containsAll(['Meine Märkte', 'Postleitzahl']));
       final plz = searchSettings(
         'PLZ',
         SettingsSearchScope(
@@ -249,7 +249,7 @@ void main() {
       final titles = _titles('Preise');
       expect(titles.first, 'Preise & Angebote');
       expect(titles.where((t) => t == 'Preise & Angebote'), hasLength(1));
-      expect(titles, containsAll(['Region', 'Lieblingsmärkte']));
+      expect(titles, containsAll(['Postleitzahl', 'Meine Märkte']));
     });
 
     test('every entry key exists in both languages', () {

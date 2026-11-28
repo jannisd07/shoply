@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -40,6 +42,21 @@ String? postcodeErrorKey(String text, {required bool left}) {
   return isKnownZip(text) ? null : 'offer_postcode_unknown';
 }
 
+/// The neutral line under the field while one to four digits are typed and
+/// no error shows yet: "Gib 5 Ziffern ein." says why "Fertig" still waits.
+String? postcodeHintKey(String text, {required bool left}) =>
+    text.isNotEmpty && text.length < 5 && !left ? 'offer_postcode_hint' : null;
+
+/// How far from the leading edge a back swipe may start (UIKit's edge).
+const double _kEdgeWidth = 20;
+
+/// Past this share of the width (after momentum) a back swipe with an
+/// unsaved change asks "Änderungen verwerfen?".
+const double _kEdgeAskShare = 0.25;
+
+/// The page gives way at most this far (rubber band) before it asks.
+const double _kEdgeGive = 64;
+
 /// The line under the field: "79098 · Freiburg im Breisgau" when the town
 /// is known (from the location), else "PLZ 79098" (there is no zip table
 /// yet, Lücke L10); null without five digits.
@@ -60,37 +77,50 @@ String regionText(Region region) {
   return city == null || city.isEmpty ? region.zip : '${region.zip} $city';
 }
 
-/// "Region" (S11, `/settings/offers/region` in the Profil tab and
+/// "Postleitzahl" (S11, `/settings/offers/region` in the Profil tab and
 /// `/stores/region` full screen; "Standort" while the offers kill switch is
 /// on). For which region should offers apply?
 ///
 /// A sentence, "Standort verwenden" (asks the system once, finds the zip
 /// code within 3 s and fills the field; saved only with "Fertig"), the
-/// postcode field with the place or the error below it, and "Region
-/// entfernen" while one is set (no question: an undo toast, the screen
-/// stays). "Fertig" is on for a valid, changed region, saves it, shows
-/// "Region: 79098 Freiburg · Widerrufen" and returns `true`. Leaving with an
-/// unsaved valid change asks "Änderungen verwerfen?" (S16). The region is
-/// kept with the module off too; it is core for market suggestions.
+/// postcode field with the place, the hint "Gib 5 Ziffern ein." while
+/// typing or the error below it, and "Postleitzahl entfernen" while one is
+/// set (no question: an undo toast, the screen stays). "Fertig" is on for a
+/// valid, changed region, saves it, shows "Postleitzahl: 79098 Freiburg ·
+/// Widerrufen" and returns `true`. Leaving with an unsaved valid change
+/// asks "Änderungen verwerfen?" (S16), from the back chevron and from a
+/// swipe at the edge alike: the page follows the finger with resistance,
+/// springs back and asks. The region is kept with the module off too; it
+/// is core for market suggestions.
 class RegionScreen extends ConsumerStatefulWidget {
   const RegionScreen({super.key, this.fullScreen = false});
 
-  /// `/stores/region`: xmark "Schließen", no tab bar.
+  /// `/stores/region`: no tab bar. Pushed from the right like the settings
+  /// page, so it has the back chevron too.
   final bool fullScreen;
 
   @override
   ConsumerState<RegionScreen> createState() => _RegionScreenState();
 }
 
-class _RegionScreenState extends ConsumerState<RegionScreen> {
+class _RegionScreenState extends ConsumerState<RegionScreen>
+    with SingleTickerProviderStateMixin {
   final _field = TextEditingController();
   final _focus = FocusNode();
+
+  /// How far the page follows a back swipe that has to ask first (points,
+  /// rubber-banded); springs back to 0.
+  late final AnimationController _edge;
+  double _edgeRaw = 0;
+
+  /// "Änderungen verwerfen?" is open: no second one.
+  bool _asking = false;
 
   /// The region the screen opened with (filled once the region was read).
   Region? _initial;
   bool _filled = false;
 
-  /// The field was left once: from then on "Bitte 5 Ziffern eingeben."
+  /// The field was left once: from then on "Gib alle 5 Ziffern ein."
   bool _left = false;
 
   bool _locating = false;
@@ -101,6 +131,7 @@ class _RegionScreenState extends ConsumerState<RegionScreen> {
   @override
   void initState() {
     super.initState();
+    _edge = AnimationController.unbounded(vsync: this);
     _focus.addListener(() {
       if (!_focus.hasFocus && _field.text.isNotEmpty && !_left) {
         setState(() => _left = true);
@@ -110,9 +141,55 @@ class _RegionScreenState extends ConsumerState<RegionScreen> {
 
   @override
   void dispose() {
+    _edge.dispose();
     _field.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  bool get _rtl => Directionality.of(context) == TextDirection.rtl;
+
+  // A back swipe while a change is open (the route's own swipe is off then,
+  // `PopScope(canPop: false)`): the page gives way with resistance instead
+  // of standing still, springs back and asks, as iOS does.
+
+  void _onEdgeStart(DragStartDetails details) {
+    _edge.stop();
+    _edgeRaw = 0;
+  }
+
+  void _onEdgeUpdate(DragUpdateDetails details) {
+    final dx = details.primaryDelta ?? 0;
+    _edgeRaw = math.max(0.0, _edgeRaw + (_rtl ? -dx : dx));
+    if (context.reduceMotion) return;
+    _edge.value = AvoMotion.rubberBand(_edgeRaw, _kEdgeGive);
+  }
+
+  void _onEdgeEnd(DragEndDetails details) {
+    final velocity = (details.primaryVelocity ?? 0) * (_rtl ? -1 : 1);
+    final projected = _edgeRaw + AvoMotion.project(velocity);
+    _edgeRaw = 0;
+    if (context.reduceMotion) {
+      _edge.value = 0;
+    } else {
+      _edge.animateWith(
+        SpringSimulation(AvoMotion.fling, _edge.value, 0, 0, snapToEnd: true),
+      );
+    }
+    if (projected > MediaQuery.sizeOf(context).width * _kEdgeAskShare) {
+      unawaited(_leave());
+    }
+  }
+
+  void _onEdgeCancel() {
+    _edgeRaw = 0;
+    if (context.reduceMotion) {
+      _edge.value = 0;
+    } else {
+      _edge.animateWith(
+        SpringSimulation(AvoMotion.fling, _edge.value, 0, 0, snapToEnd: true),
+      );
+    }
   }
 
   /// What "Fertig" would save; null while the field is not a known zip.
@@ -249,12 +326,19 @@ class _RegionScreenState extends ConsumerState<RegionScreen> {
       if (context.canPop()) context.pop(false);
       return;
     }
-    final discard = await showAvoConfirm(
-      context,
-      title: context.tr('common_discard_changes_title'),
-      confirmLabel: context.tr('common_discard'),
-      cancelLabel: context.tr('common_keep_editing'),
-    );
+    if (_asking) return;
+    _asking = true;
+    final bool discard;
+    try {
+      discard = await showAvoConfirm(
+        context,
+        title: context.tr('common_discard_changes_title'),
+        confirmLabel: context.tr('common_discard'),
+        cancelLabel: context.tr('common_keep_editing'),
+      );
+    } finally {
+      _asking = false;
+    }
     if (discard && mounted && context.canPop()) context.pop(false);
   }
 
@@ -280,8 +364,11 @@ class _RegionScreenState extends ConsumerState<RegionScreen> {
     }
     _lastError = error;
     final draft = _draft;
+    final hintKey = error == null ? postcodeHintKey(text, left: _left) : null;
     final place = error != null
         ? null
+        : hintKey != null
+        ? context.tr(hintKey)
         : postcodePlace(context, text, draft?.city);
     final dirty = draft != null && draft.zip != current?.zip;
 
@@ -371,32 +458,63 @@ class _RegionScreenState extends ConsumerState<RegionScreen> {
       ],
     ];
 
+    final page = ColoredBox(
+      color: colors.background,
+      child: OffersPage(
+        title: context.tr(
+          stores ? 'offer_region_title_stores' : 'offer_region_title',
+        ),
+        largeTitle: false,
+        bottom: widget.fullScreen
+            ? OffersPageBottom.safeArea
+            : OffersPageBottom.tabBar,
+        onBack: () => unawaited(_leave()),
+        trailing: [
+          AppButton.primary(
+            label: context.tr('done'),
+            floating: true,
+            onPressed: dirty ? () => unawaited(_save()) : null,
+          ),
+        ],
+        children: children,
+      ),
+    );
+
     return PopScope(
       canPop: !dirty,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_leave());
       },
-      child: ColoredBox(
-        color: colors.background,
-        child: OffersPage(
-          title: context.tr(
-            stores ? 'offer_region_title_stores' : 'offer_region_title',
-          ),
-          largeTitle: false,
-          close: widget.fullScreen,
-          bottom: widget.fullScreen
-              ? OffersPageBottom.safeArea
-              : OffersPageBottom.tabBar,
-          onBack: () => unawaited(_leave()),
-          trailing: [
-            AppButton.primary(
-              label: context.tr('done'),
-              floating: true,
-              onPressed: dirty ? () => unawaited(_save()) : null,
+      // One structure whether or not a change is open, so the field keeps
+      // its focus when the fifth digit makes the change valid.
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // What shows where the page gives way: the same background.
+          ColoredBox(color: colors.background),
+          AnimatedBuilder(
+            animation: _edge,
+            builder: (context, child) => Transform.translate(
+              offset: Offset(_rtl ? -_edge.value : _edge.value, 0),
+              child: child,
             ),
-          ],
-          children: children,
-        ),
+            child: page,
+          ),
+          PositionedDirectional(
+            start: 0,
+            top: 0,
+            bottom: 0,
+            width: _kEdgeWidth,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              excludeFromSemantics: true,
+              onHorizontalDragStart: dirty ? _onEdgeStart : null,
+              onHorizontalDragUpdate: dirty ? _onEdgeUpdate : null,
+              onHorizontalDragEnd: dirty ? _onEdgeEnd : null,
+              onHorizontalDragCancel: dirty ? _onEdgeCancel : null,
+            ),
+          ),
+        ],
       ),
     );
   }

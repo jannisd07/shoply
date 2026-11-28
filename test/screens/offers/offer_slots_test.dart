@@ -167,7 +167,7 @@ void main() {
       await tester.tap(find.text('0,99 €'));
       await tester.pumpAndSettle();
       expect(find.byType(OfferDetailScreen), findsOneWidget);
-      expect(find.text('Preis übernehmen'), findsOneWidget);
+      expect(find.text('Preis bei Milch eintragen'), findsOneWidget);
     });
 
     testWidgets('compact (shopping mode) is not tappable on its own', (
@@ -338,7 +338,7 @@ void main() {
       expect(tester.getSize(find.byType(ItemOfferBadge)), Size.zero);
     });
 
-    testWidgets('"Nicht dieses Angebot" hides the offer for the item', (
+    testWidgets('"Dieses Angebot ausblenden" hides the offer for the item', (
       tester,
     ) async {
       SharedPreferences.setMockInitialValues({
@@ -368,7 +368,7 @@ void main() {
       expect(find.text('Milbona Frische Vollmilch 3,5 %, 1 l'), findsOneWidget);
       expect(find.textContaining('laut Händler statt 1,19 €'), findsOneWidget);
       expect(find.textContaining('bis Sa., 14. Nov.'), findsOneWidget);
-      expect(find.text('Preis übernommen'), findsNothing);
+      expect(find.text('Preis eingetragen'), findsNothing);
       final link = tester.getSize(
         find
             .ancestor(
@@ -384,7 +384,7 @@ void main() {
       expect(find.byType(OfferDetailScreen), findsOneWidget);
     });
 
-    testWidgets('"Preis übernommen" once the item has the offer price', (
+    testWidgets('"Preis eingetragen" once the item has the offer price', (
       tester,
     ) async {
       final priced = testItem('a', 'Milch', price: 0.99, retailer: 'Lidl');
@@ -393,7 +393,7 @@ void main() {
         ItemOfferCard(listId: testListId, item: priced),
         overrides: offersOn(snapshot: snapshot, items: [priced]),
       );
-      expect(find.text('Preis übernommen'), findsOneWidget);
+      expect(find.text('Preis eingetragen'), findsOneWidget);
     });
 
     testWidgets('nothing without an offer', (tester) async {
@@ -550,7 +550,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('diese Woche bei Lidl'), findsNothing);
       expect(
-        find.text('Ersparnis-Zeile für diese Woche ausgeblendet'),
+        find.text('Ersparnis für diese Woche ausgeblendet'),
         findsOneWidget,
       );
       await tester.tap(find.text('Widerrufen'));
@@ -902,7 +902,7 @@ void main() {
       await tester.tap(find.text('Lidl?'));
       await tester.pumpAndSettle();
       expect(find.text('Ja, Lidl'), findsOneWidget);
-      expect(find.text('Nicht fragen'), findsOneWidget);
+      expect(find.text('Nicht mehr nachfragen'), findsOneWidget);
       handle.dispose();
     });
 
@@ -918,7 +918,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('REWE'), findsOneWidget);
       expect(find.text('Aldi Süd'), findsOneWidget, reason: 'PLZ 79098');
-      expect(find.text('Kein fester Markt'), findsOneWidget);
+      expect(find.text('Kein Markt'), findsOneWidget);
       await tester.ensureVisible(find.text('Anderer Markt …'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Anderer Markt …'));

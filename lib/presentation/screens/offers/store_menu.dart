@@ -1,7 +1,8 @@
 /// The market menu of a list (S1, `angebote.md`): pick a market, "Anderer
-/// Markt …" (opens S2), "Kein fester Markt", and for a suggested market
-/// "Ja, Lidl" / "Nicht fragen". Every choice shows at once and is undone
-/// from the toast; a failed save rolls back and says so.
+/// Markt …" (opens S2), "Kein Markt", and for a suggested market the
+/// visible question "Ist das deine Lidl-Liste?" with "Ja, Lidl" / "Nicht
+/// mehr nachfragen". Every choice shows at once and is undone from the
+/// toast; a failed save rolls back and says so.
 library;
 
 import 'dart:async';
@@ -154,6 +155,11 @@ List<AvoMenuEntry> storeMenuEntries(
     final name = storeNameOf(suggested);
     final prefs = ref.read(offerDisplayPrefsProvider.notifier);
     return [
+      // The question stands visibly on top, so "Ja, Lidl" answers something
+      // the person has read (not only VoiceOver).
+      AvoMenuTitle(
+        context.tr('offer_store_confirm_title', params: {'store': name}),
+      ),
       AvoMenuItem(
         label: context.tr('offer_store_confirm_yes', params: {'store': name}),
         checked: true,
@@ -198,19 +204,13 @@ List<AvoMenuEntry> storeMenuEntries(
   ];
 }
 
-/// Opens the market menu of [listId] out of the widget of [context].
+/// Opens the market menu of [listId] out of the widget of [context]. The
+/// menu is called "Markt" for VoiceOver; a suggestion's question is a
+/// visible title inside it, so it is read once, not as the label too.
 Future<void> showStoreMenu(BuildContext context, WidgetRef ref, String listId) {
-  final guess = ref.read(storeGuessForListProvider(listId)).valueOrNull;
-  final title =
-      guess != null && !guess.confirmed && ref.read(storeDetectionOnProvider)
-      ? context.tr(
-          'offer_store_confirm_title',
-          params: {'store': storeNameOf(guess.chainId)},
-        )
-      : context.tr('offer_pick_title');
   return showAvoMenu(
     context,
     items: storeMenuEntries(context, ref, listId),
-    semanticLabel: title,
+    semanticLabel: context.tr('offer_pick_title'),
   );
 }

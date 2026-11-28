@@ -19,7 +19,7 @@ const Map<String, String> offersEn = {
   'offer_ends_weekday': 'ends {weekday}',
   'offer_similar_product': 'Similar product',
   'offer_source_footnote':
-      'Offers apply to your area, not to a specific store. Prices are as stated by the retailer; the app doesn\'t know regular prices. Source: {source}.',
+      'Offers apply to your area, not to a specific branch. Prices are as stated by the retailer. The app doesn\'t know the usual price. Source: {source}.',
   'offer_source_placeholder': 'retailer flyers',
   'offer_unit_price_a11y': '{price} per {unit}',
   'offer_unit_l': 'litre',
@@ -31,7 +31,7 @@ const Map<String, String> offersEn = {
   'offer_distance_km_a11y': '{n} kilometres',
   // Rückgängig-Hinweise (3.7).
   'offer_toast_store_set': 'Store: {store}',
-  'offer_toast_store_none': 'No fixed store',
+  'offer_toast_store_none': 'No store set',
   'offer_toast_store_failed': 'Store not saved',
   'offer_toast_price_taken': 'Price added to {item}',
   'offer_toast_price_removed': 'Price removed from {item}',
@@ -39,13 +39,18 @@ const Map<String, String> offersEn = {
   'offer_toast_attached': 'Offer added to {item}',
   'offer_toast_added_list': '{item} added to {list}',
   'offer_toast_add_failed': 'Not added',
+  'offer_toast_undo_merged':
+      '{item} was already on {list}. The quantity is back as it was; the offer price stays.',
+  'offer_toast_undo_merged_no_price':
+      '{item} was already on {list}. The quantity is back as it was.',
+  'offer_toast_undo_failed': 'Couldn\'t undo. {item} stays on {list}.',
   'offer_toast_offer_hidden': 'Offer hidden for {item}',
-  'offer_toast_summary_week': 'Savings line hidden for this week',
-  'offer_toast_summary_off': 'Savings line turned off',
+  'offer_toast_summary_week': 'Savings hidden for this week',
+  'offer_toast_summary_off': 'Savings no longer shown',
   // S1 Markt-Chip.
   'offer_store_choose': 'Choose store',
   'offer_store_other': 'Other store…',
-  'offer_store_none': 'No fixed store',
+  'offer_store_none': 'No store',
   'offer_store_confirm_title': 'Is this your {store} list?',
   'offer_store_confirm_yes': 'Yes, {store}',
   'offer_store_dont_ask': 'Don\'t ask again',
@@ -66,6 +71,8 @@ const Map<String, String> offersEn = {
   'offer_pick_distance': '{street} · {distance}',
   'offer_pick_no_result': 'No store called “{query}”.',
   'offer_pick_use_custom': 'Use “{query}” as your own store',
+  'offer_pick_no_result_none':
+      'No store called “{query}”. You can also choose “{none}”.',
   // S3 Angebots-Pille.
   'offer_badge_a11y': 'on offer, {price} as stated by the retailer',
   'offer_badge_similar_a11y':
@@ -83,12 +90,12 @@ const Map<String, String> offersEn = {
   'offer_detail_valid': 'Valid',
   'offer_detail_expired': 'ended',
   'offer_detail_store': 'Store',
-  'offer_detail_area': 'Area',
+  'offer_detail_area': 'Applies to',
   'offer_detail_similar':
       'Similar product. Check that it suits “{item}” before you buy it.',
-  'offer_detail_not_this': 'Not this offer',
+  'offer_detail_not_this': 'Hide this offer',
   'offer_detail_more_at': 'More offers at {store}',
-  'offer_detail_take_price': 'Use this price',
+  'offer_detail_take_price': 'Add price to {item}',
   'offer_detail_add_to_list': 'Add to list',
   'offer_detail_remove_price': 'Remove this price',
   'offer_detail_expired_action': 'Offer has ended',
@@ -115,19 +122,21 @@ const Map<String, String> offersEn = {
   'offer_hint_set_postcode_action': 'Set postcode',
   'offer_datetime': '{date}, {time}',
   'offer_savings_explainer':
-      '“Saved” is the difference to the retailers\' “was” prices, worked out per unit and for your quantities. It\'s an approximate value.',
+      '“Saved” compares the offer price with the “was” price the retailer states, using your quantities. It\'s only an approximate value.',
   'offer_toast_attached_list': 'Offer added to {item} on {list}',
   'offer_toast_added_no_offer':
       '{item} added to {list} · offer only at {store}',
-  'offer_toast_list_hidden': 'Offers hidden for {list}',
+  'offer_toast_list_hidden':
+      'Offers hidden for {list}. You can show them again in Profile under “Prices & offers”.',
   'offer_toast_list_shown': 'Offers shown for {list}',
   'offer_toast_not_interested': 'Hidden until {date}',
-  'offer_toast_region_set': 'Area: {postcode} {city}',
-  'offer_toast_region_removed': 'Area removed',
+  'offer_toast_region_set': 'Postcode: {postcode} {city}',
+  'offer_toast_region_removed': 'Postcode removed',
   'offer_toast_favorite_removed': '{store} removed',
   // S9 Angebote bei {Markt}.
   'offer_list_title': 'Offers at {store}',
   'offer_list_title_no_store': 'Offers for {list}',
+  'offer_list_title_generic': 'Offers',
   'offer_list_on_list': 'On your list',
   'offer_list_regulars': 'Often bought, on offer at {store} this week',
   'offer_list_item_qty': '{item} · {qty}',
@@ -136,43 +145,45 @@ const Map<String, String> offersEn = {
   'offer_add_plus_a11y': 'Add {product} to {list}',
   'offer_list_empty_title': 'Nothing on offer right now.',
   'offer_list_empty_body': 'New offers usually arrive on Mondays.',
-  'offer_need_area_title': 'You need an area to see offers.',
+  'offer_need_area_title': 'You need your postcode to see offers.',
   'offer_need_area_action': 'Set postcode',
   'offer_list_hidden_title': 'Offers are hidden for {list}.',
   'offer_show_again': 'Show offers',
   // S10 Angebote der Woche.
   'offer_week_title': 'Offers this week',
   'offer_week_area': 'In your area · {postcode} {city}',
-  'offer_week_area_a11y': 'Area: {postcode} {city}, change',
+  'offer_week_area_a11y': 'Postcode: {postcode} {city}, change',
   'offer_week_search': 'Search offers',
   'offer_week_seg_lists': 'Your lists',
   'offer_week_seg_regulars': 'Often bought',
   'offer_week_section': '{list} · {store}',
   'offer_week_for_item': 'For “{item}” on {list}',
-  'offer_week_rhythm': '{store} · You buy this about every {days} days',
+  'offer_week_rhythm': '{store} · you buy this about every {days} days',
+  'offer_week_rhythm_one': '{store} · you buy this about every day',
   'offer_week_not_interested': 'Not interested',
   'offer_week_add_swipe': 'Add to list',
   'offer_week_no_area_title': 'Where do you shop?',
   'offer_week_no_area_body':
-      'Offers depend on your area. Add your postcode to see what\'s on offer at your stores.',
+      'Offers depend on where you live. With your postcode you\'ll see what\'s on offer at your stores.',
   'offer_use_location': 'Use my location',
   'offer_enter_postcode': 'Enter postcode',
-  'offer_location_off': 'Location is off. Allow it in Settings',
+  'offer_location_off': 'Location is off. Allow it in Settings.',
   'offer_week_lists_empty_title':
       'Nothing from your lists is on offer right now.',
   'offer_week_lists_empty_body': 'Search above for a specific product.',
   'offer_week_regulars_empty': 'Nothing you buy often is on offer right now.',
   'offer_week_regulars_new':
       'After a few shopping trips, you\'ll see what you often buy that\'s on offer.',
+  'offer_week_regulars_new_title': 'Not enough shopping trips yet',
   'offer_week_search_empty': 'No offers for “{query}” in your area.',
   'offer_menu_which_list': 'Add to which list?',
   'offer_menu_not_valid_there': '{store} · offer doesn\'t apply there',
   'offer_menu_new_list': 'New list…',
   // S11 Region.
-  'offer_region_title': 'Area',
+  'offer_region_title': 'Postcode',
   'offer_region_title_stores': 'Location',
   'offer_region_intro':
-      'Offers apply to an area, not to a single store. We store your postcode and only send it to the offer source.',
+      'Offers apply to your area, not to a single branch. We store your postcode and only send it to the service that provides the offers.',
   'offer_region_intro_stores':
       'With your location, Avo can suggest stores near you.',
   'offer_use_location_sub':
@@ -182,13 +193,14 @@ const Map<String, String> offersEn = {
   'offer_postcode_placeholder': 'e.g. {example}',
   'offer_postcode_place': '{postcode} · {city}',
   'offer_postcode_place_fallback': 'Postcode {postcode}',
-  'offer_region_remove': 'Remove area',
+  'offer_region_remove': 'Remove postcode',
   'offer_locating_a11y': 'Finding your location',
   'offer_location_unavailable':
       'Location isn\'t available right now. Enter your postcode.',
   'offer_location_abroad': 'Offers are only available in Germany.',
   'offer_location_abroad_stores': 'Avo only knows stores in Germany so far.',
-  'offer_postcode_digits': 'Enter 5 digits.',
+  'offer_postcode_digits': 'Enter all 5 digits.',
+  'offer_postcode_hint': 'Enter 5 digits.',
   'offer_postcode_unknown': 'We don\'t know this postcode.',
   // S12 Preise & Angebote.
   'offer_settings_title_stores': 'Stores',
@@ -203,29 +215,31 @@ const Map<String, String> offersEn = {
   'offer_settings_history': 'Savings in history and after shopping',
   'offer_settings_my_stores': 'My stores',
   'offer_settings_add_store': '+ Store',
-  'offer_settings_no_favorites': 'No favourite stores yet',
+  'offer_settings_no_favorites': 'No stores selected yet',
   'offer_settings_stores_a11y': 'My stores: {stores}. Edit',
   'offer_settings_detect': 'Detect store automatically',
   'offer_settings_detect_note':
       'Avo recognises the store from the list name and your shopping trips. With location on, Avo also asks when you\'re in a store. Anything Avo only guesses stays a suggestion.',
-  'offer_settings_region': 'Area',
+  'offer_settings_region': 'Postcode',
   'offer_settings_region_unset': 'Not set',
   'offer_settings_region_unset_a11y': 'not set, warning',
   'offer_settings_location_stores': 'Location',
   'offer_settings_location_stores_sub': 'For store suggestions',
   'offer_settings_hidden_for': 'Hidden for',
   // S13 Lieblingsmärkte.
-  'offer_favorites_title': 'Favourite stores',
-  'offer_favorites_yours': 'Your stores',
+  'offer_favorites_title': 'My stores',
+  'offer_favorites_yours': 'Selected',
   'offer_favorites_more': 'More stores',
   'offer_favorites_note_stores':
       'These stores come first when you choose a store for a list.',
-  'offer_favorites_empty': 'No favourite stores yet.',
+  'offer_favorites_note_sort':
+      'To change the order, hold the handle on the right and drag the row.',
+  'offer_favorites_empty': 'No stores selected yet.',
   // S14 Onboarding.
-  'offer_setup_region': 'Area',
+  'offer_setup_region': 'Postcode',
   'offer_setup_location_sub':
-      'Used once to find your area and nearby stores. Only the postcode is saved.',
-  'offer_setup_stores': 'Your stores',
+      'Used once to find your postcode and nearby stores. Only the postcode is saved.',
+  'offer_setup_stores': 'My stores',
   'offer_setup_stores_note':
       'Pick where you usually shop. You can choose more than one.',
   'offer_setup_source_note':
@@ -240,6 +254,8 @@ const Map<String, String> offersEn = {
       '{n} ingredients on offer at {store} this week · for {list}, in your area',
   'offer_recipe_row_hint_a11y': 'Shows the offers for this recipe',
   'offer_recipe_title': 'Offers for {recipe}',
+  'offer_recipe_title_generic': 'Offers for this recipe',
+  'offer_recipe_gone': 'This recipe no longer exists.',
   'offer_recipe_sentence':
       '{matched} of {total} ingredients on offer at {store} this week, for {list}, in your area',
   'offer_recipe_section': 'Ingredients on offer',
@@ -274,7 +290,7 @@ const Map<String, String> offersDe = {
   'offer_ends_weekday': 'endet {weekday}',
   'offer_similar_product': 'Ähnliches Produkt',
   'offer_source_footnote':
-      'Angebote gelten für deine Region, nicht für einen bestimmten Markt. Preise sind Angaben des Händlers; Normalpreise kennt die App nicht. Quelle: {source}.',
+      'Die Angebote gelten für deine Region, nicht für eine bestimmte Filiale. Die Preise gibt der Händler an. Den üblichen Preis kennt die App nicht. Quelle: {source}.',
   'offer_source_placeholder': 'Händlerprospekte',
   'offer_unit_price_a11y': '{price} pro {unit}',
   'offer_unit_l': 'Liter',
@@ -286,24 +302,30 @@ const Map<String, String> offersDe = {
   'offer_distance_km_a11y': '{n} Kilometer',
   // Rückgängig-Hinweise (3.7).
   'offer_toast_store_set': 'Markt: {store}',
-  'offer_toast_store_none': 'Kein fester Markt',
+  'offer_toast_store_none': 'Kein Markt festgelegt',
   'offer_toast_store_failed': 'Markt nicht gespeichert',
-  'offer_toast_price_taken': 'Preis für {item} übernommen',
-  'offer_toast_price_removed': 'Preis für {item} entfernt',
+  'offer_toast_price_taken': 'Preis bei {item} eingetragen',
+  'offer_toast_price_removed': 'Preis bei {item} entfernt',
   'offer_toast_price_failed': 'Preis nicht gespeichert',
   'offer_toast_attached': 'Angebot an {item} angehängt',
   'offer_toast_added_list': '{item} auf {list}',
   'offer_toast_add_failed': 'Nicht hinzugefügt',
+  'offer_toast_undo_merged':
+      '{item} stand schon auf {list}. Die Menge ist wieder wie vorher, der Angebotspreis bleibt eingetragen.',
+  'offer_toast_undo_merged_no_price':
+      '{item} stand schon auf {list}. Die Menge ist wieder wie vorher.',
+  'offer_toast_undo_failed':
+      'Das Rückgängigmachen hat nicht geklappt. {item} bleibt auf {list}.',
   'offer_toast_offer_hidden': 'Angebot für {item} ausgeblendet',
-  'offer_toast_summary_week': 'Ersparnis-Zeile für diese Woche ausgeblendet',
-  'offer_toast_summary_off': 'Ersparnis-Zeile ausgeschaltet',
+  'offer_toast_summary_week': 'Ersparnis für diese Woche ausgeblendet',
+  'offer_toast_summary_off': 'Ersparnis wird nicht mehr angezeigt',
   // S1 Markt-Chip.
   'offer_store_choose': 'Markt wählen',
   'offer_store_other': 'Anderer Markt …',
-  'offer_store_none': 'Kein fester Markt',
+  'offer_store_none': 'Kein Markt',
   'offer_store_confirm_title': 'Ist das deine {store}-Liste?',
   'offer_store_confirm_yes': 'Ja, {store}',
-  'offer_store_dont_ask': 'Nicht fragen',
+  'offer_store_dont_ask': 'Nicht mehr nachfragen',
   'offer_store_chip_a11y': 'Markt: {store}, ändern',
   'offer_store_chip_suggested_a11y':
       'Vorschlag: {store}. Bestätigen oder ändern',
@@ -321,6 +343,8 @@ const Map<String, String> offersDe = {
   'offer_pick_distance': '{street} · {distance}',
   'offer_pick_no_result': 'Kein Markt mit „{query}“ gefunden.',
   'offer_pick_use_custom': '„{query}“ als eigenen Markt verwenden',
+  'offer_pick_no_result_none':
+      'Kein Markt mit „{query}“ gefunden. Du kannst auch „{none}“ wählen.',
   // S3 Angebots-Pille.
   'offer_badge_a11y': 'im Angebot {price} laut Händler',
   'offer_badge_similar_a11y':
@@ -329,7 +353,7 @@ const Map<String, String> offersDe = {
   // S4 Angebotskarte.
   'offer_card_kicker': 'Angebot',
   'offer_card_title': '{store} · {price}',
-  'offer_card_price_taken': 'Preis übernommen',
+  'offer_card_price_taken': 'Preis eingetragen',
   'offer_card_a11y': 'Angebot: {store}, {price}, {product}, {details}',
   // S5 Angebot.
   'offer_detail_title': 'Angebot',
@@ -338,14 +362,14 @@ const Map<String, String> offersDe = {
   'offer_detail_valid': 'Gültig',
   'offer_detail_expired': 'abgelaufen',
   'offer_detail_store': 'Markt',
-  'offer_detail_area': 'Region',
+  'offer_detail_area': 'Gilt für',
   'offer_detail_similar':
-      'Ähnliches Produkt. Prüf vor dem Kauf, ob es zu „{item}“ passt.',
-  'offer_detail_not_this': 'Nicht dieses Angebot',
+      'Ähnliches Produkt. Prüfe vor dem Kauf, ob es zu „{item}“ passt.',
+  'offer_detail_not_this': 'Dieses Angebot ausblenden',
   'offer_detail_more_at': 'Weitere Angebote bei {store}',
-  'offer_detail_take_price': 'Preis übernehmen',
+  'offer_detail_take_price': 'Preis bei {item} eintragen',
   'offer_detail_add_to_list': 'Auf die Liste',
-  'offer_detail_remove_price': 'Übernommenen Preis entfernen',
+  'offer_detail_remove_price': 'Preis wieder entfernen',
   'offer_detail_expired_action': 'Angebot abgelaufen',
   'offer_detail_gone': 'Dieses Angebot ist nicht mehr gespeichert.',
   'offer_detail_swapped_a11y': 'Angebot gewechselt: {product}',
@@ -373,19 +397,21 @@ const Map<String, String> offersDe = {
   'offer_hint_set_postcode_action': 'Festlegen',
   'offer_datetime': '{date}, {time}',
   'offer_savings_explainer':
-      '„Gespart“ ist der Unterschied zu den „statt“-Preisen der Händler, gerechnet über den Grundpreis und deine Mengen. Der Wert ist ungefähr.',
+      '„Gespart“ vergleicht den Angebotspreis mit dem „statt“-Preis, den der Händler angibt, und rechnet mit deinen Mengen. Das ist nur ein ungefährer Wert.',
   'offer_toast_attached_list': 'Angebot an {item} auf {list} angehängt',
   'offer_toast_added_no_offer':
       '{item} auf {list} · Angebot gilt nur bei {store}',
-  'offer_toast_list_hidden': 'Angebote für {list} ausgeblendet',
+  'offer_toast_list_hidden':
+      'Angebote für {list} ausgeblendet. Einblenden kannst du sie im Profil unter „Preise & Angebote“.',
   'offer_toast_list_shown': 'Angebote für {list} eingeblendet',
   'offer_toast_not_interested': 'Ausgeblendet bis {date}',
-  'offer_toast_region_set': 'Region: {postcode} {city}',
-  'offer_toast_region_removed': 'Region entfernt',
+  'offer_toast_region_set': 'Postleitzahl: {postcode} {city}',
+  'offer_toast_region_removed': 'Postleitzahl entfernt',
   'offer_toast_favorite_removed': '{store} entfernt',
   // S9 Angebote bei {Markt}.
   'offer_list_title': 'Angebote bei {store}',
   'offer_list_title_no_store': 'Angebote für {list}',
+  'offer_list_title_generic': 'Angebote',
   'offer_list_on_list': 'Auf deiner Liste',
   'offer_list_regulars': 'Diese Woche bei {store}, oft gekauft',
   'offer_list_item_qty': '{item} · {qty}',
@@ -394,43 +420,45 @@ const Map<String, String> offersDe = {
   'offer_add_plus_a11y': '{product} auf {list} setzen',
   'offer_list_empty_title': 'Gerade nichts im Angebot.',
   'offer_list_empty_body': 'Neue Angebote kommen meist am Montag.',
-  'offer_need_area_title': 'Für Angebote brauchst du eine Region.',
+  'offer_need_area_title': 'Für Angebote brauchst du deine Postleitzahl.',
   'offer_need_area_action': 'Postleitzahl festlegen',
   'offer_list_hidden_title': 'Angebote sind für {list} ausgeblendet.',
   'offer_show_again': 'Einblenden',
   // S10 Angebote der Woche.
   'offer_week_title': 'Angebote der Woche',
   'offer_week_area': 'In deiner Region · {postcode} {city}',
-  'offer_week_area_a11y': 'Region: {postcode} {city}, ändern',
+  'offer_week_area_a11y': 'Postleitzahl: {postcode} {city}, ändern',
   'offer_week_search': 'Angebote suchen',
   'offer_week_seg_lists': 'Deine Listen',
   'offer_week_seg_regulars': 'Oft gekauft',
   'offer_week_section': '{list} · {store}',
   'offer_week_for_item': 'Für „{item}“ auf {list}',
-  'offer_week_rhythm': '{store} · Kaufst du etwa alle {days} Tage',
+  'offer_week_rhythm': '{store} · du kaufst das etwa alle {days} Tage',
+  'offer_week_rhythm_one': '{store} · du kaufst das etwa jeden Tag',
   'offer_week_not_interested': 'Nicht interessiert',
   'offer_week_add_swipe': 'Auf die Liste',
   'offer_week_no_area_title': 'Wo kaufst du ein?',
   'offer_week_no_area_body':
-      'Angebote gelten pro Region. Mit deiner Postleitzahl siehst du, was bei deinen Märkten im Angebot ist.',
+      'Die Angebote hängen von deinem Wohnort ab. Mit deiner Postleitzahl siehst du, was bei deinen Märkten im Angebot ist.',
   'offer_use_location': 'Standort verwenden',
   'offer_enter_postcode': 'Postleitzahl eingeben',
-  'offer_location_off': 'Standort ist aus. In Einstellungen erlauben',
+  'offer_location_off': 'Standort ist aus. Erlaube ihn in den Einstellungen.',
   'offer_week_lists_empty_title': 'Gerade nichts von deinen Listen im Angebot.',
-  'offer_week_lists_empty_body': 'Such oben nach einem bestimmten Produkt.',
+  'offer_week_lists_empty_body': 'Suche oben nach einem bestimmten Produkt.',
   'offer_week_regulars_empty':
       'Gerade ist nichts im Angebot, was du oft kaufst.',
   'offer_week_regulars_new':
       'Nach ein paar Einkäufen siehst du hier, was du oft kaufst und gerade im Angebot ist.',
+  'offer_week_regulars_new_title': 'Noch zu wenig Einkäufe',
   'offer_week_search_empty': 'Kein Angebot für „{query}“ in deiner Region.',
   'offer_menu_which_list': 'Auf welche Liste?',
   'offer_menu_not_valid_there': '{store} · Angebot gilt dort nicht',
   'offer_menu_new_list': 'Neue Liste …',
   // S11 Region.
-  'offer_region_title': 'Region',
+  'offer_region_title': 'Postleitzahl',
   'offer_region_title_stores': 'Standort',
   'offer_region_intro':
-      'Angebote gelten für eine Region, nicht für einen einzelnen Markt. Wir speichern deine Postleitzahl und schicken sie nur an die Angebotsquelle.',
+      'Angebote gelten für deine Region, nicht für eine einzelne Filiale. Wir speichern deine Postleitzahl und schicken sie nur an den Dienst, der die Angebote liefert.',
   'offer_region_intro_stores':
       'Mit deinem Standort kann Avo Märkte in deiner Nähe vorschlagen.',
   'offer_use_location_sub':
@@ -440,13 +468,14 @@ const Map<String, String> offersDe = {
   'offer_postcode_placeholder': 'z. B. {example}',
   'offer_postcode_place': '{postcode} · {city}',
   'offer_postcode_place_fallback': 'PLZ {postcode}',
-  'offer_region_remove': 'Region entfernen',
+  'offer_region_remove': 'Postleitzahl entfernen',
   'offer_locating_a11y': 'Standort wird ermittelt',
   'offer_location_unavailable':
       'Standort gerade nicht verfügbar. Gib deine Postleitzahl ein.',
   'offer_location_abroad': 'Angebote gibt es nur für Deutschland.',
   'offer_location_abroad_stores': 'Avo kennt bisher nur Märkte in Deutschland.',
-  'offer_postcode_digits': 'Bitte 5 Ziffern eingeben.',
+  'offer_postcode_digits': 'Gib alle 5 Ziffern ein.',
+  'offer_postcode_hint': 'Gib 5 Ziffern ein.',
   'offer_postcode_unknown': 'Diese Postleitzahl kennen wir nicht.',
   // S12 Preise & Angebote.
   'offer_settings_title_stores': 'Märkte',
@@ -461,31 +490,33 @@ const Map<String, String> offersDe = {
   'offer_settings_history': 'Ersparnis im Verlauf und nach dem Einkauf',
   'offer_settings_my_stores': 'Meine Märkte',
   'offer_settings_add_store': '+ Markt',
-  'offer_settings_no_favorites': 'Noch keine Lieblingsmärkte',
+  'offer_settings_no_favorites': 'Noch keine Märkte ausgewählt',
   'offer_settings_stores_a11y': 'Meine Märkte: {stores}. Bearbeiten',
   'offer_settings_detect': 'Markt automatisch erkennen',
   'offer_settings_detect_note':
       'Avo erkennt den Markt am Listennamen und an deinen Einkäufen. Mit Standort fragt Avo auch im Laden nach. Was Avo nur vermutet, bleibt ein Vorschlag.',
-  'offer_settings_region': 'Region',
+  'offer_settings_region': 'Postleitzahl',
   'offer_settings_region_unset': 'Nicht festgelegt',
   'offer_settings_region_unset_a11y': 'nicht festgelegt, Warnung',
   'offer_settings_location_stores': 'Standort',
   'offer_settings_location_stores_sub': 'Für Markt-Vorschläge',
   'offer_settings_hidden_for': 'Ausgeblendet für',
   // S13 Lieblingsmärkte.
-  'offer_favorites_title': 'Lieblingsmärkte',
-  'offer_favorites_yours': 'Deine Märkte',
+  'offer_favorites_title': 'Meine Märkte',
+  'offer_favorites_yours': 'Ausgewählt',
   'offer_favorites_more': 'Weitere Märkte',
   'offer_favorites_note_stores':
       'Diese Märkte stehen oben, wenn du für eine Liste einen Markt wählst.',
-  'offer_favorites_empty': 'Noch keine Lieblingsmärkte.',
+  'offer_favorites_note_sort':
+      'Zum Sortieren halte das Symbol rechts gedrückt und verschiebe die Zeile.',
+  'offer_favorites_empty': 'Noch keine Märkte ausgewählt.',
   // S14 Onboarding.
-  'offer_setup_region': 'Region',
+  'offer_setup_region': 'Postleitzahl',
   'offer_setup_location_sub':
-      'Einmalig, um Region und Märkte in der Nähe zu finden. Gespeichert wird nur die Postleitzahl.',
-  'offer_setup_stores': 'Deine Märkte',
+      'Einmalig, um deine Postleitzahl und Märkte in der Nähe zu finden. Gespeichert wird nur die Postleitzahl.',
+  'offer_setup_stores': 'Meine Märkte',
   'offer_setup_stores_note':
-      'Wähl, wo du meistens einkaufst. Mehrere sind möglich.',
+      'Wähle, wo du meistens einkaufst. Mehrere sind möglich.',
   'offer_setup_source_note':
       'Angebote stammen aus Prospekten der Händler. Preise laut Händler, ohne Gewähr.',
   'offer_setup_next': 'Weiter',
@@ -498,6 +529,8 @@ const Map<String, String> offersDe = {
       '{n} Zutaten diese Woche bei {store} im Angebot · für {list}, in deiner Region',
   'offer_recipe_row_hint_a11y': 'Zeigt die Angebote für dieses Rezept',
   'offer_recipe_title': 'Angebote für {recipe}',
+  'offer_recipe_title_generic': 'Angebote fürs Rezept',
+  'offer_recipe_gone': 'Dieses Rezept gibt es nicht mehr.',
   'offer_recipe_sentence':
       '{matched} von {total} Zutaten diese Woche bei {store} im Angebot, für {list}, in deiner Region',
   'offer_recipe_section': 'Zutaten im Angebot',

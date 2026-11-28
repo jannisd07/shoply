@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -63,16 +63,22 @@ final Map<AppBranch, List<RouteBase>> offersBranchRoutes = {};
 final List<RouteBase> offersRootRoutes = [
   GoRoute(
     path: offerDetailPattern,
-    builder: (context, state) {
+    pageBuilder: (context, state) {
       final query = state.uri.queryParameters;
       final mode = query['mode'];
-      return _OffersGate(
-        child: OfferDetailScreen(
-          offerId: int.tryParse(state.pathParameters['offerId'] ?? '') ?? -1,
-          listId: query['list'],
-          itemId: query['item'],
-          mode: OfferDetailMode.values.where((m) => m.name == mode).firstOrNull,
-          name: query['name'],
+      return _fullScreenPage(
+        context,
+        state,
+        _OffersGate(
+          child: OfferDetailScreen(
+            offerId: int.tryParse(state.pathParameters['offerId'] ?? '') ?? -1,
+            listId: query['list'],
+            itemId: query['item'],
+            mode: OfferDetailMode.values
+                .where((m) => m.name == mode)
+                .firstOrNull,
+            name: query['name'],
+          ),
         ),
       );
     },
@@ -80,18 +86,23 @@ final List<RouteBase> offersRootRoutes = [
   // "Angebote für {Rezept}" (S15); the recipe detail hands the recipe over.
   GoRoute(
     path: offerRecipePattern,
-    builder: (context, state) {
+    pageBuilder: (context, state) {
       final query = state.uri.queryParameters;
       final listId = query['list'];
-      if (listId == null || listId.isEmpty) return const RouteErrorScreen();
       final extra = state.extra;
-      return _OffersGate(
-        child: RecipeOffersScreen(
-          recipeId: state.pathParameters['recipeId'] ?? '',
-          listId: listId,
-          recipe: extra is Recipe ? extra : null,
-          servings: int.tryParse(query['servings'] ?? ''),
-        ),
+      return _fullScreenPage(
+        context,
+        state,
+        listId == null || listId.isEmpty
+            ? const RouteErrorScreen()
+            : _OffersGate(
+                child: RecipeOffersScreen(
+                  recipeId: state.pathParameters['recipeId'] ?? '',
+                  listId: listId,
+                  recipe: extra is Recipe ? extra : null,
+                  servings: int.tryParse(query['servings'] ?? ''),
+                ),
+              ),
       );
     },
   ),
@@ -99,31 +110,55 @@ final List<RouteBase> offersRootRoutes = [
   // on too.
   GoRoute(
     path: storeRegionPath,
-    builder: (context, state) => const RegionScreen(fullScreen: true),
+    pageBuilder: (context, state) =>
+        _fullScreenPage(context, state, const RegionScreen(fullScreen: true)),
   ),
   GoRoute(
     path: storePickerPath,
-    builder: (context, state) {
+    pageBuilder: (context, state) {
       final query = state.uri.queryParameters;
       final from = query['from'];
       // Mode `trip` (V2, verlauf-kosten.md): only returns the choice for one
       // trip; `listId` fills "Deine Märkte", `selected` is checked.
-      if (query['mode'] == 'trip') {
-        return StorePickerScreen(
-          from: StorePickerOrigin.checkout,
-          tripListId: query['listId'],
-          selectedChainId: query['selected'],
-        );
-      }
-      return StorePickerScreen(
-        listId: query['list'],
-        from:
-            StorePickerOrigin.values.where((o) => o.name == from).firstOrNull ??
-            StorePickerOrigin.chip,
-      );
+      final screen = query['mode'] == 'trip'
+          ? StorePickerScreen(
+              from: StorePickerOrigin.checkout,
+              tripListId: query['listId'],
+              selectedChainId: query['selected'],
+            )
+          : StorePickerScreen(
+              listId: query['list'],
+              from:
+                  StorePickerOrigin.values
+                      .where((o) => o.name == from)
+                      .firstOrNull ??
+                  StorePickerOrigin.chip,
+            );
+      return _fullScreenPage(context, state, screen);
     },
   ),
 ];
+
+/// A full-screen page above the tab bar (S2, S5, S11, S15): pushed from the
+/// right with the back swipe; with Reduce Motion a cross-fade, like the
+/// history's full screens (`history_routes.dart`).
+Page<void> _fullScreenPage(
+  BuildContext context,
+  GoRouterState state,
+  Widget child,
+) {
+  if (!context.reduceMotion) {
+    return CupertinoPage<void>(key: state.pageKey, child: child);
+  }
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    transitionDuration: AvoMotion.fadeReduced,
+    reverseTransitionDuration: AvoMotion.fadeReduced,
+    transitionsBuilder: (context, animation, secondary, child) =>
+        FadeTransition(opacity: animation, child: child),
+    child: child,
+  );
+}
 
 /// Settings pages, with paths relative to RoutePaths.settings (e.g. 'offers').
 /// They open in the Profil tab. Not gated: "Preise & Angebote" changes its

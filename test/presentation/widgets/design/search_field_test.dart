@@ -258,4 +258,16 @@ void main() {
     ),
     checkTapTargets: true,
   );
+
+  layoutMatrix(
+    'AvoSearchField with typed query and cancel',
+    (context) => Padding(
+      padding: const EdgeInsets.all(AvoSpacing.screen),
+      child: AvoSearchField(
+        autofocus: true,
+        controller: TextEditingController(text: 'Edeka'),
+      ),
+    ),
+    checkTapTargets: true,
+  );
 }

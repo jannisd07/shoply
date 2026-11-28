@@ -470,7 +470,7 @@ void main() {
       await _pump(tester, _data(routes: _withB), router: router);
       await tester.enterText(find.byType(EditableText), 'Postleitzahl');
       await tester.pump();
-      await tester.tap(find.text('Region'));
+      await tester.tap(find.text('Postcode'));
       await _settle(tester);
       await _settle(tester);
       expect(_location(router), RoutePaths.settingsOffersRegion);
@@ -506,7 +506,7 @@ void main() {
       expect(find.byType(EmptyState), findsOneWidget);
       await tester.enterText(find.byType(EditableText), 'PLZ');
       await tester.pump();
-      expect(find.text('Region'), findsOneWidget);
+      expect(find.text('Postcode'), findsOneWidget);
       expect(find.text('Stores'), findsOneWidget);
     });
 

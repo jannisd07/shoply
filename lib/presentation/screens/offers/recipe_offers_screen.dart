@@ -85,8 +85,10 @@ class RecipeOffersScreen extends ConsumerWidget {
         : AsyncData<Recipe?>(given);
     final current = loaded.valueOrNull;
     if (current == null) {
+      // "Angebote fürs Rezept" while it loads and when it is gone: about the
+      // recipe, not one offer, and close to the title that follows.
       return OffersPage(
-        title: context.tr('offer_detail_title'),
+        title: context.tr('offer_recipe_title_generic'),
         bottom: OffersPageBottom.safeArea,
         children: [
           if (loaded.isLoading)
@@ -96,8 +98,8 @@ class RecipeOffersScreen extends ConsumerWidget {
             )
           else
             EmptyState(
-              icon: const AvoIcon(AvoIcons.tag),
-              title: context.tr('offer_detail_gone'),
+              icon: const AvoIcon(AvoIcons.book),
+              title: context.tr('offer_recipe_gone'),
               actionLabel: context.tr('back'),
               onAction: () => context.pop(),
             ),
@@ -131,7 +133,12 @@ class _Body extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final listName = ref.watch(offerListNameProvider(listId)) ?? '';
-    if (!ref.watch(regionLoadedProvider)) return const SizedBox.shrink();
+    // Local state still loading: the skeleton, never a blank page.
+    const loading = Padding(
+      padding: EdgeInsets.only(top: AvoSpacing.section),
+      child: SkeletonSection(),
+    );
+    if (!ref.watch(regionLoadedProvider)) return loading;
     if (ref.watch(regionProvider) == null) {
       return EmptyState(
         icon: const AvoIcon(AvoIcons.location),
@@ -153,7 +160,7 @@ class _Body extends ConsumerWidget {
       );
     }
     final guess = ref.watch(storeGuessForListProvider(listId));
-    if (!guess.hasValue) return const SizedBox.shrink();
+    if (!guess.hasValue) return loading;
     final market = ref.watch(storeForListProvider(listId))?.id;
     if (market == null) {
       return EmptyState(

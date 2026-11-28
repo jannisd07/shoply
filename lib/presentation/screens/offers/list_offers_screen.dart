@@ -33,6 +33,8 @@ import 'package:shoply/presentation/screens/offers/widgets/postcode_hint.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
+import 'package:shoply/presentation/widgets/design/press_highlight.dart';
+import 'package:shoply/presentation/widgets/design/row_actions.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
@@ -49,13 +51,17 @@ const double _kTextRowIcon = 20; // D2 glyph before a text-button row
 ///
 /// A large title, the mandatory sentence, "Auf deiner Liste" with the
 /// offers in the list's order (never by discount; a row opens the offer
-/// with "Preis übernehmen"), "Diese Woche bei Lidl, oft gekauft" with up to
-/// three regulars that are not on the list (plus puts one on, it joins the
-/// first group), "Alle Angebote der Woche" and "Angebote für diese Liste
-/// ausblenden" (green, it only hides), then the savings explanation and the
-/// source footnote. Pull to refresh renews the list's offers.
+/// with "Preis bei Milch eintragen", a long press offers that price and
+/// "Dieses Angebot ausblenden" directly), "Diese Woche bei Lidl, oft
+/// gekauft" with up to three regulars that are not on the list (plus or
+/// long press puts one on, it joins the first group), "Alle Angebote der
+/// Woche" and "Angebote für diese Liste ausblenden" (green, it only hides),
+/// then the savings explanation and the source footnote. Pull to refresh
+/// renews the list's offers. The title is never empty: the list's name
+/// stands until its market is known.
 ///
-/// States: skeleton on the very first opening without a local copy,
+/// States: skeleton while local state loads and on the very first opening
+/// without a local copy,
 /// offline with the time of the copy, a failed refresh above the kept
 /// content, "Gerade nichts im Angebot.", no region, hidden offers, a list
 /// without a market. Module and kill switch are the route gate's. No
@@ -74,14 +80,24 @@ class ListOffersScreen extends ConsumerWidget {
     final listName = ref.watch(offerListNameProvider(listId)) ?? '';
     final guess = ref.watch(storeGuessForListProvider(listId));
     final market = ref.watch(storeForListProvider(listId))?.id;
-    final title = market == null
-        ? context.tr('offer_list_title_no_store', params: {'list': listName})
-        : context.tr(
-            'offer_list_title',
-            params: {'store': storeNameOf(market)},
-          );
+    // Never empty: while the market still loads (no cached guess) the
+    // list's name stands, so the large title does not jump in later.
+    final String title;
+    if (market != null) {
+      title = context.tr(
+        'offer_list_title',
+        params: {'store': storeNameOf(market)},
+      );
+    } else if (listName.trim().isNotEmpty) {
+      title = context.tr(
+        'offer_list_title_no_store',
+        params: {'list': listName.trim()},
+      );
+    } else {
+      title = context.tr('offer_list_title_generic');
+    }
     return OffersPage(
-      title: guess.hasValue ? title : '',
+      title: title,
       onRefresh: market == null ? null : () => refreshListOffers(ref, listId),
       children: [
         _Body(listId: listId, listName: listName, market: market, guess: guess),
@@ -108,7 +124,12 @@ class _Body extends ConsumerWidget {
     if (!ref.watch(regionLoadedProvider) ||
         ref.watch(hiddenOfferListsProvider) == null ||
         !guess.hasValue) {
-      return const SizedBox.shrink();
+      // Local state still loading: the same skeleton as the first fetch,
+      // never a blank page.
+      return const Padding(
+        padding: EdgeInsets.only(top: AvoSpacing.section),
+        child: SkeletonSection(),
+      );
     }
     if (ref.watch(offersHiddenForListProvider(listId))) {
       return EmptyState(
@@ -287,7 +308,25 @@ class _Body extends ConsumerWidget {
             params: {'item': item.name.trim(), 'qty': qty},
           );
     final was = OfferLines.was(offer, lang);
-    return offerEntryRow(
+    // The long press offers what the detail offers, without opening it:
+    // the price onto the item (or off again) and "Dieses Angebot
+    // ausblenden"; VoiceOver gets the same two as actions of the row.
+    final taken = isOfferPriceTaken(item, offer);
+    final priceLabel = taken
+        ? context.tr('offer_detail_remove_price')
+        : context.tr(
+            'offer_detail_take_price',
+            params: {'item': item.name.trim()},
+          );
+    final canPrice = !offerHasEnded(offer);
+    void price() => unawaited(
+      taken
+          ? removeOfferPrice(context, listId: listId, item: item)
+          : takeOfferPrice(context, listId: listId, item: item, offer: offer),
+    );
+    final hideLabel = context.tr('offer_detail_not_this');
+    void hide() => unawaited(declineOffer(context, item: item, offer: offer));
+    final row = offerEntryRow(
       context,
       offer: offer,
       title: title,
@@ -297,6 +336,26 @@ class _Body extends ConsumerWidget {
         item.categoryId ?? item.category ?? categoryId,
       ).icon,
       onTap: () => _open(context, offer, item: item),
+      actions: {if (canPrice) priceLabel: price, hideLabel: hide},
+    );
+    return RowActions(
+      exposeSemantics: false,
+      menuPreview: row,
+      menuItems: [
+        AvoMenuItem(
+          label: context.tr('offer_action_view'),
+          icon: AvoIcons.tag,
+          onSelected: () => _open(context, offer, item: item),
+        ),
+        if (canPrice)
+          AvoMenuItem(
+            label: priceLabel,
+            icon: AvoIcons.eurosignCircle,
+            onSelected: price,
+          ),
+        AvoMenuItem(label: hideLabel, icon: AvoIcons.eyeSlash, onSelected: hide),
+      ],
+      child: row,
     );
   }
 
@@ -310,18 +369,37 @@ class _Body extends ConsumerWidget {
   ) {
     final offer = r.offer;
     final was = OfferLines.was(offer, lang);
-    return offerEntryRow(
+    void add() => unawaited(_addRegular(context, ref, r, chain));
+    final row = offerEntryRow(
       context,
       offer: offer,
       title: r.name,
       lines: [OfferLines.product(offer, lang), ?was],
       symbol: Categories.getById(r.categoryId ?? categoryId).icon,
       onTap: () => _open(context, offer, name: r.name),
-      onAdd: (_) => unawaited(_addRegular(context, ref, r, chain)),
+      onAdd: (_) => add(),
       addLabel: context.tr(
         'offer_add_plus_a11y',
         params: {'product': r.name, 'list': listName},
       ),
+    );
+    // The plus is its own VoiceOver button; the menu is for the finger.
+    return RowActions(
+      exposeSemantics: false,
+      menuPreview: row,
+      menuItems: [
+        AvoMenuItem(
+          label: context.tr('offer_detail_add_to_list'),
+          icon: AvoIcons.plusCircle,
+          onSelected: add,
+        ),
+        AvoMenuItem(
+          label: context.tr('offer_action_view'),
+          icon: AvoIcons.tag,
+          onSelected: () => _open(context, offer, name: r.name),
+        ),
+      ],
+      child: row,
     );
   }
 
@@ -389,7 +467,8 @@ class _Body extends ConsumerWidget {
 
 /// A text button as a row of its own (52 pt, `tint`, optional glyph before
 /// it): "Alle Angebote der Woche", "Angebote für diese Liste ausblenden".
-/// Never red: these only open or hide.
+/// Never red: these only open or hide. The row greys the moment a finger
+/// lands, like an iOS table row ([PressHighlight]).
 class OfferTextRow extends StatelessWidget {
   const OfferTextRow({
     super.key,
@@ -412,8 +491,7 @@ class OfferTextRow extends StatelessWidget {
       label: label,
       onTap: onTap,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: PressHighlight(
         onTap: onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: _kTextRowMin),

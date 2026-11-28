@@ -19,6 +19,7 @@ import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/glass_icon_button.dart';
 import 'package:shoply/presentation/widgets/design/glass_toolbar.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
+import 'package:shoply/presentation/widgets/design/press_highlight.dart';
 import 'package:shoply/presentation/widgets/design/search_field.dart';
 
 // D2 rows of the store picker (`angebote.md` S2).
@@ -34,10 +35,12 @@ const double _kGap = AvoSpacing.m; // D2 gap 12
 /// typos: "lidel" finds Lidl), "Deine Märkte" (the list's current market
 /// with a check mark and the markets of its trips), "In der Nähe" (only with
 /// a location the app may already read, never asking), "Alle Märkte" A–Z
-/// and "Kein fester Markt".
+/// and "Kein Markt". "Kein Markt" stays below a search that finds nothing,
+/// and the message points to it, so typing a market Avo does not know is
+/// never a dead end.
 ///
 /// A tap picks and closes (the push goes back to the right); swiping back
-/// cancels. With [listId] the screen saves the choice itself and the undo
+/// or the back chevron cancels. With [listId] the screen saves the choice itself and the undo
 /// toast appears over the screen it returns to; it pops the
 /// [StoreChoice] in any case. A market of the person's own is only offered
 /// without [listId], because a list can store chains only so far.
@@ -123,6 +126,7 @@ class _StorePickerScreenState extends ConsumerState<StorePickerScreen> {
     final nothing =
         query.isNotEmpty && yours.isEmpty && near.isEmpty && all.isEmpty;
     final markIndent = AvoSpacing.l + _kMark + _kGap;
+    final noneLabel = context.tr(trip ? 'hist_store_none' : 'offer_store_none');
 
     final sections = <Widget>[
       Padding(
@@ -183,7 +187,10 @@ class _StorePickerScreenState extends ConsumerState<StorePickerScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                context.tr('offer_pick_no_result', params: {'query': query}),
+                context.tr(
+                  'offer_pick_no_result_none',
+                  params: {'query': query, 'none': noneLabel},
+                ),
                 style: context.text(AvoTextStyle.body),
               ),
               // A trip stores chains only so far (no market of one's own).
@@ -198,18 +205,20 @@ class _StorePickerScreenState extends ConsumerState<StorePickerScreen> {
             ],
           ),
         ),
-      if (query.isEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: AvoSpacing.section),
-          child: InsetSection(
-            children: [
-              _StoreRow(
-                title: context.tr(trip ? 'hist_store_none' : 'offer_store_none'),
-                onTap: () => _pick(const NoStoreChoice()),
-              ),
-            ],
-          ),
+      // Always there, also while the search finds nothing: never a dead end.
+      Padding(
+        padding: EdgeInsets.only(
+          top: nothing ? AvoSpacing.xl : AvoSpacing.section,
         ),
+        child: InsetSection(
+          children: [
+            _StoreRow(
+              title: noneLabel,
+              onTap: () => _pick(const NoStoreChoice()),
+            ),
+          ],
+        ),
+      ),
     ];
 
     return ColoredBox(
@@ -217,6 +226,10 @@ class _StorePickerScreenState extends ConsumerState<StorePickerScreen> {
       child: Stack(
         children: [
           CustomScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
             slivers: [
               SliverToBoxAdapter(
                 child: SizedBox(
@@ -242,14 +255,11 @@ class _StorePickerScreenState extends ConsumerState<StorePickerScreen> {
             left: 0,
             right: 0,
             child: GlassToolbar(
-              // Mode `trip` is a follow-up step of V1/V5: back, not close.
+              // Pushed from the right in every mode, so back, never the
+              // xmark of a cover from below.
               leading: GlassIconButton(
-                icon: AvoIcon(
-                  widget._trip ? AvoIcons.chevronBack : AvoIcons.xmark,
-                ),
-                semanticLabel: context.tr(
-                  widget._trip ? 'back' : 'common_close',
-                ),
+                icon: const AvoIcon(AvoIcons.chevronBack),
+                semanticLabel: context.tr('back'),
                 onPressed: () => context.pop(),
               ),
               title: context.tr(
@@ -292,8 +302,9 @@ class _StorePickerScreenState extends ConsumerState<StorePickerScreen> {
 }
 
 /// One market: optional check mark, letter tile, name, optional second line.
-/// The whole row picks; it highlights the moment a finger touches it.
-class _StoreRow extends StatefulWidget {
+/// The whole row picks; it highlights the moment a finger touches it and
+/// springs back on release ([PressHighlight]).
+class _StoreRow extends StatelessWidget {
   const _StoreRow({
     required this.title,
     required this.onTap,
@@ -313,85 +324,66 @@ class _StoreRow extends StatefulWidget {
   final String? semanticLabel;
 
   @override
-  State<_StoreRow> createState() => _StoreRowState();
-}
-
-class _StoreRowState extends State<_StoreRow> {
-  bool _pressed = false;
-
-  void _press(bool down) {
-    if (_pressed != down && mounted) setState(() => _pressed = down);
-  }
-
-  @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final mark = widget.mark;
-    final subtitle = widget.subtitle;
+    final mark = this.mark;
+    final subtitle = this.subtitle;
     // "Lidl, ausgewählt": VoiceOver adds the state from [selected].
-    final label = widget.semanticLabel ?? widget.title;
+    final label = semanticLabel ?? title;
     return Semantics(
       container: true,
       button: true,
-      selected: widget.checked,
+      selected: checked,
       label: label,
       excludeSemantics: true,
-      onTap: widget.onTap,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => _press(true),
-        onTapUp: (_) => _press(false),
-        onTapCancel: () => _press(false),
-        onTap: widget.onTap,
-        child: ColoredBox(
-          color: _pressed ? colors.fillStrong : colors.surface,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: subtitle == null ? _kRowMin : _kRowMinTwoLines,
+      onTap: onTap,
+      // The group paints the white; the row itself stays clear, so the
+      // pressed fill shows edge to edge.
+      child: PressHighlight(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: subtitle == null ? _kRowMin : _kRowMinTwoLines,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AvoSpacing.l,
+              vertical: _kRowVertical,
             ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AvoSpacing.l,
-                vertical: _kRowVertical,
-              ),
-              child: Row(
-                children: [
-                  if (widget.reserveCheck) ...[
-                    SizedBox(
-                      width: _kCheck,
-                      child: widget.checked
-                          ? AvoIcon(
-                              AvoIcons.check,
-                              size: _kCheck,
-                              color: colors.tint,
-                            )
-                          : null,
-                    ),
-                    const SizedBox(width: AvoSpacing.s),
-                  ],
-                  if (mark != null) ...[mark, const SizedBox(width: _kGap)],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          widget.title,
-                          style: context.text(AvoTextStyle.body),
-                        ),
-                        if (subtitle != null)
-                          Text(
-                            subtitle,
-                            style: context.text(
-                              AvoTextStyle.subhead,
-                              color: colors.secondaryLabel,
-                            ),
-                          ),
-                      ],
-                    ),
+            child: Row(
+              children: [
+                if (reserveCheck) ...[
+                  SizedBox(
+                    width: _kCheck,
+                    child: checked
+                        ? AvoIcon(
+                            AvoIcons.check,
+                            size: _kCheck,
+                            color: colors.tint,
+                          )
+                        : null,
                   ),
+                  const SizedBox(width: AvoSpacing.s),
                 ],
-              ),
+                if (mark != null) ...[mark, const SizedBox(width: _kGap)],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(title, style: context.text(AvoTextStyle.body)),
+                      if (subtitle != null)
+                        Text(
+                          subtitle,
+                          style: context.text(
+                            AvoTextStyle.subhead,
+                            color: colors.secondaryLabel,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ),

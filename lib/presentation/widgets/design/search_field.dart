@@ -13,6 +13,7 @@ const double _visibleMinHeight = 36; // D2
 const double _iconInset = AvoSpacing.s; // D2
 
 /// Gap between the magnifier and the text.
+const double _cancelMaxShare = 0.4; // D2
 const double _textInset = AvoSpacing.xs + AvoSpacing.xxs;
 
 /// Konzept 00 §12.20: pressed controls also drop to 90 % opacity.
@@ -282,36 +283,53 @@ class _AvoSearchFieldState extends State<AvoSearchField>
       ],
     );
 
-    return Row(
-      children: [
-        Expanded(child: field),
-        AnimatedBuilder(
-          animation: _cancel,
-          builder: (context, child) {
-            if (_cancel.value == 0 && !_focused) return const SizedBox.shrink();
-            return ClipRect(
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                widthFactor: _cancel.value.clamp(0.0, 1.0),
-                heightFactor: 1,
-                child: Opacity(
-                  opacity: _cancel.value.clamp(0.0, 1.0),
-                  child: child,
+    // The cancel button never takes more than a share of the row, so at
+    // AX sizes the field keeps room for its icon, text and clear button
+    // and the label shortens instead of overflowing (D2).
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cancelMax = constraints.hasBoundedWidth
+            ? constraints.maxWidth * _cancelMaxShare
+            : double.infinity;
+        return Row(
+          children: [
+            Expanded(child: field),
+            AnimatedBuilder(
+              animation: _cancel,
+              builder: (context, child) {
+                if (_cancel.value == 0 && !_focused) {
+                  return const SizedBox.shrink();
+                }
+                return ClipRect(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    widthFactor: _cancel.value.clamp(0.0, 1.0),
+                    heightFactor: 1,
+                    child: Opacity(
+                      opacity: _cancel.value.clamp(0.0, 1.0),
+                      child: child,
+                    ),
+                  ),
+                );
+              },
+              child: TextFieldTapRegion(
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(
+                    start: AvoSpacing.s,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: cancelMax),
+                    child: _CancelButton(
+                      label: widget.cancelLabel ?? context.tr('cancel'),
+                      onTap: _cancelSearch,
+                    ),
+                  ),
                 ),
               ),
-            );
-          },
-          child: TextFieldTapRegion(
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(start: AvoSpacing.s),
-              child: _CancelButton(
-                label: widget.cancelLabel ?? context.tr('cancel'),
-                onTap: _cancelSearch,
-              ),
             ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
@@ -424,6 +442,7 @@ class _CancelButton extends StatelessWidget {
                 label,
                 maxLines: 1,
                 softWrap: false,
+                overflow: TextOverflow.ellipsis,
                 style: context.text(
                   AvoTextStyle.body,
                   color: context.colors.tint,

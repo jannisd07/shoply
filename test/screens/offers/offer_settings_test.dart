@@ -1,5 +1,5 @@
-// Teil B, angebote.md S11 Region, S12 "Preise & Angebote", S13
-// Lieblingsmärkte, S14 the onboarding step, S16 "Änderungen verwerfen?".
+// Teil B, angebote.md S11 Postleitzahl, S12 "Preise & Angebote", S13 Meine
+// Märkte, S14 the onboarding step, S16 "Änderungen verwerfen?".
 import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
@@ -23,8 +23,10 @@ import 'package:shoply/presentation/screens/profile/settings/offers_settings_scr
 import 'package:shoply/presentation/widgets/deals/offers_setup_step.dart';
 import 'package:shoply/presentation/widgets/design/avo_figure.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
+import 'package:shoply/presentation/widgets/design/glass_toolbar.dart';
 import 'package:shoply/presentation/widgets/design/hint_row.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
+import 'package:shoply/presentation/widgets/design/text_field_row.dart';
 
 import 'offer_test_harness.dart';
 
@@ -74,17 +76,26 @@ void main() {
       tester,
     ) async {
       await openRegion(tester, FakeRegionLookup(_freiburg));
-      expect(find.text('Region'), findsOneWidget);
+      // The inline title; the field below is labelled "Postleitzahl" too.
       expect(
-        find.textContaining('Angebote gelten für eine Region'),
+        find.descendant(
+          of: find.byType(GlassToolbar),
+          matching: find.text('Postleitzahl'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Angebote gelten für deine Region'),
         findsOneWidget,
       );
       expect(find.text('Standort verwenden'), findsOneWidget);
       expect(find.text('Aktuell: 79098 Freiburg'), findsOneWidget);
       expect(find.text('79098'), findsOneWidget);
       expect(find.text('79098 · Freiburg'), findsOneWidget);
-      expect(find.text('Region entfernen'), findsOneWidget);
-      expect(find.bySemanticsLabel('Schließen'), findsOneWidget);
+      expect(find.text('Postleitzahl entfernen'), findsOneWidget);
+      // Pushed from the right: the back chevron, never the xmark.
+      expect(find.bySemanticsLabel('Zurück'), findsOneWidget);
+      expect(find.bySemanticsLabel('Schließen'), findsNothing);
       await tester.tap(find.text('Fertig'));
       await tester.pumpAndSettle();
       expect(
@@ -107,7 +118,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(lookup.saved, ['10115']);
       expect(find.byType(RegionScreen), findsNothing);
-      expect(find.text('Region: 10115'), findsOneWidget);
+      expect(find.text('Postleitzahl: 10115'), findsOneWidget);
       expect(find.text('Widerrufen'), findsOneWidget);
     });
 
@@ -116,18 +127,28 @@ void main() {
       await openRegion(tester, lookup);
       await tester.enterText(find.byType(CupertinoTextField), '7909');
       await tester.pump();
-      expect(find.text('Bitte 5 Ziffern eingeben.'), findsNothing);
-      await tester.tap(find.text('Postleitzahl'));
+      expect(find.text('Gib alle 5 Ziffern ein.'), findsNothing);
+      // The field's own label (the inline title says "Postleitzahl" too).
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TextFieldRow),
+          matching: find.text('Postleitzahl'),
+        ),
+      );
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
-      expect(find.text('Bitte 5 Ziffern eingeben.'), findsOneWidget);
+      expect(find.text('Gib alle 5 Ziffern ein.'), findsOneWidget);
       await tester.enterText(find.byType(CupertinoTextField), '00123');
       await tester.pump();
       expect(find.text('Diese Postleitzahl kennen wir nicht.'), findsOneWidget);
       await tester.tap(find.text('Fertig'));
       await tester.pumpAndSettle();
       expect(lookup.saved, isEmpty);
-      expect(find.text('Region entfernen'), findsNothing, reason: 'none set');
+      expect(
+        find.text('Postleitzahl entfernen'),
+        findsNothing,
+        reason: 'none set',
+      );
     });
 
     testWidgets(
@@ -148,7 +169,7 @@ void main() {
         await tester.tap(find.text('Fertig'));
         await tester.pumpAndSettle();
         expect(lookup.located.single.zip, '89077');
-        expect(find.text('Region: 89077 Ulm'), findsOneWidget);
+        expect(find.text('Postleitzahl: 89077 Ulm'), findsOneWidget);
       },
     );
 
@@ -166,7 +187,7 @@ void main() {
       await tester.tap(find.text('Standort verwenden'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Standort ist aus. In Einstellungen erlauben'),
+        find.text('Standort ist aus. Erlaube ihn in den Einstellungen.'),
         findsOneWidget,
       );
       await tester.tap(find.text('Einstellungen'));
@@ -194,16 +215,16 @@ void main() {
       );
     });
 
-    testWidgets('"Region entfernen" asks nothing, offers undo, stays open', (
+    testWidgets('"Postleitzahl entfernen" asks nothing, undo, stays open', (
       tester,
     ) async {
       final lookup = FakeRegionLookup(_freiburg);
       await openRegion(tester, lookup);
-      await tester.tap(find.text('Region entfernen'));
+      await tester.tap(find.text('Postleitzahl entfernen'));
       await tester.pumpAndSettle();
       expect(lookup.removed, 1);
       expect(find.byType(CupertinoAlertDialog), findsNothing);
-      expect(find.text('Region entfernt'), findsOneWidget);
+      expect(find.text('Postleitzahl entfernt'), findsOneWidget);
       expect(find.byType(RegionScreen), findsOneWidget);
       expect(find.text('79098'), findsNothing, reason: 'the field is empty');
       await tester.tap(find.text('Widerrufen'));
@@ -217,13 +238,13 @@ void main() {
       await openRegion(tester, FakeRegionLookup(_freiburg));
       await tester.enterText(find.byType(CupertinoTextField), '10115');
       await tester.pump();
-      await tester.tap(find.bySemanticsLabel('Schließen'));
+      await tester.tap(find.bySemanticsLabel('Zurück'));
       await tester.pumpAndSettle();
       expect(find.text('Änderungen verwerfen?'), findsOneWidget);
       await tester.tap(find.text('Weiter bearbeiten'));
       await tester.pumpAndSettle();
       expect(find.byType(RegionScreen), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('Schließen'));
+      await tester.tap(find.bySemanticsLabel('Zurück'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Verwerfen'));
       await tester.pumpAndSettle();
@@ -324,8 +345,8 @@ void main() {
       expect(find.text('ANZEIGEN'), findsNothing);
       expect(find.text('AUSGEBLENDET FÜR'), findsNothing);
       expect(find.text('MEINE MÄRKTE'), findsOneWidget);
-      expect(find.text('Noch keine Lieblingsmärkte'), findsOneWidget);
-      expect(find.text('Region'), findsOneWidget);
+      expect(find.text('Noch keine Märkte ausgewählt'), findsOneWidget);
+      expect(find.text('Postleitzahl'), findsOneWidget);
     });
 
     testWidgets('kill switch: "Märkte", without offers', (tester) async {
@@ -355,7 +376,7 @@ void main() {
       );
       expect(find.text('Nicht festgelegt'), findsOneWidget);
       expect(
-        tester.getSemantics(find.bySemanticsLabel('Region')).value,
+        tester.getSemantics(find.bySemanticsLabel('Postleitzahl')).value,
         'nicht festgelegt, Warnung',
       );
       // S6 P3: the postcode hint shows the location glyph, no raised hand.
@@ -411,8 +432,8 @@ void main() {
         const FavoriteMarketsScreen(),
         overrides: offersOn(),
       );
-      expect(find.text('Lieblingsmärkte'), findsOneWidget);
-      expect(find.text('Noch keine Lieblingsmärkte.'), findsOneWidget);
+      expect(find.text('Meine Märkte'), findsOneWidget);
+      expect(find.text('Noch keine Märkte ausgewählt.'), findsOneWidget);
       expect(find.text('WEITERE MÄRKTE'), findsOneWidget);
       expect(find.text('Markt suchen'), findsOneWidget, reason: '13 chains');
 
@@ -420,7 +441,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('REWE'));
       await tester.pumpAndSettle();
-      expect(find.text('DEINE MÄRKTE'), findsOneWidget);
+      expect(find.text('AUSGEWÄHLT'), findsOneWidget);
       // A's ReorderableInsetSection: the handle carries name, position and
       // the move actions; the SelectCircle is a switch named after the
       // market.
@@ -514,14 +535,14 @@ void main() {
         onDone: () => done++,
       );
       expect(done, 0, reason: 'it has something to show');
-      expect(find.text('REGION'), findsOneWidget);
+      expect(find.text('POSTLEITZAHL'), findsOneWidget);
       expect(find.text('Standort verwenden'), findsOneWidget);
       expect(
-        find.textContaining('Einmalig, um Region und Märkte'),
+        find.textContaining('Einmalig, um deine Postleitzahl und Märkte'),
         findsOneWidget,
       );
       expect(find.text('z. B. 10437'), findsOneWidget);
-      expect(find.text('DEINE MÄRKTE'), findsOneWidget);
+      expect(find.text('MEINE MÄRKTE'), findsOneWidget);
       final order = [
         for (final name in [
           'Lidl',
@@ -643,7 +664,7 @@ void main() {
         offersWithRegion(FakeRegionLookup(), remote: false),
         onDone: () => done++,
       );
-      expect(find.text('REGION'), findsNothing);
+      expect(find.text('POSTLEITZAHL'), findsNothing);
       expect(done, 1);
     });
   });

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 
@@ -7,6 +5,7 @@ import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
+import 'package:shoply/presentation/widgets/design/swipe_actions.dart';
 
 // D2 X-Einkaufsmodus savings card (`angebote.md` 2.1), the look of A's
 // HintRow with a bold first line (request A-C3).
@@ -23,14 +22,14 @@ const double _kClose = 12; // D2 close glyph in a 44-pt target
 const double _kShadowAlpha = 0.04; // D2 `.card`
 const double _kShadowBlur = 2; // D2
 const Offset _kShadowOffset = Offset(0, 1); // D2
-const double _kSwipeThreshold = 0.35; // D2 swipe to hide, shorter than delete
 
 /// The two-line savings card (S7, `OfferSummaryText`): "4 von 11 Artikeln
 /// diese Woche bei Lidl im Angebot" in 15/20 semibold, below it "ca. 3,20 €
 /// gespart · in deiner Region · Preise laut Händler".
 ///
-/// In the list [onHideWeek] adds a close button, a swipe to the left and,
-/// with [onMenu], a long press menu ("Diese Woche ausblenden", [onNever]);
+/// In the list [onHideWeek] adds a close button, a swipe to the left (the
+/// house [SwipeActions], also under Reduce Motion) and, with [onMenu], a
+/// long press menu ("Diese Woche ausblenden", [onNever]);
 /// [onTap] makes the whole card a button with a chevron (it opens the offers
 /// of the list once that screen exists). Without any of them (shopping mode)
 /// the card is still: no chevron, no close, no gestures.
@@ -204,37 +203,21 @@ class OfferSummaryCard extends StatelessWidget {
       child: card,
     );
 
-    // Reduce Motion: no swipe; the close button, the long press and the
-    // VoiceOver actions hide the card (`angebote.md` 3.5).
-    if (hide == null || context.reduceMotion) return card;
-    return Dismissible(
-      key: const ValueKey('offer-summary-swipe'),
-      direction: DismissDirection.endToStart,
-      dismissThresholds: const {DismissDirection.endToStart: _kSwipeThreshold},
-      onUpdate: (details) {
-        if (details.reached && !details.previousReached) {
-          unawaited(AvoHaptics.light());
-        }
-      },
-      onDismissed: (_) => hide(),
-      background: ClipRRect(
-        borderRadius: BorderRadius.circular(AvoRadii.card),
-        child: ColoredBox(
-          color: colors.fill,
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(end: AvoSpacing.xl),
-              child: ExcludeSemantics(
-                child: Text(
-                  context.tr('offer_summary_hide_week'),
-                  style: context.text(AvoTextStyle.subhead),
-                ),
-              ),
-            ),
-          ),
+    // Swipe to the start opens "Diese Woche ausblenden" (a full swipe runs
+    // it), as on HintRow; under Reduce Motion the card jumps instead of
+    // springing. The close button, the long press and the VoiceOver actions
+    // hide it as well (`angebote.md` 3.5).
+    if (hide == null) return card;
+    return SwipeActions(
+      exposeSemantics: false,
+      borderRadius: BorderRadius.circular(AvoRadii.card),
+      trailingActions: [
+        SwipeAction(
+          label: context.tr('offer_summary_hide_week'),
+          icon: AvoIcons.eyeSlash,
+          onPressed: hide,
         ),
-      ),
+      ],
       child: card,
     );
   }

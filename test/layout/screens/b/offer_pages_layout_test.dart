@@ -149,7 +149,7 @@ void main() {
         overrides: offersOn(region: null),
       ),
     );
-  }, afterPump: _shows('Für Angebote brauchst du eine Region.'));
+  }, afterPump: _shows('Für Angebote brauchst du deine Postleitzahl.'));
 
   WeeklyListSection section() => WeeklyListSection(
     listId: testListId,
@@ -186,7 +186,7 @@ void main() {
         ],
       ),
     );
-  }, afterPump: _shows('Kaufst du etwa alle 14 Tage'));
+  }, afterPump: _shows('du kaufst das etwa alle 14 Tage'));
 
   layoutMatrix('S10 without a region', (context) {
     return SizedBox.expand(
@@ -274,7 +274,7 @@ void main() {
       );
     },
     scrollable: true,
-    afterPump: _shows('Wähl, wo du meistens einkaufst.'),
+    afterPump: _shows('Wähle, wo du meistens einkaufst.'),
   );
 
   final recipe = Recipe(

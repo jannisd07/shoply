@@ -83,7 +83,7 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('S2 Markt wählen', () {
-    testWidgets('a full screen with close, search and all sections', (
+    testWidgets('a full screen with back, search and all sections', (
       tester,
     ) async {
       await _open(
@@ -105,7 +105,9 @@ void main() {
       );
       expect(find.byType(StorePickerScreen), findsOneWidget);
       expect(find.text('Markt'), findsOneWidget);
-      expect(find.bySemanticsLabel('Schließen'), findsOneWidget);
+      // Pushed from the right: the back chevron, never the xmark of a cover.
+      expect(find.bySemanticsLabel('Zurück'), findsOneWidget);
+      expect(find.bySemanticsLabel('Schließen'), findsNothing);
       expect(find.text('DEINE MÄRKTE'), findsOneWidget);
       expect(find.text('IN DER NÄHE'), findsOneWidget);
       expect(find.text('Bertoldstraße · 340 m'), findsOneWidget);
@@ -137,7 +139,10 @@ void main() {
       await tester.enterText(find.byType(EditableText), 'Bio Kaiser');
       await tester.pumpAndSettle();
       expect(
-        find.text('Kein Markt mit „Bio Kaiser“ gefunden.'),
+        find.text(
+          'Kein Markt mit „Bio Kaiser“ gefunden. Du kannst auch „Kein Markt“ '
+          'wählen.',
+        ),
         findsOneWidget,
       );
       expect(
@@ -199,7 +204,7 @@ void main() {
       mode: OfferDetailMode.take,
     );
 
-    testWidgets('head, big price, values, footnote and "Preis übernehmen"', (
+    testWidgets('head, big price, values, footnote and "Preis eintragen"', (
       tester,
     ) async {
       final offer = testOffer(referencePrice: 0.66, volume: 1.5);
@@ -215,12 +220,12 @@ void main() {
       expect(find.text('bis Sa., 14. Nov.'), findsOneWidget);
       expect(find.text('79098 Freiburg'), findsOneWidget);
       expect(find.textContaining('Quelle: Händlerprospekte.'), findsOneWidget);
-      expect(find.text('Preis übernehmen'), findsOneWidget);
-      expect(find.text('Nicht dieses Angebot'), findsOneWidget);
+      expect(find.text('Preis bei Milch eintragen'), findsOneWidget);
+      expect(find.text('Dieses Angebot ausblenden'), findsOneWidget);
       expect(find.textContaining('%'), findsOneWidget, reason: 'only 3,5 %');
     });
 
-    testWidgets('"Preis übernehmen" writes the price, closes, offers undo', (
+    testWidgets('"Preis eintragen" writes the price, closes, offers undo', (
       tester,
     ) async {
       final offer = testOffer();
@@ -230,12 +235,12 @@ void main() {
         take(offer),
         overrides: withOffer(offer, notifier: notifier),
       );
-      await tester.tap(find.text('Preis übernehmen'));
+      await tester.tap(find.text('Preis bei Milch eintragen'));
       await tester.pumpAndSettle();
       expect(find.byType(OfferDetailScreen), findsNothing);
       expect(notifier.updates.single.$2['price'], 0.99);
       expect(notifier.updates.single.$2['price_retailer'], 'Lidl');
-      expect(find.text('Preis für Milch übernommen'), findsOneWidget);
+      expect(find.text('Preis bei Milch eingetragen'), findsOneWidget);
       await tester.tap(find.text('Widerrufen'));
       await tester.pumpAndSettle();
       expect(notifier.undonePrices, ['price-1'], reason: "A's undoPrice");
@@ -251,7 +256,7 @@ void main() {
         take(offer),
         overrides: withOffer(offer, notifier: notifier),
       );
-      await tester.tap(find.text('Preis übernehmen'));
+      await tester.tap(find.text('Preis bei Milch eintragen'));
       await tester.pumpAndSettle();
       expect(find.text('Preis nicht gespeichert'), findsOneWidget);
       expect(find.text('Erneut versuchen'), findsOneWidget);
@@ -272,13 +277,15 @@ void main() {
       await _open(tester, take(offer), overrides: withOffer(offer));
       expect(
         find.text(
-          'Ähnliches Produkt. Prüf vor dem Kauf, ob es zu „Milch“ passt.',
+          'Ähnliches Produkt. Prüfe vor dem Kauf, ob es zu „Milch“ passt.',
         ),
         findsOneWidget,
       );
     });
 
-    testWidgets('"Nicht dieses Angebot" hides it for the item', (tester) async {
+    testWidgets('"Dieses Angebot ausblenden" hides it for the item', (
+      tester,
+    ) async {
       final offer = testOffer();
       final container = await _open(
         tester,
@@ -286,7 +293,7 @@ void main() {
         overrides: withOffer(offer),
       );
       expect(container, isNotNull);
-      await tester.tap(find.text('Nicht dieses Angebot'));
+      await tester.tap(find.text('Dieses Angebot ausblenden'));
       await tester.pumpAndSettle();
       expect(find.text('Angebot für Milch ausgeblendet'), findsOneWidget);
       final scope = ProviderScope.containerOf(
@@ -311,15 +318,12 @@ void main() {
       expect(find.text('1,09 €'), findsOneWidget, reason: 'in the row');
       await tester.tap(find.text('Milbona Weidemilch'));
       await tester.pumpAndSettle();
-      // The head now shows the other offer (scrolled out of view above).
+      // The page glides back to the top: the head shows the other offer.
+      expect(find.text('Milbona Weidemilch'), findsOneWidget);
       expect(
-        find.text('Milbona Weidemilch', skipOffstage: false),
+        find.text('Milbona Frische Vollmilch 3,5 %', skipOffstage: false),
         findsOneWidget,
-      );
-      expect(
-        find.text('Milbona Frische Vollmilch 3,5 %'),
-        findsOneWidget,
-        reason: 'the first offer moved into "Weitere Angebote"',
+        reason: 'the first offer moved into "Weitere Angebote" further down',
       );
       expect(find.byType(OfferDetailScreen), findsOneWidget);
     });

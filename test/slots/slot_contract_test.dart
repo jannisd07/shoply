@@ -640,7 +640,12 @@ typedef _Added = ({
 
 /// Records adds instead of writing; never loads from the server.
 class _RecordingItemsNotifier extends ItemsNotifier {
-  _RecordingItemsNotifier(String listId) : super(_FakeItemRepository(), listId);
+  // A loaded, empty list: "Auf die Liste" waits for a list that still loads,
+  // and this fake never loads from the server.
+  _RecordingItemsNotifier(String listId)
+    : super(_FakeItemRepository(), listId) {
+    state = const AsyncData([]);
+  }
 
   final added = <_Added>[];
 

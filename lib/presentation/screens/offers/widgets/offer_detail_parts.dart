@@ -149,7 +149,7 @@ class OfferDetailPrice extends StatelessWidget {
   }
 }
 
-/// "laut Händler statt", "Grundpreis", "Gültig", "Markt", "Region"; a row
+/// "laut Händler statt", "Grundpreis", "Gültig", "Markt", "Gilt für"; a row
 /// without data is left out. Values are read out in full ("laut Händler
 /// statt, 1,19 Euro").
 class OfferDetailValues extends ConsumerWidget {
@@ -280,7 +280,7 @@ class _StoreValueRow extends StatelessWidget {
   }
 }
 
-/// "Ähnliches Produkt. Prüf vor dem Kauf, ob es zu „Milch“ passt."
+/// "Ähnliches Produkt. Prüfe vor dem Kauf, ob es zu „Milch“ passt."
 class OfferSimilarNote extends StatelessWidget {
   const OfferSimilarNote({super.key, required this.itemName});
 
@@ -416,6 +416,11 @@ OfferDetailAction offerDetailActionFor({
 /// The large main action at the bottom of the offer detail. Every action
 /// starts its write, then [onDone] closes the screen; the undo toast shows
 /// where the person came from.
+///
+/// [floating]: native glass while it floats over the content; inside the
+/// content (from AX3, where it scrolls with the page) an opaque fill, since
+/// glass belongs to the floating layer only. An ended offer shows a grey,
+/// dimmed capsule, so it never looks like something to tap.
 class OfferDetailButton extends ConsumerWidget {
   const OfferDetailButton({
     super.key,
@@ -425,6 +430,7 @@ class OfferDetailButton extends ConsumerWidget {
     required this.listId,
     required this.itemName,
     required this.onDone,
+    this.floating = true,
   });
 
   final OfferDetailAction action;
@@ -433,6 +439,7 @@ class OfferDetailButton extends ConsumerWidget {
   final String? listId;
   final String itemName;
   final VoidCallback onDone;
+  final bool floating;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -442,18 +449,18 @@ class OfferDetailButton extends ConsumerWidget {
       case OfferDetailAction.none:
         return const SizedBox.shrink();
       case OfferDetailAction.ended:
-        return AppButton.primary(
+        // No onPressed: dimmed and "dimmed" for VoiceOver.
+        return AppButton.filledNeutral(
           label: context.tr('offer_detail_expired_action'),
           size: AppButtonSize.large,
           expand: true,
-          floating: true,
         );
       case OfferDetailAction.remove:
         return AppButton.secondary(
           label: context.tr('offer_detail_remove_price'),
           size: AppButtonSize.large,
           expand: true,
-          floating: true,
+          floating: floating,
           onPressed: () {
             unawaited(removeOfferPrice(context, listId: list!, item: current!));
             onDone();
@@ -461,10 +468,13 @@ class OfferDetailButton extends ConsumerWidget {
         );
       case OfferDetailAction.take:
         return AppButton.primary(
-          label: context.tr('offer_detail_take_price'),
+          label: context.tr(
+            'offer_detail_take_price',
+            params: {'item': current?.name.trim() ?? itemName},
+          ),
           size: AppButtonSize.large,
           expand: true,
-          floating: true,
+          floating: floating,
           onPressed: () {
             unawaited(
               takeOfferPrice(
@@ -484,7 +494,7 @@ class OfferDetailButton extends ConsumerWidget {
               label: context.tr('offer_detail_add_to_list'),
               size: AppButtonSize.large,
               expand: true,
-              floating: true,
+              floating: floating,
               onPressed: () => unawaited(
                 showListTargetMenu(
                   anchor,
@@ -502,7 +512,7 @@ class OfferDetailButton extends ConsumerWidget {
           label: context.tr('offer_detail_add_to_list'),
           size: AppButtonSize.large,
           expand: true,
-          floating: true,
+          floating: floating,
           onPressed: () {
             unawaited(
               addOfferToList(

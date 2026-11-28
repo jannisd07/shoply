@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
+import 'package:shoply/presentation/widgets/design/press_highlight.dart';
 
 const double _kRowMinTwoLines = 60; // D2 with a second line
 const double _kRowVertical = AvoSpacing.s; // D2
@@ -43,8 +44,8 @@ class UseLocationRow extends StatelessWidget {
       value: locating ? locatingLabel : null,
       onTap: tap,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      // Greys under the finger like an iOS row; while locating it is still.
+      child: PressHighlight(
         onTap: tap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: _kRowMinTwoLines),

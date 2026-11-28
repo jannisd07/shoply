@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,6 +26,7 @@ import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
 import 'package:shoply/presentation/widgets/design/glass_icon_button.dart';
 import 'package:shoply/presentation/widgets/design/glass_toolbar.dart';
+import 'package:shoply/presentation/widgets/design/skeleton.dart';
 
 const double _kActionBottom = 28; // D2: 28 above the bottom edge
 const double _kActionMinHeight = 54; // D2 large primary button
@@ -37,10 +39,12 @@ const double _kActionMinHeight = 54; // D2 large primary button
 /// nicht mehr gespeichert."
 ///
 /// [OfferDetailHead], the big price, [OfferDetailValues], the
-/// similar-product note, "Nicht dieses Angebot" (take mode), up to three
-/// more offers of the market that are already on the device (a tap swaps
-/// them in), the source footnote and the main action ([OfferDetailButton]),
-/// which floats at the bottom and from AX3 sits at the end of the content.
+/// similar-product note, "Dieses Angebot ausblenden" (take mode), up to
+/// three more offers of the market that are already on the device (a tap
+/// swaps them in: the page glides back to the top and the new offer fades
+/// in), the source footnote and the main action ([OfferDetailButton]),
+/// which floats at the bottom in glass and from AX3 sits, opaque, at the end
+/// of the content. While the offer is read, a skeleton stands.
 ///
 /// Every action closes the screen at once and shows its undo toast where
 /// the person came from. When offers switch off while it is open, the route
@@ -69,16 +73,75 @@ class OfferDetailScreen extends ConsumerStatefulWidget {
   ConsumerState<OfferDetailScreen> createState() => _OfferDetailScreenState();
 }
 
-class _OfferDetailScreenState extends ConsumerState<OfferDetailScreen> {
+class _OfferDetailScreenState extends ConsumerState<OfferDetailScreen>
+    with TickerProviderStateMixin {
   /// An offer from "Weitere Angebote" that replaced the opened one.
   StoreOffer? _swapped;
+
+  final ScrollController _scroll = ScrollController();
+
+  /// Drives the scroll back to the top after a swap (a spring, not a
+  /// curve); its value is the scroll offset.
+  late final AnimationController _scrollSpring;
+
+  /// The new offer's content fades in after a swap (0…1).
+  late final AnimationController _fade;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollSpring = AnimationController.unbounded(vsync: this)
+      ..addListener(_followSpring);
+    _fade = AnimationController(vsync: this, value: 1);
+  }
+
+  @override
+  void dispose() {
+    _scrollSpring.dispose();
+    _fade.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _followSpring() {
+    if (!_scroll.hasClients) return;
+    final max = _scroll.position.maxScrollExtent;
+    _scroll.jumpTo(_scrollSpring.value.clamp(0.0, max));
+  }
 
   void _close() {
     if (mounted && context.canPop()) context.pop();
   }
 
+  /// "Weitere Angebote": the tapped offer replaces the screen's offer. The
+  /// page glides back to the top (its head and price are what changed) and
+  /// the new content fades in; Reduce Motion jumps and fades shortly.
   void _swap(StoreOffer next) {
     setState(() => _swapped = next);
+    final reduce = context.reduceMotion;
+    if (_scroll.hasClients && _scroll.offset > 0) {
+      if (reduce) {
+        _scroll.jumpTo(0);
+      } else {
+        _scrollSpring
+          ..value = _scroll.offset
+          ..animateWith(
+            SpringSimulation(
+              AvoMotion.standard,
+              _scroll.offset,
+              0,
+              0,
+              snapToEnd: true,
+            ),
+          );
+      }
+    }
+    _fade.value = 0;
+    if (reduce) {
+      unawaited(_fade.animateTo(1, duration: AvoMotion.fadeReduced));
+    } else {
+      unawaited(_fade.animateWith(SpringSimulation(AvoMotion.quick, 0, 1, 0)));
+    }
     final view = View.maybeOf(context);
     if (view == null) return;
     unawaited(
@@ -111,19 +174,40 @@ class _OfferDetailScreenState extends ConsumerState<OfferDetailScreen> {
 
     final Widget content;
     if (offer != null) {
-      content = _Body(
-        offer: offer,
-        item: item,
-        listId: listId,
-        mode:
-            widget.mode ??
-            (item != null ? OfferDetailMode.take : OfferDetailMode.add),
-        name: widget.name,
-        onSwap: _swap,
-        onDone: _close,
+      // A finger on the page stops the glide to the top after a swap.
+      content = NotificationListener<ScrollStartNotification>(
+        onNotification: (n) {
+          if (n.dragDetails != null) _scrollSpring.stop();
+          return false;
+        },
+        child: _Body(
+          offer: offer,
+          item: item,
+          listId: listId,
+          mode:
+              widget.mode ??
+              (item != null ? OfferDetailMode.take : OfferDetailMode.add),
+          name: widget.name,
+          scroll: _scroll,
+          fade: _fade,
+          onSwap: _swap,
+          onDone: _close,
+        ),
       );
     } else if (opened.isLoading) {
-      content = const SizedBox.shrink();
+      // The same placeholder as the other offer screens, never a blank page.
+      content = Padding(
+        padding: EdgeInsets.only(
+          top:
+              GlassToolbar.topOffset(context) +
+              AvoSizes.toolbarButton +
+              AvoSpacing.l,
+        ),
+        child: const Align(
+          alignment: Alignment.topCenter,
+          child: SkeletonSection(rows: 2),
+        ),
+      );
     } else {
       content = Padding(
         padding: const EdgeInsets.symmetric(
@@ -173,6 +257,8 @@ class _Body extends ConsumerWidget {
     required this.listId,
     required this.mode,
     required this.name,
+    required this.scroll,
+    required this.fade,
     required this.onSwap,
     required this.onDone,
   });
@@ -182,6 +268,10 @@ class _Body extends ConsumerWidget {
   final String? listId;
   final OfferDetailMode mode;
   final String? name;
+  final ScrollController scroll;
+
+  /// The content's opacity, 0 → 1 after a swap.
+  final Animation<double> fade;
   final ValueChanged<StoreOffer> onSwap;
   final VoidCallback onDone;
 
@@ -212,6 +302,8 @@ class _Body extends ConsumerWidget {
       item: current,
       listId: list,
     );
+    final floating =
+        context.typography.category.index < ContentSizeCategory.ax3.index;
     final action = kind == OfferDetailAction.none
         ? null
         : OfferDetailButton(
@@ -221,9 +313,9 @@ class _Body extends ConsumerWidget {
             listId: list,
             itemName: _itemName,
             onDone: onDone,
+            // From AX3 it scrolls with the content: no glass there.
+            floating: floating,
           );
-    final floating =
-        context.typography.category.index < ContentSizeCategory.ax3.index;
 
     final children = <Widget>[
       OfferDetailHead(offer: offer, symbol: symbol),
@@ -284,20 +376,28 @@ class _Body extends ConsumerWidget {
               ) +
               _kActionBottom
         : 0.0;
-    final scroll = ListView(
-      padding: EdgeInsets.only(
-        top:
-            GlassToolbar.topOffset(context) +
-            AvoSizes.toolbarButton +
-            AvoSpacing.l,
-        bottom: bottomSafe + AvoSpacing.section + actionSpace,
+    final page = FadeTransition(
+      opacity: fade,
+      child: ListView(
+        controller: scroll,
+        // Short pages bounce too, like every iOS page.
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        padding: EdgeInsets.only(
+          top:
+              GlassToolbar.topOffset(context) +
+              AvoSizes.toolbarButton +
+              AvoSpacing.l,
+          bottom: bottomSafe + AvoSpacing.section + actionSpace,
+        ),
+        children: children,
       ),
-      children: children,
     );
-    if (action == null || !floating) return scroll;
+    if (action == null || !floating) return page;
     return Stack(
       children: [
-        Positioned.fill(child: scroll),
+        Positioned.fill(child: page),
         Positioned(
           left: AvoSpacing.screen,
           right: AvoSpacing.screen,

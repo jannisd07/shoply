@@ -24,10 +24,14 @@ import 'package:shoply/presentation/widgets/design/empty_state.dart';
 import 'package:shoply/presentation/widgets/design/filter_chip.dart';
 import 'package:shoply/presentation/widgets/design/search_field.dart';
 import 'package:shoply/presentation/widgets/design/segmented_control.dart';
+import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 
 const double _kMetaChevron = 11; // D2 chevron after the area line
+
+/// A search starts from this many characters (as the search provider).
+const int _kMinQuery = 2;
 
 enum _Segment { lists, regulars }
 
@@ -43,6 +47,10 @@ enum _Segment { lists, regulars }
 /// welche Liste?" outside a list. Swipe to the end: "Auf die Liste"; in
 /// "Oft gekauft" swipe to the start or the context menu: "Nicht
 /// interessiert" (hidden until the offer ends, at most 7 days).
+///
+/// Typing, a segment or a chip rebuilds only what depends on it (the
+/// search text, segment and chip are [ValueNotifier]s, never a `setState`
+/// of the page); the bodies are slivers, built as they scroll in.
 ///
 /// Without a real region nothing is asked: "Wo kaufst du ein?" with
 /// "Standort verwenden" and "Postleitzahl eingeben". The one figure of the
@@ -64,18 +72,41 @@ class _WeeklyOffersScreenState extends ConsumerState<WeeklyOffersScreen> {
   late final TextEditingController _search = TextEditingController(
     text: widget.query?.trim() ?? '',
   );
-  late _Segment _segment = widget.regulars ? _Segment.regulars : _Segment.lists;
-  String? _chain;
+  late final ValueNotifier<String> _query = ValueNotifier(_search.text.trim());
+  late final ValueNotifier<bool> _searching = ValueNotifier(
+    _query.value.length >= _kMinQuery,
+  );
+  late final ValueNotifier<_Segment> _segment = ValueNotifier(
+    widget.regulars ? _Segment.regulars : _Segment.lists,
+  );
+  final ValueNotifier<String?> _chain = ValueNotifier(null);
   bool _locating = false;
   bool _denied = false;
 
   @override
+  void initState() {
+    super.initState();
+    _search.addListener(_onSearchText);
+  }
+
+  @override
   void dispose() {
-    _search.dispose();
+    _search
+      ..removeListener(_onSearchText)
+      ..dispose();
+    _query.dispose();
+    _searching.dispose();
+    _segment.dispose();
+    _chain.dispose();
     super.dispose();
   }
 
-  String get _query => _search.text.trim();
+  /// Typing, clear and cancel; a moved cursor changes nothing.
+  void _onSearchText() {
+    final query = _search.text.trim();
+    _query.value = query;
+    _searching.value = query.length >= _kMinQuery;
+  }
 
   Future<void> _useLocation() async {
     setState(() => _locating = true);
@@ -102,7 +133,16 @@ class _WeeklyOffersScreenState extends ConsumerState<WeeklyOffersScreen> {
         onAction: () => unawaited(controller.remove()),
       );
     } else if (result.outcome != LocateOutcome.denied) {
-      // Nothing found: the postcode is the way on.
+      // Nothing found: the postcode is the way on. Say why before the
+      // screen changes, so it does not look like a wrong tap.
+      AvoToast.show(
+        context,
+        message: context.tr(
+          result.outcome == LocateOutcome.abroad
+              ? 'offer_location_abroad'
+              : 'offer_location_unavailable',
+        ),
+      );
       unawaited(context.push(storeRegionLocation(from: RegionOrigin.offers)));
     }
   }
@@ -115,20 +155,57 @@ class _WeeklyOffersScreenState extends ConsumerState<WeeklyOffersScreen> {
     ref.invalidate(regularOffersProvider);
   }
 
+  void _openRegion() =>
+      unawaited(context.push(storeRegionLocation(from: RegionOrigin.offers)));
+
   @override
   Widget build(BuildContext context) {
     final loaded = ref.watch(regionLoadedProvider);
     final region = ref.watch(regionProvider);
+    final title = context.tr('offer_week_title');
+    if (!loaded) {
+      // The region is read from the device: a few frames at most.
+      return OffersPage(
+        title: title,
+        children: const [
+          Padding(
+            padding: EdgeInsets.only(top: AvoSpacing.section),
+            child: SkeletonSection(),
+          ),
+        ],
+      );
+    }
+    if (region == null) {
+      return OffersPage(title: title, children: [_noArea(context)]);
+    }
     return OffersPage(
-      title: context.tr('offer_week_title'),
-      onRefresh: region == null ? null : _refresh,
+      title: title,
+      onRefresh: _refresh,
+      // The body comes as slivers, built as it scrolls in.
+      slivers: [
+        _WeeklyBody(
+          query: _query,
+          searching: _searching,
+          segment: _segment,
+          chain: _chain,
+        ),
+        const SliverToBoxAdapter(child: OffersSourceFootnote()),
+      ],
       children: [
-        if (!loaded)
-          const SizedBox.shrink()
-        else if (region == null)
-          _noArea(context)
-        else
-          _content(context, region),
+        _areaLine(context, region),
+        const SizedBox(height: AvoSpacing.m),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
+          child: AvoSearchField(
+            controller: _search,
+            hint: context.tr('offer_week_search'),
+          ),
+        ),
+        _WeeklyControls(
+          searching: _searching,
+          segment: _segment,
+          chain: _chain,
+        ),
       ],
     );
   }
@@ -161,164 +238,212 @@ class _WeeklyOffersScreenState extends ConsumerState<WeeklyOffersScreen> {
         Center(
           child: AppButton.plain(
             label: context.tr('offer_enter_postcode'),
-            onPressed: () => unawaited(
-              context.push(storeRegionLocation(from: RegionOrigin.offers)),
-            ),
+            onPressed: _openRegion,
           ),
         ),
       ],
     );
   }
 
-  Widget _content(BuildContext context, Region region) {
+  Widget _areaLine(BuildContext context, Region region) {
     final colors = context.colors;
-    final tips = ref.watch(
-      offerDisplayPrefsProvider.select(
-        (p) => p?.isOn(OfferSurface.homeTips) ?? false,
+    final area = regionText(region);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Semantics(
+          container: true,
+          button: true,
+          label: context
+              .tr(
+                'offer_week_area_a11y',
+                params: {'postcode': area, 'city': ''},
+              )
+              .replaceAll(' ,', ','),
+          onTap: _openRegion,
+          excludeSemantics: true,
+          child: PressableScale(
+            onPressed: _openRegion,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      context
+                          .tr(
+                            'offer_week_area',
+                            params: {'postcode': area, 'city': ''},
+                          )
+                          .trim(),
+                      style: context.text(
+                        AvoTextStyle.subhead,
+                        color: colors.secondaryLabel,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AvoSpacing.xs),
+                  AvoIcon(
+                    AvoIcons.chevronRight,
+                    size: MediaQuery.textScalerOf(context).scale(_kMetaChevron),
+                    color: colors.secondaryLabel,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
-    final segment = tips ? _segment : _Segment.lists;
-    final searching = _query.length >= 2;
+  }
+}
+
+/// Whether "Oft gekauft" is offered: it lives on "Spar-Hinweise auf der
+/// Startseite".
+bool _tipsOn(WidgetRef ref) => ref.watch(
+  offerDisplayPrefsProvider.select(
+    (p) => p?.isOn(OfferSurface.homeTips) ?? false,
+  ),
+);
+
+/// The segment, the market chips and the offline line under the search
+/// field. Each part listens only to the notifier it shows.
+class _WeeklyControls extends ConsumerWidget {
+  const _WeeklyControls({
+    required this.searching,
+    required this.segment,
+    required this.chain,
+  });
+
+  final ValueNotifier<bool> searching;
+  final ValueNotifier<_Segment> segment;
+  final ValueNotifier<String?> chain;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tips = _tipsOn(ref);
     final sections =
         ref.watch(weeklyListSectionsProvider).valueOrNull ?? const [];
     final favorites = ref.watch(favoriteStoresProvider);
+    final offline = ref.watch(isOfflineProvider);
     final chips = <String>{
       for (final s in sections) s.chainId,
       ...favorites,
     }.toList();
-    final offline = ref.watch(isOfflineProvider);
-    final area = regionText(region);
-
-    final Widget body;
-    if (searching) {
-      body = WeeklySearchSection(
-        query: _query,
-        chain: _chain,
-        listMarkets: [for (final s in sections) s.chainId],
-        favorites: favorites,
-      );
-    } else if (segment == _Segment.regulars) {
-      body = WeeklyRegularsSection(chain: _chain);
-    } else {
-      body = WeeklyListsSection(chain: _chain, offline: offline);
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Semantics(
-              container: true,
-              button: true,
-              label: context
-                  .tr(
-                    'offer_week_area_a11y',
-                    params: {'postcode': area, 'city': ''},
-                  )
-                  .replaceAll(' ,', ','),
-              onTap: () => unawaited(
-                context.push(storeRegionLocation(from: RegionOrigin.offers)),
-              ),
-              excludeSemantics: true,
-              child: PressableScale(
-                onPressed: () => unawaited(
-                  context.push(storeRegionLocation(from: RegionOrigin.offers)),
+        if (tips)
+          ListenableBuilder(
+            listenable: Listenable.merge([searching, segment]),
+            builder: (context, _) {
+              if (searching.value) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AvoSpacing.screen,
+                  AvoSpacing.m,
+                  AvoSpacing.screen,
+                  0,
                 ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: AvoSizes.hitTarget,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          context
-                              .tr(
-                                'offer_week_area',
-                                params: {'postcode': area, 'city': ''},
-                              )
-                              .trim(),
-                          style: context.text(
-                            AvoTextStyle.subhead,
-                            color: colors.secondaryLabel,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: AvoSpacing.xs),
-                      AvoIcon(
-                        AvoIcons.chevronRight,
-                        size: MediaQuery.textScalerOf(
-                          context,
-                        ).scale(_kMetaChevron),
-                        color: colors.secondaryLabel,
-                      ),
-                    ],
-                  ),
+                child: AppSegmentedControl<_Segment>(
+                  segments: [
+                    SegmentItem(
+                      value: _Segment.lists,
+                      label: context.tr('offer_week_seg_lists'),
+                    ),
+                    SegmentItem(
+                      value: _Segment.regulars,
+                      label: context.tr('offer_week_seg_regulars'),
+                    ),
+                  ],
+                  selected: segment.value,
+                  onChanged: (value) => segment.value = value,
                 ),
+              );
+            },
+          ),
+        if (chips.isNotEmpty)
+          ValueListenableBuilder<String?>(
+            valueListenable: chain,
+            builder: (context, value, _) => Padding(
+              padding: const EdgeInsets.only(top: AvoSpacing.s),
+              child: SingleChoiceChipRow<String>(
+                choices: [
+                  for (final id in chips)
+                    ChipChoice(
+                      value: id,
+                      label: storeNameOf(id),
+                      leading: StoreMark.chain(id),
+                    ),
+                ],
+                value: value,
+                allowDeselect: true,
+                onChanged: (id) => chain.value = id,
               ),
             ),
           ),
-        ),
-        const SizedBox(height: AvoSpacing.m),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
-          child: AvoSearchField(
-            controller: _search,
-            hint: context.tr('offer_week_search'),
-            onChanged: (_) => setState(() {}),
+        if (offline)
+          ValueListenableBuilder<bool>(
+            valueListenable: searching,
+            builder: (context, on, _) => !on
+                ? const SizedBox.shrink()
+                : Padding(
+                    padding: const EdgeInsets.only(top: AvoSpacing.m),
+                    child: StatusRow(
+                      kind: StatusKind.offline,
+                      text: context.tr('offer_status_offline_search'),
+                    ),
+                  ),
           ),
-        ),
-        if (tips && !searching) ...[
-          const SizedBox(height: AvoSpacing.m),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
-            child: AppSegmentedControl<_Segment>(
-              segments: [
-                SegmentItem(
-                  value: _Segment.lists,
-                  label: context.tr('offer_week_seg_lists'),
-                ),
-                SegmentItem(
-                  value: _Segment.regulars,
-                  label: context.tr('offer_week_seg_regulars'),
-                ),
-              ],
-              selected: segment,
-              onChanged: (value) => setState(() => _segment = value),
-            ),
-          ),
-        ],
-        if (chips.isNotEmpty) ...[
-          const SizedBox(height: AvoSpacing.s),
-          SingleChoiceChipRow<String>(
-            choices: [
-              for (final id in chips)
-                ChipChoice(
-                  value: id,
-                  label: storeNameOf(id),
-                  leading: StoreMark.chain(id),
-                ),
-            ],
-            value: _chain,
-            allowDeselect: true,
-            onChanged: (id) => setState(() => _chain = id),
-          ),
-        ],
-        if (offline && searching)
-          Padding(
-            padding: const EdgeInsets.only(top: AvoSpacing.m),
-            child: StatusRow(
-              kind: StatusKind.offline,
-              text: context.tr('offer_status_offline_search'),
-            ),
-          ),
-        body,
-        const OffersSourceFootnote(),
       ],
+    );
+  }
+}
+
+/// The body sliver: the search while there is one, else the segment's
+/// section. A keystroke rebuilds only the search section.
+class _WeeklyBody extends ConsumerWidget {
+  const _WeeklyBody({
+    required this.query,
+    required this.searching,
+    required this.segment,
+    required this.chain,
+  });
+
+  final ValueNotifier<String> query;
+  final ValueNotifier<bool> searching;
+  final ValueNotifier<_Segment> segment;
+  final ValueNotifier<String?> chain;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tips = _tipsOn(ref);
+    final sections =
+        ref.watch(weeklyListSectionsProvider).valueOrNull ?? const [];
+    final favorites = ref.watch(favoriteStoresProvider);
+    final offline = ref.watch(isOfflineProvider);
+    final listMarkets = [for (final s in sections) s.chainId];
+    return ListenableBuilder(
+      listenable: Listenable.merge([searching, segment, chain]),
+      builder: (context, _) {
+        if (searching.value) {
+          return ValueListenableBuilder<String>(
+            valueListenable: query,
+            builder: (context, q, _) => WeeklySearchSection(
+              query: q,
+              chain: chain.value,
+              listMarkets: listMarkets,
+              favorites: favorites,
+            ),
+          );
+        }
+        if (tips && segment.value == _Segment.regulars) {
+          return WeeklyRegularsSection(chain: chain.value);
+        }
+        return WeeklyListsSection(chain: chain.value, offline: offline);
+      },
     );
   }
 }

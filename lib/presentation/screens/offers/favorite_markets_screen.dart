@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,8 +10,10 @@ import 'package:shoply/data/services/store_chain_directory.dart';
 import 'package:shoply/presentation/providers/offer_display_prefs_provider.dart';
 import 'package:shoply/presentation/screens/offers/store_menu.dart';
 import 'package:shoply/presentation/screens/offers/widgets/offers_page.dart';
+import 'package:shoply/presentation/screens/offers/widgets/spring_collapse.dart';
 import 'package:shoply/presentation/screens/offers/widgets/store_mark.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
+import 'package:shoply/presentation/widgets/design/press_highlight.dart';
 import 'package:shoply/presentation/widgets/design/reorderable_section.dart';
 import 'package:shoply/presentation/widgets/design/search_field.dart';
 import 'package:shoply/presentation/widgets/design/select_circle.dart';
@@ -41,8 +44,10 @@ const int _kSearchFrom = 12;
 /// VoiceOver element has "Nach oben" / "Nach unten"). "Weitere Märkte" lists
 /// the rest of the directory A–Z, with a search from 12 chains on. A tap
 /// adds a market at the end of "Deine Märkte" or takes it out again (with an
-/// undo toast). Works with the offers module off and the kill switch on too;
-/// the note says what the order does today (first in the market menu).
+/// undo toast); the row folds away where it was and fades in where it
+/// arrives, so nothing jumps. Works with the offers module off and the kill
+/// switch on too; the note says what the order does today (first in the
+/// market menu) and, from two markets on, how to sort them.
 class FavoriteMarketsScreen extends ConsumerStatefulWidget {
   const FavoriteMarketsScreen({super.key});
 
@@ -53,6 +58,14 @@ class FavoriteMarketsScreen extends ConsumerStatefulWidget {
 
 class _FavoriteMarketsScreenState extends ConsumerState<FavoriteMarketsScreen> {
   final _search = TextEditingController();
+
+  /// The market that just changed groups: it fades (and in "Weitere
+  /// Märkte" grows) in where it arrives (`angebote.md` 3.5).
+  String? _arrived;
+
+  /// Markets that just joined "Deine Märkte" and still fold away in
+  /// "Weitere Märkte", so the rows below glide up instead of jumping.
+  final Set<String> _leaving = {};
 
   @override
   void dispose() {
@@ -65,6 +78,14 @@ class _FavoriteMarketsScreenState extends ConsumerState<FavoriteMarketsScreen> {
 
   void _toggle(String chainId, List<String> favorites) {
     final removing = favorites.contains(chainId);
+    setState(() {
+      _arrived = chainId;
+      if (removing) {
+        _leaving.remove(chainId);
+      } else {
+        _leaving.add(chainId);
+      }
+    });
     unawaited(_prefs.toggleFavorite(chainId));
     if (!removing) return;
     final before = [...favorites];
@@ -95,10 +116,11 @@ class _FavoriteMarketsScreenState extends ConsumerState<FavoriteMarketsScreen> {
         if (StoreChainDirectory.byId(id) != null) id,
     ];
     final query = _search.text;
+    // A–Z, with the markets that are still folding away after a tap.
     final more =
         [
           for (final chain in StoreChainDirectory.chains)
-            if (!favorites.contains(chain.id) &&
+            if ((!favorites.contains(chain.id) || _leaving.contains(chain.id)) &&
                 storeMatchesQuery(chain.id, query))
               chain.id,
         ]..sort(
@@ -106,10 +128,16 @@ class _FavoriteMarketsScreenState extends ConsumerState<FavoriteMarketsScreen> {
             a,
           ).toLowerCase().compareTo(storeNameOf(b).toLowerCase()),
         );
+    final moreShown = more.where((id) => !favorites.contains(id)).length;
     // "Listen ohne festen Markt zeigen Angebote dieser Märkte" (the note
     // with offers) waits for the favourites rule K12-03; until lists
     // without a market have offers, the true sentence is the core one.
-    final note = context.tr('offer_favorites_note_stores');
+    // With two or more markets it also says how to sort them (the handle
+    // is easy to miss).
+    final note = [
+      context.tr('offer_favorites_note_stores'),
+      if (favorites.length > 1) context.tr('offer_favorites_note_sort'),
+    ].join(' ');
 
     final children = <Widget>[
       if (favorites.isEmpty) ...[
@@ -128,11 +156,16 @@ class _FavoriteMarketsScreenState extends ConsumerState<FavoriteMarketsScreen> {
           onReorder: (from, to) => _reorder(favorites, from, to),
           children: [
             for (final id in favorites)
-              _MarketRow(
+              _Arrive(
                 key: ValueKey<String>('favorite-$id'),
-                chainId: id,
-                selected: true,
-                onTap: () => _toggle(id, favorites),
+                animate: id == _arrived,
+                // The drag handle keeps the row's height: only a fade.
+                grow: false,
+                child: _MarketRow(
+                  chainId: id,
+                  selected: true,
+                  onTap: () => _toggle(id, favorites),
+                ),
               ),
           ],
         ),
@@ -154,14 +187,26 @@ class _FavoriteMarketsScreenState extends ConsumerState<FavoriteMarketsScreen> {
         separatorIndent: _kSeparatorIndent,
         children: [
           for (final id in more)
-            _MarketRow(
-              chainId: id,
-              selected: false,
-              onTap: () => _toggle(id, favorites),
+            SpringCollapse(
+              key: ValueKey<String>('more-$id'),
+              visible: !favorites.contains(id),
+              onHidden: () {
+                if (mounted) setState(() => _leaving.remove(id));
+              },
+              child: _Arrive(
+                animate: id == _arrived,
+                grow: true,
+                // Ticked while it folds away after it was picked.
+                child: _MarketRow(
+                  chainId: id,
+                  selected: favorites.contains(id),
+                  onTap: () => _toggle(id, favorites),
+                ),
+              ),
             ),
         ],
       ),
-      if (more.isEmpty && query.trim().isNotEmpty)
+      if (moreShown == 0 && query.trim().isNotEmpty)
         OffersLead(
           context.tr('offer_pick_no_result', params: {'query': query.trim()}),
           style: AvoTextStyle.body,
@@ -177,11 +222,74 @@ class _FavoriteMarketsScreenState extends ConsumerState<FavoriteMarketsScreen> {
   }
 }
 
+/// Fades a row in once when it arrives in a group after a tap ([animate]),
+/// with [grow] also unfolding its height, on [AvoMotion.move]; otherwise it
+/// is just [child]. Reduce Motion: a short fade, the height does not move.
+class _Arrive extends StatefulWidget {
+  const _Arrive({
+    super.key,
+    required this.animate,
+    required this.grow,
+    required this.child,
+  });
+
+  final bool animate;
+  final bool grow;
+  final Widget child;
+
+  @override
+  State<_Arrive> createState() => _ArriveState();
+}
+
+class _ArriveState extends State<_Arrive> with SingleTickerProviderStateMixin {
+  // Bounded 0…1; the critically damped spring never overshoots.
+  late final AnimationController _t;
+  bool _started = false;
+  bool _fadeOnly = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = AnimationController(vsync: this, value: widget.animate ? 0 : 1);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (!widget.animate) return;
+    if (context.reduceMotion) {
+      _fadeOnly = true;
+      unawaited(_t.animateTo(1, duration: AvoMotion.fadeReduced));
+    } else {
+      unawaited(_t.animateWith(SpringSimulation(AvoMotion.move, 0, 1, 0)));
+    }
+  }
+
+  @override
+  void dispose() {
+    _t.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final faded = FadeTransition(opacity: _t, child: widget.child);
+    if (!widget.grow || _fadeOnly) return faded;
+    return SizeTransition(
+      sizeFactor: _t,
+      alignment: AlignmentDirectional.topStart,
+      child: faded,
+    );
+  }
+}
+
 /// One market: [SelectCircle], letter tile 28 and name; the whole row
-/// toggles it. VoiceOver reads the circle (a switch named after the market).
+/// toggles it and greys under the finger ([PressHighlight]). VoiceOver
+/// reads the circle (a switch named after the market).
 class _MarketRow extends StatelessWidget {
   const _MarketRow({
-    super.key,
     required this.chainId,
     required this.selected,
     required this.onTap,
@@ -194,9 +302,7 @@ class _MarketRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ax = context.isAccessibilityText;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      excludeFromSemantics: true,
+    return PressHighlight(
       onTap: onTap,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: _kRowMin),

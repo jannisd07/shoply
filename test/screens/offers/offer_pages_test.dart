@@ -144,7 +144,7 @@ void main() {
       expect(find.text('Alle Angebote der Woche'), findsOneWidget);
       expect(find.text('Angebote für diese Liste ausblenden'), findsOneWidget);
       expect(
-        find.textContaining('„Gespart“ ist der Unterschied'),
+        find.textContaining('„Gespart“ vergleicht den Angebotspreis'),
         findsOneWidget,
       );
       expect(find.textContaining('Quelle: Händlerprospekte'), findsOneWidget);
@@ -152,7 +152,7 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('a row opens the offer with "Preis übernehmen"', (
+    testWidgets('a row opens the offer with "Preis bei Milch eintragen"', (
       tester,
     ) async {
       await pumpOfferScreen(
@@ -162,7 +162,7 @@ void main() {
       );
       await tester.tap(find.text('Milch · 2'));
       await tester.pumpAndSettle();
-      expect(find.text('Preis übernehmen'), findsOneWidget);
+      expect(find.text('Preis bei Milch eintragen'), findsOneWidget);
     });
 
     testWidgets('a regular goes on with its offer and joins the list group', (
@@ -245,7 +245,10 @@ void main() {
       await tester.tap(find.text('Angebote für diese Liste ausblenden'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Angebote für Wocheneinkauf ausgeblendet'),
+        find.text(
+          'Angebote für Wocheneinkauf ausgeblendet. Einblenden kannst du sie '
+          'im Profil unter „Preise & Angebote“.',
+        ),
         findsOneWidget,
       );
       expect(find.byType(ListOffersScreen), findsNothing);
@@ -348,7 +351,7 @@ void main() {
         overrides: offersOn(region: null),
       );
       expect(
-        find.text('Für Angebote brauchst du eine Region.'),
+        find.text('Für Angebote brauchst du deine Postleitzahl.'),
         findsOneWidget,
       );
       expect(find.text('Postleitzahl festlegen'), findsOneWidget);
@@ -508,7 +511,10 @@ void main() {
           ),
         ),
       );
-      expect(find.text('REWE · Kaufst du etwa alle 10 Tage'), findsOneWidget);
+      expect(
+        find.text('REWE · du kaufst das etwa alle 10 Tage'),
+        findsOneWidget,
+      );
       await tester.tap(find.bySemanticsLabel('Haferflocken, Auf die Liste'));
       await tester.pumpAndSettle();
       expect(find.text('Wocheneinkauf'), findsWidgets);
