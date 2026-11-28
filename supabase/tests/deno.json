@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "@electric-sql/pglite": "npm:@electric-sql/pglite@0.5.16",
+    "@std/assert": "jsr:@std/assert@1.0.19"
+  }
+}
