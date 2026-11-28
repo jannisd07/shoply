@@ -49,12 +49,18 @@ const H_B_SHARED = "40000000-0000-4000-8000-0000000000b1";
 const H_C_OWN = "40000000-0000-4000-8000-0000000000c1";
 const H_C_C = "40000000-0000-4000-8000-0000000000c2";
 const H_D = "40000000-0000-4000-8000-0000000000d1";
+// Only in the payer test: recorded by A, paid by C.
+const H_A_PAID_BY_C = "40000000-0000-4000-8000-0000000000a4";
+const H_A_OWN_PAID_BY_C = "40000000-0000-4000-8000-0000000000a5";
 
 // Splits.
 const S_ON_A_TRIP = "50000000-0000-4000-8000-000000000001";
 const S_A_OPEN = "50000000-0000-4000-8000-000000000002";
 const S_A_PAID = "50000000-0000-4000-8000-000000000003";
 const S_B_OPEN = "50000000-0000-4000-8000-000000000004";
+// Only in the payer test.
+const S_B_OWES_C = "50000000-0000-4000-8000-000000000005";
+const S_A_OWES_C = "50000000-0000-4000-8000-000000000006";
 
 // Recipes and variations.
 const R_A1 = "60000000-0000-4000-8000-0000000000a1";
@@ -133,6 +139,7 @@ select set_config('request.jwt.claim.sub', '', false);
 
 insert into public.notifications (user_id, title, type, related_list_id, related_user_id) values
   ('${B}', 'Anna added eggs', 'item_added', '${L_C}', '${A}'),
+  ('${B}', 'Cem added cheese', 'item_added', '${L_C}', '${C}'),
   ('${B}', 'Anna alone changed', 'list_updated', '${L_OWN}', null),
   ('${A}', 'Hello Anna', 'info', null, null);
 insert into public.meal_plans (user_id, target_list_id) values
@@ -405,9 +412,10 @@ Deno.test({
         assertEquals(await rows(db, "select list_id, chain_id, updated_by from public.list_store_assignments_b"), [
           { list_id: L_SHARED, chain_id: "rewe", updated_by: null },
         ]);
+        // "Anna added eggs" names the person: deleted, not just unlinked.
         assertEquals(
           await rows(db, "select user_id, title, related_list_id, related_user_id from public.notifications"),
-          [{ user_id: B, title: "Anna added eggs", related_list_id: L_C, related_user_id: null }],
+          [{ user_id: B, title: "Cem added cheese", related_list_id: L_C, related_user_id: C }],
         );
         assertEquals(await rows(db, "select user_id, target_list_id from public.meal_plans order by user_id"), [
           { user_id: B, target_list_id: null },
@@ -434,7 +442,7 @@ Deno.test({
         );
       });
 
-      await t.step("the person's open split is settled, paid ones keep their date, others untouched", async () => {
+      await t.step("open shares on a trip the person paid are settled both ways; paid ones keep their date", async () => {
         assertEquals(
           await rows(
             db,
@@ -445,7 +453,8 @@ Deno.test({
           [
             { id: S_A_OPEN, user_id: null, is_paid: true, has_paid_at: true, kept_paid_at: false },
             { id: S_A_PAID, user_id: null, is_paid: true, has_paid_at: true, kept_paid_at: true },
-            { id: S_B_OPEN, user_id: B, is_paid: false, has_paid_at: false, kept_paid_at: null },
+            // B owed A (who paid H_C_C): nobody can collect it any more.
+            { id: S_B_OPEN, user_id: B, is_paid: true, has_paid_at: true, kept_paid_at: false },
           ],
         );
       });
@@ -514,6 +523,70 @@ Deno.test({
         assertEquals(await column(db, "select count(*)::int from storage.objects"), [objectsBefore]);
         await assertFails(() => db.exec("delete from storage.objects where false"), "Storage API");
       });
+    } finally {
+      await db.close();
+    }
+  },
+});
+
+Deno.test({
+  name: "delete_account hands a trip the person recorded but someone else paid to the payer",
+  ...sanitizers,
+  async fn() {
+    const db = await freshDb();
+    try {
+      // A finished both trips, C paid them, B owes C. The second is on A's own
+      // list, which gets deleted.
+      await db.exec(`
+        insert into public.shopping_history
+          (id, user_id, list_name, total_items, list_id, total_cost, paid_by_user_id, paid_by_name, completed_by_name) values
+          ('${H_A_PAID_BY_C}', '${A}', 'Cem shared', 2, '${L_C}', 20, '${C}', 'Cem', 'Anna'),
+          ('${H_A_OWN_PAID_BY_C}', '${A}', 'Anna alone', 1, '${L_OWN}', 8, '${C}', 'Cem', 'Anna');
+        insert into public.shopping_history_items (history_id, name) values
+          ('${H_A_PAID_BY_C}', 'butter'),
+          ('${H_A_OWN_PAID_BY_C}', 'flour');
+        insert into public.expense_splits (id, history_id, user_id, participant_name, amount, is_paid, paid_at) values
+          ('${S_B_OWES_C}', '${H_A_PAID_BY_C}', '${B}', 'Ben', 10, false, null),
+          ('${S_A_OWES_C}', '${H_A_PAID_BY_C}', '${A}', 'Anna', 10, false, null);
+      `);
+
+      const result = await deleteAccount(db, A);
+      assertEquals(result.trips_deleted, 3, "handed-over trips do not count as deleted");
+
+      assertEquals(
+        await rows(
+          db,
+          `select id, user_id, list_id, paid_by_user_id from public.shopping_history
+           where id in ($1, $2) order by id`,
+          [H_A_PAID_BY_C, H_A_OWN_PAID_BY_C],
+        ),
+        [
+          { id: H_A_PAID_BY_C, user_id: C, list_id: L_C, paid_by_user_id: C },
+          { id: H_A_OWN_PAID_BY_C, user_id: C, list_id: null, paid_by_user_id: C },
+        ],
+      );
+      assertEquals(
+        await rows(
+          db,
+          "select history_id, name from public.shopping_history_items where history_id in ($1, $2) order by history_id",
+          [H_A_PAID_BY_C, H_A_OWN_PAID_BY_C],
+        ),
+        [{ history_id: H_A_PAID_BY_C, name: "butter" }, { history_id: H_A_OWN_PAID_BY_C, name: "flour" }],
+      );
+      assertEquals(
+        await rows(
+          db,
+          `select id, user_id, is_paid, paid_at is not null as has_paid_at
+           from public.expense_splits where history_id = $1 order by id`,
+          [H_A_PAID_BY_C],
+        ),
+        [
+          // B still owes C.
+          { id: S_B_OWES_C, user_id: B, is_paid: false, has_paid_at: false },
+          // A's own share counts as settled, like on any trip that stays.
+          { id: S_A_OWES_C, user_id: null, is_paid: true, has_paid_at: true },
+        ],
+      );
     } finally {
       await db.close();
     }

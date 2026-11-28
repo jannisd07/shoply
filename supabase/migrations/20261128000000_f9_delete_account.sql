@@ -13,6 +13,10 @@
 -- ratings, comments and saves of them (F18-09); items the person added in
 -- other people's lists stay, without their name.
 --
+-- Trips the person recorded but someone else paid go to the payer (not in trips_deleted).
+-- Open shares others owe the person on trips the person paid are marked settled.
+-- notifications to others about the person (related_user_id) are deleted, not unlinked.
+--
 -- Storage: a direct DELETE on storage.objects is blocked (trigger
 -- storage.protect_delete), so the function only reads the person's files
 -- before deleting anything and returns them as "storage"; the Edge Function
@@ -128,19 +132,38 @@ begin
     and m.list_id = l.id
     and m.user_id = l.owner_id;
 
-  -- 4. The person's trips go with their items and splits (user_id has no
-  --    FK). In other people's trips the person's open share counts as
-  --    settled, so nobody waits for money from an account that is gone.
+  -- 4. Trips the person recorded but someone else paid belong to the payer:
+  --    other people's shares in them are debts to that payer and must stay.
+  update public.shopping_history h
+  set user_id = h.paid_by_user_id
+  where h.user_id = p_user_id
+    and h.paid_by_user_id is not null
+    and h.paid_by_user_id <> p_user_id;
+
+  --    The rest of the person's trips go with their items and splits
+  --    (user_id has no FK).
   delete from public.shopping_history h
   where h.user_id = p_user_id;
   get diagnostics v_trips_deleted = row_count;
 
+  --    In the trips that stay, the person's open share counts as settled, so
+  --    nobody waits for money from an account that is gone.
   update public.expense_splits s
   set is_paid = true,
       paid_at = case when s.is_paid then s.paid_at
                      else coalesce(s.paid_at, pg_catalog.now()) end,
       user_id = null
   where s.user_id = p_user_id;
+
+  --    Likewise what others still owe the person on trips the person paid:
+  --    the payer is gone, so nobody can collect it.
+  update public.expense_splits s
+  set is_paid = true,
+      paid_at = coalesce(s.paid_at, pg_catalog.now())
+  from public.shopping_history h
+  where h.id = s.history_id
+    and h.paid_by_user_id = p_user_id
+    and not s.is_paid;
 
   -- 5. Lists left without other members are deleted. Other people's trips on
   --    them stay, unlinked (shopping_history.list_id has NO ACTION).
@@ -196,9 +219,14 @@ begin
   delete from public.recipe_collections c
   where c.created_by = p_user_id;
 
-  -- 9. Notifications the person sent carry their name and photo.
+  -- 9. Notifications the person sent carry their name and photo. List
+  --    notifications to others about the person name them in title/body
+  --    (related_user_id would only become null in step 10).
   delete from public.user_notifications n
   where n.from_user_id = p_user_id;
+
+  delete from public.notifications n
+  where n.related_user_id = p_user_id;
 
   -- 10. The profile; cascades the rest of public. public.users.id has no FK
   --     to auth.users, so it needs its own step.
