@@ -912,24 +912,30 @@ class _RecipeDetailScreenState extends ConsumerState<RecipeDetailScreen> {
           left: AvoSpacing.screen,
           right: AvoSpacing.screen,
           bottom: _barBottom(context),
-          child: RecipeDetailActionBar(
-            resumeStep: resumeStep,
-            onToList: recipe.ingredients.isEmpty
-                ? null
-                : () => unawaited(
-                    _actions.openToList(
-                      context,
-                      recipe,
-                      servings,
-                      adapted: _adapted,
+          // Toasts ("3 Zutaten hinzugefügt · Widerrufen") rest 8 pt above
+          // the bar instead of on it; the bar clamps its text size, so its
+          // height stays the accessory height.
+          child: AvoToastClearance(
+            top: (context) => _barBottom(context) + AvoSizes.accessoryHeight,
+            child: RecipeDetailActionBar(
+              resumeStep: resumeStep,
+              onToList: recipe.ingredients.isEmpty
+                  ? null
+                  : () => unawaited(
+                      _actions.openToList(
+                        context,
+                        recipe,
+                        servings,
+                        adapted: _adapted,
+                      ),
                     ),
-                  ),
-            onCook: () => unawaited(
-              _actions.cook(
-                context,
-                ref,
-                adaptation.applyTo(recipe, adapted: adapted),
-                servings,
+              onCook: () => unawaited(
+                _actions.cook(
+                  context,
+                  ref,
+                  adaptation.applyTo(recipe, adapted: adapted),
+                  servings,
+                ),
               ),
             ),
           ),

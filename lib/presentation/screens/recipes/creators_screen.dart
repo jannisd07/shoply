@@ -126,21 +126,20 @@ class _CreatorsScreenState extends ConsumerState<CreatorsScreen>
       title: context.tr('recipe_lib_creators_title'),
       onRefresh: _refresh,
       slivers: [
-        SliverToBoxAdapter(
-          child: CreatorsContent(
-            phase: phase,
-            following: rows.following,
-            popular: rows.popular,
-            query: _query,
-            searchController: _search,
-            onQueryChanged: (q) => setState(() => _query = q),
-            offline: offline,
-            onOpen: _open,
-            onUnfollow: _unfollow,
-            onRetry: () =>
-                ref.read(recipeLibraryActionsProvider).catalogChanged(),
-            onWrite: () => context.push('/recipes/add'),
-          ),
+        CreatorsContent(
+          asSliver: true,
+          phase: phase,
+          following: rows.following,
+          popular: rows.popular,
+          query: _query,
+          searchController: _search,
+          onQueryChanged: (q) => setState(() => _query = q),
+          offline: offline,
+          onOpen: _open,
+          onUnfollow: _unfollow,
+          onRetry: () =>
+              ref.read(recipeLibraryActionsProvider).catalogChanged(),
+          onWrite: () => context.push('/recipes/add'),
         ),
       ],
     );

@@ -887,7 +887,7 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
                           ? context.tr('avo_input_placeholder')
                           : value.text,
                     ) +
-                    chipSpace,
+                    (showChip ? AvoSizes.hitTarget + _contextChipGap : 0.0),
                 child: composer!,
               ),
               child: Semantics(
