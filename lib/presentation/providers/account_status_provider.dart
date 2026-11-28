@@ -10,6 +10,7 @@ import 'package:shoply/data/models/expense_split.dart';
 import 'package:shoply/data/services/calorie_write_queue.dart';
 import 'package:shoply/data/services/subscription_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
+import 'package:shoply/data/services/trip_outbox.dart';
 import 'package:shoply/presentation/providers/subscription_provider.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/expense_split_provider.dart';
@@ -23,13 +24,16 @@ import 'package:shoply/presentation/state/expense_split_provider.dart';
 
 /// Entries that wait on this device until they reach the server: the
 /// calorie write queue of [userId] (plus the queue of builds before it was
-/// kept per account) and the meal plan outbox of [userId]. Failed writes
-/// count too; they are lost on sign-out as well.
+/// kept per account), the meal plan outbox of [userId] and the trips of
+/// [userId] that wait in the [TripOutbox] (saved offline or "Nicht
+/// gespeichert", F3 I2). Failed writes count too; signing out deletes all
+/// of them (`clearAccountBoundPreferences`).
 int countPendingChanges(SharedPreferences prefs, {String? userId}) {
   var count = _jsonListLength(prefs.getString(legacyCalorieWriteQueueKey));
   if (userId != null) {
     count += _jsonListLength(prefs.getString(calorieWriteQueueKey(userId)));
     count += _jsonListLength(prefs.getString(mealPlanOutboxKey(userId)));
+    count += _jsonListLength(prefs.getString(TripOutbox.key(userId)));
   }
   return count;
 }
@@ -49,10 +53,11 @@ int _jsonListLength(String? raw) {
   }
 }
 
-/// How many changes of Kalorien and Wochenplan would be lost on sign-out
-/// (Konzept 18 §7.2). A function, so "Abmelden" reads the count at the
-/// moment of the tap; 0 while SharedPreferences is not loaded. Replaces the
-/// direct reads of `cal_write_queue_v1` and `meal_plan_outbox_v1_<uid>`.
+/// How many changes of Kalorien, Wochenplan and finished trips would be
+/// lost on sign-out (Konzept 18 §7.2). A function, so "Abmelden" reads the
+/// count at the moment of the tap; 0 while SharedPreferences is not loaded.
+/// Replaces the direct reads of `cal_write_queue_v1` and
+/// `meal_plan_outbox_v1_<uid>`.
 final pendingChangesCountProvider = Provider<int Function()>((ref) {
   return () {
     final prefs = ref.read(sharedPreferencesProvider).valueOrNull;

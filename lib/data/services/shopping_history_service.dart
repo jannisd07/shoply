@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:shoply/data/models/shopping_history.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
@@ -11,6 +12,7 @@ import 'package:shoply/data/services/purchase_tracking_service.dart';
 import 'package:shoply/data/services/store_chain_directory.dart';
 import 'package:shoply/data/services/supabase_service.dart';
 import 'package:shoply/data/services/trip_split_math.dart';
+import 'package:shoply/data/services/trip_store_overrides.dart';
 
 /// Whether [error] says a server function or column of a newer migration
 /// is missing (`PGRST202` function not in the schema cache, `42883`
@@ -35,6 +37,45 @@ bool isServerFunctionFault(Object error) {
   if (error is! PostgrestException) return false;
   const refusals = {'28000', '42501', '22023', 'P0001', 'PGRST301', '401', '403'};
   return !refusals.contains(error.code);
+}
+
+/// A refusal that trying again will not change (not allowed, invalid
+/// input): the outbox waits for a tap or the next start instead of
+/// retrying every minute (A-V22). An expired or missing login (`PGRST301`,
+/// `PGRST302`, `401`, e.g. right after coming back online, before the
+/// session refreshed) is no refusal: it is tried again with backoff.
+bool isPermanentRefusal(Object error) =>
+    error is PostgrestException &&
+    !isServerFunctionFault(error) &&
+    !_loginExpired.contains(error.code);
+
+const Set<String> _loginExpired = {'PGRST301', 'PGRST302', '401'};
+
+/// A row with this primary key is there already (`23505`): an earlier try
+/// of the same insert got through and only its answer was lost (A-V22).
+bool isDuplicateKey(Object error) =>
+    error is PostgrestException && error.code == '23505';
+
+/// A fresh client-made id for `shopping_history.id` (uuid v4), so a retry
+/// of the same checkout writes the same row again (A-V22).
+String newTripId() => const Uuid().v4();
+
+/// The id of the history row of [itemId] in [tripId]: the same on every
+/// retry, so items already stored are not written twice (A-V22).
+String historyItemId(String tripId, String itemId) =>
+    const Uuid().v5(Namespace.url.value, 'shoply:trip/$tripId/item/$itemId');
+
+/// Another account signed in while a checkout of the previous one was on
+/// its way: whatever the server said under the new session says nothing
+/// about that trip, so it stays waiting for its own account (A-V22). It is
+/// sent when that account signs in again on this device, unless signing
+/// out deleted the outbox: "Abmelden" does that after warning about unsent
+/// changes (`countPendingChanges` counts the waiting trips).
+class AccountChangedException implements Exception {
+  const AccountChangedException();
+
+  @override
+  String toString() => 'AccountChangedException';
 }
 
 /// A row update reached no row (not allowed, or the trip is gone): the
@@ -125,10 +166,14 @@ abstract interface class TripHistoryBackend {
 /// is only ever what the person typed (Bug 7) and the market is a chain id
 /// from `StoreChainDirectory` (L2).
 class ShoppingHistoryService {
-  ShoppingHistoryService({TripHistoryBackend? backend})
-    : _backend = backend ?? SupabaseTripHistoryBackend();
+  ShoppingHistoryService({
+    TripHistoryBackend? backend,
+    TripStoreOverrides? storeOverrides,
+  }) : _backend = backend ?? SupabaseTripHistoryBackend(),
+       _overrides = storeOverrides ?? TripStoreOverrides();
 
   final TripHistoryBackend _backend;
+  final TripStoreOverrides _overrides;
 
   /// Trips per page of the history (L3).
   static const int pageSize = 30;
@@ -136,9 +181,53 @@ class ShoppingHistoryService {
   /// Finishes a trip. Throws only for network or server errors; a list that
   /// is gone, nothing checked or a member who was faster come back as
   /// [CheckoutResult]s.
-  Future<CheckoutResult> completeTrip(CheckoutRequest request) async {
+  ///
+  /// [tripId] is the client-made id of this checkout (one per outbox entry,
+  /// A-V22): the fallback inserts it as the trip's id, so sending the same
+  /// checkout again after a lost answer finds the stored trip instead of
+  /// saving a second one. `complete_shopping_trip` makes its own id and
+  /// has its own "already completed" check. Without one, a new id is made.
+  ///
+  /// [completedAt] is when "Einkauf speichern" was tapped, so a trip sent
+  /// later from the outbox keeps its time (fallback only:
+  /// `complete_shopping_trip` stamps its own `now()`). Default: now.
+  ///
+  /// Only a definite answer comes back as a result: an answer this app does
+  /// not know is thrown, so the checkout stays in the outbox.
+  ///
+  /// [forUser] is the account the checkout belongs to. When another account
+  /// is signed in (before or during the send), nothing is written for the
+  /// old one and [AccountChangedException] is thrown instead of a refusal.
+  Future<CheckoutResult> completeTrip(
+    CheckoutRequest request, {
+    String? tripId,
+    DateTime? completedAt,
+    String? forUser,
+  }) async {
     final userId = _backend.currentUserId;
     if (userId == null) throw StateError('User not authenticated');
+    if (forUser != null && forUser != userId) {
+      throw const AccountChangedException();
+    }
+    final result = await _completeTrip(request, tripId, completedAt, userId);
+    // A refusal under another account's session is none for this trip.
+    if (result is! CheckoutSaved) _ensureUser(userId);
+    return result;
+  }
+
+  /// Throws when [userId] is no longer the signed-in account.
+  void _ensureUser(String userId) {
+    if (_backend.currentUserId != userId) {
+      throw const AccountChangedException();
+    }
+  }
+
+  Future<CheckoutResult> _completeTrip(
+    CheckoutRequest request,
+    String? tripId,
+    DateTime? completedAt,
+    String userId,
+  ) async {
     final items = [
       for (final item in request.checkedItems)
         if (item.isChecked) item,
@@ -167,7 +256,15 @@ class ShoppingHistoryService {
       debugPrint(
         '⚠️ [HISTORY] Checkout function missing or failing, using inserts',
       );
-      return _completeLegacy(request, items, chainId, totalCost, userId);
+      return _completeLegacy(
+        request,
+        items,
+        chainId,
+        totalCost,
+        userId,
+        tripId ?? newTripId(),
+        completedAt ?? DateTime.now(),
+      );
     }
 
     final status = answer['status'] as String?;
@@ -198,17 +295,24 @@ class ShoppingHistoryService {
         );
       case 'list_gone':
         return const CheckoutListGone();
-      default:
+      case 'nothing_checked':
         return const CheckoutNothingChecked();
+      default:
+        throw FormatException('Unknown checkout status: $status');
     }
   }
 
+  /// Today's separate writes, safe to repeat for the same [tripId]: a row
+  /// or items an earlier try stored are found again (23505, or already
+  /// gone from the list) instead of being saved twice (A-V22).
   Future<CheckoutResult> _completeLegacy(
     CheckoutRequest request,
     List<ShoppingItemModel> snapshot,
     String? chainId,
     double? totalCost,
     String userId,
+    String tripId,
+    DateTime checkedOutAt,
   ) async {
     if (!await _backend.listExists(request.listId)) {
       return const CheckoutListGone();
@@ -222,39 +326,52 @@ class ShoppingHistoryService {
       for (final item in snapshot)
         if (stillChecked.contains(item.id)) item,
     ];
-    if (items.isEmpty) return const CheckoutNothingChecked();
+    if (items.isEmpty) {
+      return _earlierTry(request, snapshot, chainId, userId, tripId);
+    }
     final name = await _backend.currentUserName();
-    final completedAt = DateTime.now();
-    // Today's schema has no store column: the market goes into the items'
-    // retailer (as before), where reading normalises it again.
-    final storeName = chainId == null
-        ? null
-        : StoreChainDirectory.byId(chainId)?.displayName;
-    final tripId = await _backend.insertTrip({
-      'user_id': userId,
-      'list_id': request.listId,
-      'list_name': request.listName,
-      'total_items': items.length,
-      'completed_at': completedAt.toUtc().toIso8601String(),
-      'completed_by_name': name,
-      'total_cost': ?totalCost,
-    });
-    await _backend.insertTripItems([
-      for (final item in items)
-        {
-          'history_id': tripId,
-          'name': item.name,
-          'quantity': item.quantity,
-          'unit': item.unit,
-          'category': item.categoryId ?? item.category,
-          'price': item.price,
-          'price_retailer':
-              (item.priceRetailer == null || item.priceRetailer!.isEmpty)
-              ? storeName
-              : item.priceRetailer,
-          'price_old_value': item.priceOldValue,
-        },
-    ]);
+    var completedAt = checkedOutAt;
+    ShoppingHistory? earlier;
+    _ensureUser(userId);
+    try {
+      await _backend.insertTrip({
+        'id': tripId,
+        'user_id': userId,
+        'list_id': request.listId,
+        'list_name': request.listName,
+        'total_items': items.length,
+        'completed_at': completedAt.toUtc().toIso8601String(),
+        'completed_by_name': name,
+        'total_cost': ?totalCost,
+      });
+    } catch (e) {
+      if (!isDuplicateKey(e)) rethrow;
+      // An earlier try stored the row: complete it below.
+      debugPrint('🔵 [HISTORY] Trip row already stored, completing it');
+      earlier = await _backend.fetchTrip(tripId);
+      if (earlier != null) completedAt = earlier.completedAt;
+    }
+    if (earlier != null) {
+      // V1 may resend with another amount, market or cart than the try
+      // that stored the row: add what is new, never take a row out.
+      final saved = await _completeEarlier(
+        earlier,
+        request,
+        snapshot,
+        items,
+        chainId,
+        userId,
+      );
+      _ensureUser(userId);
+      await _backend.removeListItems(request.listId, [
+        for (final item in items) item.id,
+      ]);
+      _trackPurchases(items);
+      return saved;
+    }
+    _ensureUser(userId);
+    await _insertRows(tripId, _itemRows(tripId, items, chainId));
+    _ensureUser(userId);
     await _backend.removeListItems(request.listId, [
       for (final item in items) item.id,
     ]);
@@ -273,6 +390,164 @@ class ShoppingHistoryService {
       legacy: true,
       restoreItems: items,
     );
+  }
+
+  /// The `shopping_history_items` rows of [items] in [tripId]. Today's
+  /// schema has no store column: the market goes into the items' retailer
+  /// (as before), where reading normalises it again.
+  List<Map<String, dynamic>> _itemRows(
+    String tripId,
+    List<ShoppingItemModel> items,
+    String? chainId,
+  ) {
+    final storeName = chainId == null
+        ? null
+        : StoreChainDirectory.byId(chainId)?.displayName;
+    return [
+      for (final item in items)
+        {
+          'id': historyItemId(tripId, item.id),
+          'history_id': tripId,
+          'name': item.name,
+          'quantity': item.quantity,
+          'unit': item.unit,
+          'category': item.categoryId ?? item.category,
+          'price': item.price,
+          'price_retailer':
+              (item.priceRetailer == null || item.priceRetailer!.isEmpty)
+              ? storeName
+              : item.priceRetailer,
+          'price_old_value': item.priceOldValue,
+        },
+    ];
+  }
+
+  /// Inserts [rows] of [tripId]. A duplicate key means a try running
+  /// alongside stored some of them and this statement wrote nothing: fine
+  /// only once every row is stored. Otherwise it is thrown, so no item
+  /// leaves the list without its row in the trip.
+  Future<void> _insertRows(
+    String tripId,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return;
+    try {
+      await _backend.insertTripItems(rows);
+    } catch (e) {
+      if (!isDuplicateKey(e)) rethrow;
+      final trip = await _backend.fetchTrip(tripId);
+      final stored = {
+        for (final item in trip?.items ?? const <ShoppingHistoryItem>[])
+          item.id,
+      };
+      if (!rows.every((row) => stored.contains(row['id']))) rethrow;
+    }
+  }
+
+  /// Completes [stored], the trip an earlier try of the same id saved, with
+  /// what is sent now (A-V22). A stored item row is never deleted or
+  /// changed: a delete whose new row fails loses the item for good, and
+  /// there is no UPDATE policy. So only [items] (still checked) without a
+  /// row are added; the item count and the amount follow; another market
+  /// than the stored one is kept as the device choice of "Markt ändern"
+  /// ([setTripStore]) and goes into the added rows' retailer only. A cart
+  /// that shrank keeps its stored rows. Every write throws on failure, so
+  /// the checkout stays waiting and the next try goes on from what the
+  /// server has. The result is the trip as the app reads it afterwards.
+  Future<CheckoutSaved> _completeEarlier(
+    ShoppingHistory stored,
+    CheckoutRequest request,
+    List<ShoppingItemModel> snapshot,
+    List<ShoppingItemModel> items,
+    String? chainId,
+    String userId,
+  ) async {
+    final tripId = stored.id;
+    final have = {for (final item in stored.items) item.id};
+    final added = _itemRows(tripId, [
+      for (final item in items)
+        if (!have.contains(historyItemId(tripId, item.id))) item,
+    ], chainId);
+    final count = have.length + added.length;
+    final cents = request.totalCostCents;
+    if (added.isNotEmpty) {
+      _ensureUser(userId);
+      await _insertRows(tripId, added);
+    }
+    if (stored.totalItems != count) {
+      _ensureUser(userId);
+      await _backend.updateTrip(tripId, {'total_items': count});
+    }
+    if (stored.totalCostCents != cents) {
+      _ensureUser(userId);
+      await setTripAmount(tripId, cents);
+    }
+    final now = _withRows(stored, added, count, cents);
+    var trip = (await _overrides.apply(userId, [now])).single;
+    final otherMarket = trip.storeChainId != chainId;
+    if (otherMarket) {
+      _ensureUser(userId);
+      await setTripStore(tripId, chainId);
+      trip = chainId == null
+          ? now.copyWith(clearStore: true)
+          : now.copyWith(storeChainId: chainId);
+    }
+    if (added.isNotEmpty ||
+        stored.totalItems != count ||
+        stored.totalCostCents != cents ||
+        otherMarket) {
+      debugPrint('🔵 [HISTORY] Stored trip completed with the resend');
+    }
+    final rows = {...have, for (final row in added) row['id'] as String};
+    return CheckoutSaved(
+      trip: trip,
+      legacy: true,
+      // Its items left the list with this trip (now or in the earlier try).
+      restoreItems: [
+        for (final item in snapshot)
+          if (rows.contains(historyItemId(tripId, item.id))) item,
+      ],
+    );
+  }
+
+  /// [stored] with the [added] rows, [count] items and [cents], read like
+  /// the server's trip: without a market column, the market comes from the
+  /// retailer of all its rows.
+  static ShoppingHistory _withRows(
+    ShoppingHistory stored,
+    List<Map<String, dynamic>> added,
+    int count,
+    int? cents,
+  ) => ShoppingHistory.fromJson({
+    ...stored.toJson(),
+    if (stored.storeSource == null) 'store_chain': null,
+    'total_items': count,
+    'total_cost': cents == null ? null : centsToEuros(cents),
+    'total_cost_source': cents == null ? null : 'user',
+    'items': [for (final item in stored.items) item.toJson(), ...added],
+  });
+
+  /// Nothing of [snapshot] is checked any more. On a retry an earlier try
+  /// may have saved the trip and removed the items, and only its answer
+  /// was lost: then that trip, completed with what is sent now (amount,
+  /// market; no row is taken out), is the result. A row without items (the
+  /// try broke off before them, so none left the list) is taken out again.
+  Future<CheckoutResult> _earlierTry(
+    CheckoutRequest request,
+    List<ShoppingItemModel> snapshot,
+    String? chainId,
+    String userId,
+    String tripId,
+  ) async {
+    final trip = await _backend.fetchTrip(tripId);
+    if (trip == null) return const CheckoutNothingChecked();
+    if (trip.items.isEmpty) {
+      _ensureUser(userId);
+      await _backend.deleteTrip(tripId);
+      return const CheckoutNothingChecked();
+    }
+    debugPrint('🔵 [HISTORY] Trip was saved by an earlier try');
+    return _completeEarlier(trip, request, snapshot, const [], chainId, userId);
   }
 
   ShoppingHistory _localTrip({
@@ -351,28 +626,48 @@ class ShoppingHistoryService {
   /// One page of the history (L3): trips of the person and of every list
   /// they are a member of, newest first, completed before [before].
   Future<List<ShoppingHistory>> getHistoryPage({DateTime? before}) =>
-      _backend.fetchTrips(limit: pageSize, before: before);
+      _withDeviceStores(_backend.fetchTrips(limit: pageSize, before: before));
 
   /// The whole history (Avo tools, account deletion summary).
-  Future<List<ShoppingHistory>> getShoppingHistory() => _backend.fetchTrips();
+  Future<List<ShoppingHistory>> getShoppingHistory() =>
+      _withDeviceStores(_backend.fetchTrips());
 
   /// The [limit] most recent entries of [getShoppingHistory].
   Future<List<ShoppingHistory>> getRecentHistory({int limit = 5}) =>
-      _backend.fetchTrips(limit: limit);
+      _withDeviceStores(_backend.fetchTrips(limit: limit));
 
   /// One trip, or null when it is gone or the person is no member any more.
-  Future<ShoppingHistory?> getTrip(String tripId) => _backend.fetchTrip(tripId);
+  Future<ShoppingHistory?> getTrip(String tripId) async {
+    final trip = await _backend.fetchTrip(tripId);
+    if (trip == null) return null;
+    return (await _overrides.apply(_backend.currentUserId, [trip])).single;
+  }
 
   /// Shopping history of one list.
   Future<List<ShoppingHistory>> getHistoryForList(String listId) =>
-      _backend.fetchTripsForList(listId);
+      _withDeviceStores(_backend.fetchTripsForList(listId));
+
+  /// [trips] with the markets chosen on this device while the server had
+  /// no market columns ([setTripStore]).
+  Future<List<ShoppingHistory>> _withDeviceStores(
+    Future<List<ShoppingHistory>> trips,
+  ) async => _overrides.apply(_backend.currentUserId, await trips);
 
   /// Deletes a trip the person finished. Throws when nothing was deleted
-  /// (someone else's trip: RLS lets the delete match no row, Bug 4).
-  Future<void> deleteHistory(String historyId) async {
-    if (!await _backend.deleteTrip(historyId)) {
-      throw StateError('Trip not deleted');
-    }
+  /// (someone else's trip: RLS lets the delete match no row, Bug 4; or no
+  /// such trip, e.g. an id Avo got wrong).
+  ///
+  /// [goneIsDone] is for the history's own delete, which can run next to
+  /// a late delete of the same trip (a send that was on its way): a trip
+  /// already gone then counts as deleted. A trip that is still there (not
+  /// one's own) still throws.
+  Future<void> deleteHistory(
+    String historyId, {
+    bool goneIsDone = false,
+  }) async {
+    if (await _backend.deleteTrip(historyId)) return;
+    if (goneIsDone && await _backend.fetchTrip(historyId) == null) return;
+    throw StateError('Trip not deleted');
   }
 
   /// Deletes every trip the person finished.
@@ -404,29 +699,65 @@ class ShoppingHistoryService {
   }
 
   /// V5 "Markt ändern": sets or removes the trip's market (a chain id).
+  /// Without `set_trip_store` and the market columns (migration
+  /// `b_trip_checkout` not applied) the choice is kept on this device for
+  /// the person and shows wherever trips are read ([TripStoreOverrides]);
+  /// the items' retailer cannot be rewritten (no UPDATE policy). A refusal
+  /// is thrown.
   Future<void> setTripStore(String tripId, String? chainId) async {
+    final userId = _backend.currentUserId;
+    if (await _saveStoreOnServer(tripId, chainId)) {
+      if (userId != null) await _forgetDeviceStore(userId, tripId);
+      return;
+    }
+    if (userId == null) throw StateError('User not authenticated');
+    debugPrint('⚠️ [HISTORY] No market columns on the server, kept on device');
+    await _overrides.set(userId, tripId, chainId);
+  }
+
+  /// True when the server saved the market; false when it lacks the
+  /// feature. Throws its refusals and network errors.
+  Future<bool> _saveStoreOnServer(String tripId, String? chainId) async {
     try {
       await _backend.setTripStoreRpc(tripId, chainId);
-      return;
+      return true;
     } catch (e) {
       if (!isMissingServerFeature(e)) rethrow;
       debugPrint('⚠️ [HISTORY] Store function missing, writing the row');
     }
-    await _backend.updateTrip(tripId, {
-      'store_chain': chainId,
-      'store_source': 'user',
-    });
+    try {
+      await _backend.updateTrip(tripId, {
+        'store_chain': chainId,
+        'store_source': 'user',
+      });
+      return true;
+    } catch (e) {
+      if (!isMissingServerFeature(e)) rethrow;
+      return false;
+    }
+  }
+
+  Future<void> _forgetDeviceStore(String userId, String tripId) async {
+    try {
+      await _overrides.clear(userId, tripId);
+    } catch (e) {
+      debugPrint('⚠️ [HISTORY] Device market not cleared: ${e.runtimeType}');
+    }
   }
 }
 
 /// [TripHistoryBackend] on Supabase.
 class SupabaseTripHistoryBackend implements TripHistoryBackend {
-  SupabaseTripHistoryBackend({ItemRepository? items})
-    : _items = items ?? ItemRepository.instance;
+  SupabaseTripHistoryBackend({ItemRepository? items, SupabaseClient? client})
+    : _itemsOverride = items,
+      _client = client;
 
-  final ItemRepository _items;
+  final ItemRepository? _itemsOverride;
+  final SupabaseClient? _client;
 
-  SupabaseClient get _db => Supabase.instance.client;
+  ItemRepository get _items => _itemsOverride ?? ItemRepository.instance;
+
+  SupabaseClient get _db => _client ?? Supabase.instance.client;
 
   static const String _select = '*, items:shopping_history_items(*)';
 
@@ -481,9 +812,19 @@ class SupabaseTripHistoryBackend implements TripHistoryBackend {
     }
   }
 
+  /// Its own query, not `ItemRepository.getListName`: that one answers
+  /// null for every error, and a network error read as "list gone" would
+  /// drop a waiting trip for good (A-V22). Null here is only "no row, or
+  /// not visible to the person"; network and server errors are thrown.
   @override
-  Future<bool> listExists(String listId) async =>
-      (await _items.getListName(listId)) != null;
+  Future<bool> listExists(String listId) async {
+    final row = await _db
+        .from('shopping_lists')
+        .select('id')
+        .eq('id', listId)
+        .maybeSingle();
+    return row != null;
+  }
 
   @override
   Future<String> insertTrip(Map<String, dynamic> row) async {

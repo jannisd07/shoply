@@ -69,6 +69,14 @@ abstract interface class SplitBackend {
 
   /// `open_split_shares` (L8).
   Future<List<Map<String, dynamic>>> openSharesRpc();
+
+  /// Fallback of [openSharesRpc]: trips [userId] paid that have an amount,
+  /// newest first, each with its `splits`.
+  Future<List<Map<String, dynamic>>> tripsPaidBy(String userId);
+
+  /// Fallback of [openSharesRpc]: unpaid shares of [userId], each with its
+  /// `trip`.
+  Future<List<Map<String, dynamic>>> unpaidSharesOf(String userId);
 }
 
 /// Splits a completed shopping trip's cost between people and tracks who
@@ -282,6 +290,7 @@ class ExpenseSplitService {
       return [for (final row in rows) OpenShare.fromRpc(row)];
     } catch (e) {
       if (!isMissingServerFeature(e)) rethrow;
+      debugPrint('⚠️ [SPLIT] open_split_shares missing, using two queries');
     }
     final owedToMe = await getTripsAwaitingPaymentToMe();
     final iOwe = await getTripsIOwe();
@@ -370,20 +379,12 @@ class ExpenseSplitService {
   }
 
   /// Trips the current user paid for that still have unpaid participants —
-  /// "X still owes you" — for the home-screen status banner.
+  /// "X still owes you" — for the home-screen status banner. Reads only
+  /// columns of today's schema, so it is the fallback of `open_split_shares`.
   Future<List<TripSplitSummary>> getTripsAwaitingPaymentToMe() async {
     final userId = _backend.currentUserId;
     if (userId == null) return const [];
-
-    final response = await _supabase
-        .from('shopping_history')
-        .select('id, list_name, completed_at, total_cost, paid_by_user_id, '
-            'paid_by_name, splits:expense_splits(*)')
-        .eq('paid_by_user_id', userId)
-        .not('total_cost', 'is', null)
-        .order('completed_at', ascending: false);
-
-    return _summariesWithUnpaid(response as List);
+    return _summariesWithUnpaid(await _backend.tripsPaidBy(userId));
   }
 
   /// Splits assigned to the current user (by account) on trips paid by
@@ -392,16 +393,8 @@ class ExpenseSplitService {
     final userId = _backend.currentUserId;
     if (userId == null) return const [];
 
-    final splitsResponse = await _supabase
-        .from('expense_splits')
-        .select('*, trip:shopping_history(id, list_name, completed_at, '
-            'total_cost, paid_by_user_id, paid_by_name)')
-        .eq('user_id', userId)
-        .eq('is_paid', false);
-
     final result = <TripSplitSummary>[];
-    for (final row in splitsResponse as List) {
-      final map = row as Map<String, dynamic>;
+    for (final map in await _backend.unpaidSharesOf(userId)) {
       final trip = map['trip'] as Map<String, dynamic>?;
       if (trip == null) continue;
       if (trip['paid_by_user_id'] == userId) continue; // you paid, not owed
@@ -539,4 +532,25 @@ class SupabaseSplitBackend implements SplitBackend {
       for (final row in rows as List) Map<String, dynamic>.from(row as Map),
     ];
   }
+
+  @override
+  Future<List<Map<String, dynamic>>> tripsPaidBy(String userId) => _db
+      .from('shopping_history')
+      .select(
+        'id, list_name, completed_at, total_cost, paid_by_user_id, '
+        'paid_by_name, splits:expense_splits(*)',
+      )
+      .eq('paid_by_user_id', userId)
+      .not('total_cost', 'is', null)
+      .order('completed_at', ascending: false);
+
+  @override
+  Future<List<Map<String, dynamic>>> unpaidSharesOf(String userId) => _db
+      .from('expense_splits')
+      .select(
+        '*, trip:shopping_history(id, list_name, completed_at, '
+        'total_cost, paid_by_user_id, paid_by_name)',
+      )
+      .eq('user_id', userId)
+      .eq('is_paid', false);
 }

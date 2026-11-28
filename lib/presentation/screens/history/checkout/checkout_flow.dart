@@ -122,7 +122,9 @@ String checkoutSuccessSubtitle(BuildContext context, CheckoutOutcome outcome) {
 
 /// "Einkauf gespeichert · Widerrufen" (V3, 4 s, 10 s with VoiceOver).
 /// "Widerrufen" takes the trip back with a split from this chain and its
-/// pushes; when the toast is gone the pushes are released.
+/// pushes; as soon as the toast is gone for any other reason (time, swipe,
+/// a newer toast, also after a VoiceOver pause) the pushes are released.
+/// "Widerrufen" itself stays valid on the server for 15 minutes.
 void showCheckoutUndoToast(
   BuildContext context, {
   required TripHistoryController controller,
@@ -132,11 +134,6 @@ void showCheckoutUndoToast(
   var undone = false;
   final undoneText = context.tr('hist_saved_undone');
   final failedText = context.tr('hist_undo_failed');
-  final voiceOver = MediaQuery.accessibleNavigationOf(context);
-  // Without VoiceOver the toast is gone after its fixed 4 s, so the pushes
-  // may go then. With VoiceOver it pauses while focused (A's AvoToast has no
-  // dismissal callback yet, A-V24): only the hold ends the wait there.
-  // "Widerrufen" itself stays valid on the server for 15 minutes.
   AvoToast.show(
     context,
     message: context.tr('hist_saved_toast'),
@@ -155,12 +152,11 @@ void showCheckoutUndoToast(
         }
       }());
     },
-  );
-  if (!voiceOver) {
-    Timer(checkoutToastGone, () {
+    // Runs after onAction: an undo decides about the pushes itself.
+    onDismissed: () {
       if (!undone) controller.release(tripId);
-    });
-  }
+    },
+  );
 }
 
 /// A [WidgetRef] over the provider container of a plain [BuildContext], so

@@ -16,6 +16,7 @@ import 'package:shoply/data/services/shopping_history_service.dart';
 import 'package:shoply/data/services/store_chain_directory.dart';
 import 'package:shoply/data/services/trip_history_cache.dart';
 import 'package:shoply/data/services/trip_money_format.dart';
+import 'package:shoply/data/services/trip_outbox.dart';
 import 'package:shoply/data/services/trip_push_queue.dart';
 import 'package:shoply/data/services/trip_split_math.dart';
 import 'package:shoply/presentation/screens/history/checkout/checkout_flow.dart'
@@ -31,18 +32,12 @@ const String localTripPrefix = 'local-';
 bool isLocalTripId(String tripId) => tripId.startsWith(localTripPrefix);
 
 /// How long trip pushes wait at most for "Widerrufen" (the chain V1 → V3 →
-/// V7 can take a while; the toast releases them earlier). With VoiceOver the
-/// toast can stay as long as its focus rests on it, so only this hold ends
-/// the wait there (A-V24 asks for a dismissal callback).
+/// V7 can take a while); the toast releases them as soon as it is gone.
 const Duration tripPushHold = Duration(minutes: 2);
 
 /// How long V1 waits online for a synchronous "no" (list gone, a member was
 /// faster) before it closes and the save continues behind the history row.
 const Duration checkoutRejectWait = Duration(seconds: 2);
-
-/// When the undo toast is surely gone without VoiceOver (A's toast stays 4 s
-/// and pauses only for VoiceOver focus): then the pushes may go.
-const Duration checkoutToastGone = Duration(seconds: 5);
 
 /// The server accepts "Widerrufen" this long (`undo_expires_at`, 15 min),
 /// longer than any client window, so a late tap never fails for time.
@@ -110,17 +105,36 @@ class TripHistoryState {
 /// Reads, extends and changes the history (L3) and runs "Einkauf speichern"
 /// optimistically (V1): the trip is in the list at once, the server call
 /// runs behind it, a failure marks it "Nicht gespeichert".
+///
+/// Every checkout the server has not confirmed is kept in the [TripOutbox]
+/// of the account before its first send (A-V22). A restart shows these
+/// trips again ("Nicht gespeichert") and sends them; network errors are
+/// tried again after 2, 4, 8, 16, 30 s, then every 60 s, and at once when
+/// the device is back online. An entry leaves the outbox only when the
+/// server saved or refused it, or when it is undone or deleted; signing out
+/// deletes the whole outbox (after the warning about unsent changes,
+/// `countPendingChanges`).
+///
+/// Sends of one list run one after another (F3 I1): a trip waits while
+/// its items stay checked, so a second checkout of the same list must not
+/// read them before the first has removed them. A new checkout of a list
+/// with a waiting trip completes that trip instead ([waitingTripOf], V1;
+/// [checkoutOrResume], Avo).
 class TripHistoryController extends StateNotifier<TripHistoryState> {
   TripHistoryController({
     required ShoppingHistoryService service,
     required this.userId,
     TripHistoryCache? cache,
     TripPushQueue? pushes,
+    TripOutbox? outbox,
+    TripRetryTimer? timerFactory,
     DateTime Function()? now,
     this.onLateRejection,
   }) : _service = service,
        _cache = cache,
        _pushes = pushes,
+       _outbox = outbox,
+       _timerFactory = timerFactory ?? Timer.new,
        _now = now ?? DateTime.now,
        super(
          TripHistoryState(
@@ -131,7 +145,9 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
            hasMore: userId != null,
          ),
        ) {
-    if (userId != null) {
+    final uid = userId;
+    if (uid != null) {
+      _restore(uid);
       unawaited(refresh());
       unawaited(_pushes?.flushDue());
     }
@@ -140,6 +156,8 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
   final ShoppingHistoryService _service;
   final TripHistoryCache? _cache;
   final TripPushQueue? _pushes;
+  final TripOutbox? _outbox;
+  final TripRetryTimer _timerFactory;
   final DateTime Function() _now;
 
   /// Whose history this is; null signed out.
@@ -154,9 +172,25 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
   /// retried later: a rejection of these is said with [onLateRejection].
   final Set<String> _handedOver = {};
 
-  final Map<String, CheckoutRequest> _requests = {};
+  /// Checkouts not confirmed yet, by local id (mirrors the outbox).
+  final Map<String, TripOutboxEntry> _pending = {};
+
+  /// Failed trips V1 still shows ([hold]): V1 sends them again itself and
+  /// shows the answer, so nothing retries them by itself and a refusal is
+  /// no late toast, until [handOver] (V1 closes) or [undo].
+  final Set<String> _held = {};
+
+  /// The error of the last failed try, for the backoff once a held trip is
+  /// handed over.
+  final Map<String, Object> _lastError = {};
+
+  /// The automatic next try of a failed checkout, by local id.
+  final Map<String, Timer> _retryTimers = {};
   final Map<String, CheckoutSaved> _saved = {};
   final Set<String> _cancelled = {};
+
+  /// Waiting trips deleted while a send was on its way.
+  final Set<String> _deleted = {};
 
   /// Local id → server id once a late answer saved the trip, so the toast
   /// bound to the local id still undoes and releases the right trip.
@@ -164,7 +198,10 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
 
   /// Trips whose toast is gone before they were saved: release at once.
   final Set<String> _releasedEarly = {};
-  int _localSeq = 0;
+
+  /// The last send of each list, by list id: the next one of that list
+  /// starts only when it has ended (F3 I1).
+  final Map<String, Future<void>> _lanes = {};
 
   /// The saved checkout of [tripId] while its undo is possible.
   CheckoutSaved? savedCheckout(String tripId) => _saved[tripId];
@@ -179,6 +216,9 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
       if (!mounted) return;
       final ids = {for (final t in page) t.id};
       final oldest = page.isEmpty ? null : page.last.completedAt;
+      // A waiting trip the server already has (an earlier try got through,
+      // its answer was lost) shows only once: as the server's row. Its entry
+      // stays until a send confirms it.
       final local = [
         for (final t in state.trips)
           if (isLocalTripId(t.id)) t,
@@ -205,9 +245,9 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
             t,
       ];
       state = state.copyWith(
-        trips: _sorted({
+        trips: _sorted(_oneRowPerTrip({
           for (final t in [...local, ...page, ...older, ...fresh]) t.id: t,
-        }.values.toList()),
+        }.values.toList())),
         synced: true,
         hasMore: page.length >= ShoppingHistoryService.pageSize,
         clearError: true,
@@ -234,11 +274,11 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
       if (!mounted) return;
       final known = {for (final t in state.trips) t.id};
       state = state.copyWith(
-        trips: _sorted([
+        trips: _sorted(_oneRowPerTrip([
           ...state.trips,
           for (final t in page)
             if (!known.contains(t.id)) t,
-        ]),
+        ])),
         loadingMore: false,
         hasMore: page.length >= ShoppingHistoryService.pageSize,
       );
@@ -255,65 +295,246 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
   Future<CheckoutResult> checkout(CheckoutRequest request) {
     final uid = userId;
     if (uid == null) throw StateError('User not authenticated');
-    final localId =
-        '$localTripPrefix${_now().microsecondsSinceEpoch}-${_localSeq++}';
-    _requests[localId] = request;
+    final tripId = newTripId();
+    final entry = TripOutboxEntry(
+      localId: '$localTripPrefix$tripId',
+      tripId: tripId,
+      request: request,
+      createdAt: _now(),
+    );
+    final localId = entry.localId;
+    _pending[localId] = entry;
     state = state.copyWith(
-      trips: _sorted([_preview(localId, uid, request), ...state.trips]),
+      trips: _sorted([
+        _preview(localId, uid, request, entry.createdAt),
+        ...state.trips,
+      ]),
       sending: {...state.sending, localId},
     );
-    return _send(localId, request);
+    // On the device before the first try: a closed app loses nothing.
+    _keep(entry);
+    return _send(localId);
   }
 
   /// The local id of the trip [checkout] is saving for [request], for
   /// "Widerrufen" before the server answered.
-  String? localIdOf(CheckoutRequest request) => _requests.entries
-      .where((e) => identical(e.value, request))
+  String? localIdOf(CheckoutRequest request) => _pending.entries
+      .where((e) => identical(e.value.request, request))
       .map((e) => e.key)
       .firstOrNull;
 
-  /// V1 closed while [localTripId] was still on its way: a later
-  /// rejection is said with a toast.
+  /// The trip of [listId] that waits for the server ("Nicht gespeichert",
+  /// neither on its way nor held by V1), the oldest of several; null when
+  /// none waits. Its items are still checked on the list, so the next
+  /// checkout of that list completes this trip under its own id instead of
+  /// saving them a second time (F3 I1). Only this account's trips are
+  /// here: the outbox is per account.
+  String? waitingTripOf(String listId) {
+    if (userId == null) return null;
+    for (final entry in _pending.values) {
+      final id = entry.localId;
+      if (entry.request.listId == listId &&
+          state.failed.contains(id) &&
+          !state.sending.contains(id) &&
+          !_held.contains(id)) {
+        return id;
+      }
+    }
+    return null;
+  }
+
+  /// What the waiting trip [localTripId] sends (V1 shows its market,
+  /// amount and split again); null when it is not waiting any more.
+  CheckoutRequest? waitingRequest(String localTripId) =>
+      _pending[localTripId]?.request;
+
+  /// "Einkauf abschließen" from outside V1 (Avo's `complete_list`): like
+  /// [checkout], but when [request]'s list has a waiting trip
+  /// ([waitingTripOf]) that trip is completed under its own trip id, with
+  /// the items checked now and the market, amount and split it already has
+  /// (the caller knows none of them). The caller gets the answer itself, as
+  /// after [checkout]: a refusal is no late toast.
+  Future<CheckoutResult> checkoutOrResume(CheckoutRequest request) {
+    final waiting = waitingTripOf(request.listId);
+    final entry = waiting == null ? null : _pending[waiting];
+    if (entry == null) return checkout(request);
+    debugPrint('🔵 [HISTORY] Completing the waiting trip of this list');
+    final earlier = entry.request;
+    _handedOver.remove(entry.localId);
+    // Its pushes wait their hold time again, as after a new checkout.
+    _releasedEarly.remove(entry.localId);
+    return _resend(
+      entry.localId,
+      CheckoutRequest(
+        listId: request.listId,
+        listName: request.listName.trim().isEmpty
+            ? earlier.listName
+            : request.listName,
+        checkedItems: request.checkedItems,
+        chainId: earlier.chainId,
+        storeSource: earlier.storeSource,
+        totalCostCents: earlier.totalCostCents,
+        splitPlanned: earlier.splitPlanned,
+        notifyUserIds: earlier.notifyUserIds,
+        actorName: earlier.actorName,
+      ),
+    );
+  }
+
+  /// V1 closed while [localTripId] was still on its way, or closed while
+  /// holding it ([hold]): a later rejection is said with a toast, and a
+  /// failed trip is tried again by itself from now on.
   void handOver(String localTripId) {
-    if (_requests.containsKey(localTripId)) _handedOver.add(localTripId);
+    if (!_pending.containsKey(localTripId)) return;
+    _handedOver.add(localTripId);
+    if (!_held.remove(localTripId)) return;
+    final error = _lastError[localTripId];
+    if (error != null && state.failed.contains(localTripId)) {
+      _scheduleRetry(localTripId, _pending[localTripId]!.attempts, error);
+    }
+  }
+
+  /// V1 stays open after [localTripId] failed at once ("Nicht gespeichert"
+  /// in V1), or V1 opened for a list whose trip [localTripId] still waits
+  /// ([waitingTripOf], F3 I1): V1 sends it again with [retry] and shows the
+  /// answer itself. Until [handOver] or [undo], nothing else sends it and a
+  /// refusal is no late toast. Its pushes wait for V3's undo toast again.
+  void hold(String localTripId) {
+    if (!_pending.containsKey(localTripId)) return;
+    _held.add(localTripId);
+    _handedOver.remove(localTripId);
+    _releasedEarly.remove(localTripId);
+    _retryTimers.remove(localTripId)?.cancel();
   }
 
   /// Sends every trip marked "Nicht gespeichert" again (back online, pull
-  /// to refresh), so nothing waits for a tap (B8 final review I4).
+  /// to refresh), so nothing waits for a tap (B8 final review I4). Trips V1
+  /// holds wait for V1.
   void retryFailed() {
     for (final id in [...state.failed]) {
-      unawaited(retry(id));
+      if (!_held.contains(id)) unawaited(retry(id));
     }
   }
 
-  /// Saves a trip that failed again ("Nicht gespeichert", tap).
-  Future<CheckoutResult> retry(String localTripId) {
-    final request = _requests[localTripId];
-    if (request == null || !state.failed.contains(localTripId)) {
+  /// Saves a trip that failed again ("Nicht gespeichert", tap), always
+  /// under its first trip id, so a try that reached the server is found
+  /// instead of saved twice. [request] replaces what is sent (V1 after the
+  /// person changed market, amount, split or cart); the history row and
+  /// the outbox show it at once. A trip V1 holds is V1's own send: V1 gets
+  /// the answer, as after [checkout]. Nothing is sent while the trip is on
+  /// its way or saved already: the answer is then [CheckoutPending].
+  Future<CheckoutResult> retry(
+    String localTripId, {
+    CheckoutRequest? request,
+  }) {
+    if (!_pending.containsKey(localTripId) ||
+        userId == null ||
+        !state.failed.contains(localTripId)) {
       return Future.value(CheckoutPending(localTripId: localTripId));
     }
-    _handedOver.add(localTripId);
+    if (!_held.contains(localTripId)) _handedOver.add(localTripId);
+    return _resend(localTripId, request);
+  }
+
+  /// Sends the waiting trip [localTripId] again, with [request] in place of
+  /// what it had when given; [retry] and [checkoutOrResume] checked that it
+  /// waits.
+  Future<CheckoutResult> _resend(
+    String localTripId,
+    CheckoutRequest? request,
+  ) {
+    final entry = _pending[localTripId]!;
+    final uid = userId!;
+    _retryTimers.remove(localTripId)?.cancel();
+    var trips = state.trips;
+    if (request != null) {
+      final next = entry.withRequest(request);
+      _pending[localTripId] = next;
+      _keep(next);
+      trips = _sorted(_oneRowPerTrip([
+        _preview(localTripId, uid, request, next.createdAt),
+        for (final t in trips)
+          if (t.id != localTripId) t,
+      ]));
+    }
     state = state.copyWith(
+      trips: trips,
       sending: {...state.sending, localTripId},
       failed: {...state.failed}..remove(localTripId),
     );
-    return _send(localTripId, request);
+    return _send(localTripId);
   }
 
-  Future<CheckoutResult> _send(String localId, CheckoutRequest request) async {
+  /// Sends [localId] once the send before it of the same list has its
+  /// answer (F3 I1): otherwise two waiting trips of one list (saved twice
+  /// offline, say) both read the still-checked items before either removes
+  /// them, and the same items are saved as two trips. The second one then
+  /// finds them gone ("nothing checked") or only what was checked since.
+  Future<CheckoutResult> _send(String localId) {
+    final listId = _pending[localId]?.request.listId;
+    if (listId == null) {
+      return Future.value(CheckoutPending(localTripId: localId));
+    }
+    final before = _lanes[listId];
+    final done = Completer<void>();
+    _lanes[listId] = done.future;
+    final result = before == null
+        ? _sendNow(localId)
+        : before.then((_) => _sendNow(localId));
+    return result.whenComplete(() {
+      if (identical(_lanes[listId], done.future)) _lanes.remove(listId);
+      done.complete();
+    });
+  }
+
+  Future<CheckoutResult> _sendNow(String localId) async {
+    final entry = _pending[localId];
+    if (entry == null) {
+      // Undone or deleted while it waited for its turn: nothing was sent,
+      // so nothing is to take back.
+      _cancelled.remove(localId);
+      _deleted.remove(localId);
+      return CheckoutPending(localTripId: localId);
+    }
+    // Gone while it waited (signed out, the app section closed): it stays
+    // in the outbox for the next start instead of starting a send here.
+    if (!mounted) return CheckoutPending(localTripId: localId, failed: true);
+    final request = entry.request;
     try {
-      final result = await _service.completeTrip(request);
-      if (!mounted) return result;
-      if (_cancelled.remove(localId)) {
-        // Undone before the server answered: take the saved trip back too.
-        if (result is CheckoutSaved) {
-          unawaited(_service.undoTrip(result));
+      final result = await _service.completeTrip(
+        request,
+        tripId: entry.tripId,
+        completedAt: entry.createdAt,
+        forUser: userId,
+      );
+      // The server answered (saved or refused for good): out of the outbox,
+      // also when this controller is gone meanwhile.
+      _forget(localId);
+      final deleted = _deleted.remove(localId);
+      final cancelled = _cancelled.remove(localId);
+      if (deleted || cancelled) {
+        // Deleted or undone while it was on its way: take back what got
+        // saved, also when this controller is gone meanwhile. A delete
+        // keeps the items off the list, an undo puts them back.
+        if (result is CheckoutSaved && deleted) {
+          unawaited(
+            _service.deleteHistory(result.trip.id, goneIsDone: true).catchError(
+              (Object e) {
+                debugPrint('⚠️ [HISTORY] Late delete failed: ${e.runtimeType}');
+              },
+            ),
+          );
+        } else if (result is CheckoutSaved) {
+          unawaited(_service.undoTrip(result)); // never throws
         }
-        _drop(localId);
+        if (mounted) _drop(localId);
         return result;
       }
+      if (!mounted) return result;
       if (result is CheckoutSaved) {
-        _requests.remove(localId);
+        _pending.remove(localId);
+        _held.remove(localId);
+        _lastError.remove(localId);
         _saved[result.trip.id] = result;
         _localToServer[localId] = result.trip.id;
         final releaseNow = _releasedEarly.remove(localId);
@@ -354,16 +575,114 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
     } catch (e) {
       debugPrint('❌ [HISTORY] Trip not saved: ${e.runtimeType}');
       if (!mounted) return CheckoutPending(localTripId: localId, failed: true);
-      if (_cancelled.remove(localId)) {
+      if (_deleted.remove(localId) || _cancelled.remove(localId)) {
         _drop(localId);
         return CheckoutPending(localTripId: localId, failed: true);
       }
+      if (e is AccountChangedException) {
+        // Another account signed in meanwhile: the outbox entry stays as it
+        // is for its own account, which sends it when signed in again on
+        // this device, unless signing out deleted that outbox (after the
+        // warning about unsent changes, `countPendingChanges`).
+        state = state.copyWith(
+          sending: {...state.sending}..remove(localId),
+          failed: {...state.failed, localId},
+        );
+        return CheckoutPending(localTripId: localId, failed: true);
+      }
+      // The newest content (a resend may have replaced the request).
+      final next = (_pending[localId] ?? entry).withAttempt();
+      if (_pending.containsKey(localId)) {
+        _pending[localId] = next;
+        _keep(next);
+      }
+      _lastError[localId] = e;
       state = state.copyWith(
         sending: {...state.sending}..remove(localId),
         failed: {...state.failed, localId},
       );
+      // V1 holds it: V1 decides when to send again.
+      if (!_held.contains(localId)) _scheduleRetry(localId, next.attempts, e);
       return CheckoutPending(localTripId: localId, failed: true);
     }
+  }
+
+  /// Tries [localId] again after the backoff of its [attempts]. A refusal
+  /// waits for a tap, the next refresh or start instead.
+  void _scheduleRetry(String localId, int attempts, Object error) {
+    if (isPermanentRefusal(error)) return;
+    _retryTimers.remove(localId)?.cancel();
+    _retryTimers[localId] = _timerFactory(
+      TripOutbox.delayAfterAttempt(attempts),
+      () {
+        _retryTimers.remove(localId);
+        if (mounted &&
+            state.failed.contains(localId) &&
+            !_held.contains(localId)) {
+          unawaited(retry(localId));
+        }
+      },
+    );
+  }
+
+  /// Puts back what the outbox of the account kept (A-V22): the rows show
+  /// "Nicht gespeichert" in the first frame and [refresh] sends them. V1 and
+  /// the undo toast are long gone, so a refusal is said and the member
+  /// pushes go as soon as the trip is saved.
+  void _restore(String uid) {
+    final entries = _outbox?.read(uid) ?? const <TripOutboxEntry>[];
+    if (entries.isEmpty) return;
+    for (final entry in entries) {
+      _pending[entry.localId] = entry;
+      _handedOver.add(entry.localId);
+      _releasedEarly.add(entry.localId);
+    }
+    debugPrint('🔵 [HISTORY] ${entries.length} unsaved trip(s) restored');
+    state = state.copyWith(
+      trips: _sorted(_oneRowPerTrip([
+        for (final e in entries)
+          _preview(e.localId, uid, e.request, e.createdAt),
+        for (final t in state.trips)
+          if (!_pending.containsKey(t.id)) t,
+      ])),
+      failed: {...state.failed, for (final e in entries) e.localId},
+    );
+  }
+
+  /// [trips] without the local rows of waiting trips the server already has
+  /// (an earlier try got through, its answer was lost): such a trip shows
+  /// once, as the server's row. Its entry stays until a send confirms it.
+  List<ShoppingHistory> _oneRowPerTrip(List<ShoppingHistory> trips) {
+    final saved = {
+      for (final t in trips)
+        if (!isLocalTripId(t.id)) t.id,
+    };
+    return [
+      for (final t in trips)
+        if (!isLocalTripId(t.id) || !saved.contains(_pending[t.id]?.tripId)) t,
+    ];
+  }
+
+  void _keep(TripOutboxEntry entry) {
+    final uid = userId;
+    final outbox = _outbox;
+    if (uid == null || outbox == null) return;
+    unawaited(
+      outbox.put(uid, entry).catchError((Object e) {
+        debugPrint('⚠️ [HISTORY] Outbox not written: ${e.runtimeType}');
+      }),
+    );
+  }
+
+  void _forget(String localId) {
+    final uid = userId;
+    final outbox = _outbox;
+    if (uid == null || outbox == null) return;
+    unawaited(
+      outbox.remove(uid, localId).catchError((Object e) {
+        debugPrint('⚠️ [HISTORY] Outbox not written: ${e.runtimeType}');
+      }),
+    );
   }
 
   /// "Widerrufen" (V3): takes the trip back, with a split saved in the same
@@ -415,13 +734,26 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
   }
 
   /// "Einkauf löschen" (V13): out of the list at once, back on failure (the
-  /// error is rethrown for "Löschen hat nicht geklappt.").
+  /// error is rethrown for "Löschen hat nicht geklappt."). A trip not saved
+  /// yet is dropped for good: it is never sent later. So is a waiting entry
+  /// of a saved trip (its answer was lost), so no resend brings it back.
   Future<void> deleteTrip(String tripId) async {
+    if (isLocalTripId(tripId)) {
+      _dropForDelete(tripId);
+      return;
+    }
+    // A waiting entry of this trip (its answer was lost) goes only once the
+    // server deleted the trip: if the delete fails, the row comes back and
+    // the entry still completes it.
+    final waiting = [
+      for (final e in _pending.values)
+        if (e.tripId == tripId) e.localId,
+    ];
     final before = state.trips;
     remove(tripId);
-    if (isLocalTripId(tripId)) return;
     try {
-      await _service.deleteHistory(tripId);
+      // Already gone (a late delete of a send was faster) counts as done.
+      await _service.deleteHistory(tripId, goneIsDone: true);
     } catch (e) {
       if (mounted) {
         state = state.copyWith(trips: before);
@@ -429,6 +761,27 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
       }
       rethrow;
     }
+    var savedMeanwhile = false;
+    for (final id in waiting) {
+      if (!_pending.containsKey(id)) {
+        savedMeanwhile = true; // its send ended while the delete ran
+      } else {
+        // Still on its way: it deletes what it saves.
+        if (!mounted || state.sending.contains(id)) _deleted.add(id);
+        if (mounted) {
+          _drop(id);
+        } else {
+          _forget(id);
+        }
+      }
+    }
+    // A send that saved it again while the delete ran: delete once more
+    // (already gone counts as done).
+    if (savedMeanwhile) {
+      await _service.deleteHistory(tripId, goneIsDone: true);
+    }
+    if (!mounted) return;
+    remove(tripId); // a save that landed while the delete was on its way
   }
 
   /// Queues the "{name} hat bei {store} eingekauft" push to [recipients]
@@ -485,8 +838,19 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
     unawaited(_pushes?.release(tripId));
   }
 
+  /// Drops [localId] for "Einkauf löschen"; a send on its way deletes what
+  /// it saved.
+  void _dropForDelete(String localId) {
+    if (state.sending.contains(localId)) _deleted.add(localId);
+    _drop(localId);
+  }
+
   void _drop(String localId) {
-    _requests.remove(localId);
+    _pending.remove(localId);
+    _held.remove(localId);
+    _lastError.remove(localId);
+    _retryTimers.remove(localId)?.cancel();
+    _forget(localId);
     state = state.copyWith(
       trips: [
         for (final t in state.trips)
@@ -497,14 +861,18 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
     );
   }
 
-  ShoppingHistory _preview(String id, String uid, CheckoutRequest r) =>
-      ShoppingHistory(
+  ShoppingHistory _preview(
+    String id,
+    String uid,
+    CheckoutRequest r,
+    DateTime at,
+  ) => ShoppingHistory(
         id: id,
         userId: uid,
         listId: r.listId,
         listName: r.listName,
         totalItems: r.checkedItems.length,
-        completedAt: _now(),
+        completedAt: at,
         totalCost: r.totalCostCents == null
             ? null
             : centsToEuros(r.totalCostCents!),
@@ -546,6 +914,15 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
 
   static List<ShoppingHistory> _sorted(List<ShoppingHistory> trips) =>
       [...trips]..sort((a, b) => b.completedAt.compareTo(a.completedAt));
+
+  @override
+  void dispose() {
+    for (final timer in _retryTimers.values) {
+      timer.cancel();
+    }
+    _retryTimers.clear();
+    super.dispose();
+  }
 }
 
 /// The local history cache of the signed-in account; null until the
@@ -553,6 +930,13 @@ class TripHistoryController extends StateNotifier<TripHistoryState> {
 final tripHistoryCacheProvider = Provider<TripHistoryCache?>((ref) {
   final prefs = ref.watch(sharedPreferencesProvider).valueOrNull;
   return prefs == null ? null : TripHistoryCache(prefs);
+});
+
+/// The checkouts of the signed-in account that wait for the server
+/// (A-V22); null until the preferences are loaded.
+final tripOutboxProvider = Provider<TripOutbox?>((ref) {
+  final prefs = ref.watch(sharedPreferencesProvider).valueOrNull;
+  return prefs == null ? null : TripOutbox(prefs);
 });
 
 /// Trip pushes held behind the undo window.
@@ -585,9 +969,10 @@ final tripHistoryProvider =
         userId: ref.watch(authUserIdProvider),
         cache: ref.watch(tripHistoryCacheProvider),
         pushes: ref.watch(tripPushQueueProvider),
+        outbox: ref.watch(tripOutboxProvider),
         onLateRejection: showLateCheckoutRejection,
       );
-      // Back online: trips that failed go out again by themselves (I4).
+      // Back online: trips that failed go out again at once (I4, A-V22).
       ref.listen<bool>(isOfflineProvider, (was, offline) {
         if (was == true && !offline) controller.retryFailed();
       });

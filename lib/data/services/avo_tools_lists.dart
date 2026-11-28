@@ -193,7 +193,9 @@ extension AvoListTools on AvoAssistantService {
     final listName = known ?? await repository.getListName(listId) ?? '';
     final result = await ref
         .read(tripHistoryProvider.notifier)
-        .checkout(
+        // Completes a trip of this list that still waits to be saved instead
+        // of creating a second one with the same items (F3 I1).
+        .checkoutOrResume(
           CheckoutRequest(
             listId: listId,
             listName: listName,

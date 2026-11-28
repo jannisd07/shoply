@@ -6,7 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:shoply/core/services/shared_preferences_provider.dart';
 import 'package:shoply/data/models/expense_split.dart';
+import 'package:shoply/data/models/trip_checkout.dart';
 import 'package:shoply/data/services/subscription_service.dart';
+import 'package:shoply/data/services/trip_outbox.dart';
 import 'package:shoply/presentation/providers/account_status_provider.dart';
 import 'package:shoply/presentation/providers/subscription_provider.dart';
 import 'package:shoply/presentation/screens/profile/settings/data/list_preferences.dart';
@@ -63,6 +65,31 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       expect(countPendingChanges(prefs, userId: 'u1'), 4);
       expect(countPendingChanges(prefs), 1);
+    });
+
+    test('counts the trips waiting in the outbox of that account (F3 I2)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final outbox = TripOutbox(prefs);
+      TripOutboxEntry entry(String id) => TripOutboxEntry(
+        localId: 'local-$id',
+        tripId: id,
+        request: const CheckoutRequest(
+          listId: 'l1',
+          listName: 'Wocheneinkauf',
+          checkedItems: [],
+        ),
+        createdAt: DateTime(2026, 11, 28),
+      );
+      await outbox.put('u1', entry('a'));
+      await outbox.put('u1', entry('b'));
+      await outbox.put('u2', entry('x'));
+      await prefs.setString('cal_write_queue_v1_u1', '[{"id":"c"}]');
+
+      // Signing out deletes the outbox: the warning has to count them.
+      expect(countPendingChanges(prefs, userId: 'u1'), 3);
+      expect(countPendingChanges(prefs, userId: 'u2'), 1);
+      expect(countPendingChanges(prefs), 0);
     });
 
     test('unreadable or missing queues count as empty', () async {
