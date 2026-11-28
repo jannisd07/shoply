@@ -85,7 +85,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 
 | Simulator | iOS | Angemeldet | Belegt von |
 |---|---|---|---|
-| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | F3 (worktree-f3-angebote-einkauf, ab 28.11.) |
+| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | frei (PLZ 80331 gesetzt) |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | nein (am 27./28.11. nie angemeldet) | frei |
 | iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | ja (Dominik, Pro aktiv; 27.11.2026) | frei |
 | iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | frei |
@@ -98,7 +98,7 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 | Paket | Stand | Wartet auf | Dateien (grob) |
 |---|---|---|---|
 | F1 Liste und Einkaufsmodus: Bugs und Feinschliff | erledigt (28.11.2026, 873ccbb + 2cf551c) | – | `lib/presentation/screens/lists/{list_detail,shopping_mode,item_editor}_screen.dart`, `screens/lists/widgets/`, `ItemsNotifier`/`ItemRepository`, `widgets/design/avo_toast.dart`, `ios/Runner/NativeChannels/` (Haptik) |
-| F3 Angebote, Einkauf abschließen, Verlauf | in Arbeit (worktree-f3-angebote-einkauf, 27.11.2026 17:27) | – | `lib/presentation/screens/offers/`, `screens/history/`, B8-Dienste und -Provider |
+| F3 Angebote, Einkauf abschließen, Verlauf | erledigt (28.11.2026, ea43173…8468a77) | – | `lib/presentation/screens/offers/`, `screens/history/`, B8-Dienste und -Provider |
 | F7 Release-Vorbereitung TestFlight | erledigt (27.11.2026, a64f976) | – | `pubspec.yaml` (Version), `ios/Runner/Info.plist`, `ios/PrivacyInfo.xcprivacy`, App-Name, `core/constants/legal_links.dart`, `docs/finish/OWNER.md` |
 | F2 Listen-Übersicht, Teilen, Beitreten | erledigt (28.11.2026, 4982f03) | F1 | `screens/lists/{all_lists,list_settings}_screen.dart`, Teilen-Widgets, `lib/routes/`, `ListRepository`, `web/` (AASA) |
 | F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | erledigt (28.11.2026, 6602187…fa131c9) | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
@@ -107,6 +107,7 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 | F8 Gesamttest wie die Mutter, Leistung, letzte Fehler | offen | F1–F7 | alles, nur Fehlerbehebung |
 | F9 Konto löschen: Edge Function `delete-account` | erledigt (28.11.2026, 16b9b99…32afedc; Deploy: OWNER.md §8) | – | neu `supabase/functions/delete-account/` (nicht deployen), `screens/profile/account/account_backend_supabase.dart`, `docs/finish/OWNER.md` |
 | F10 Server-Rechte: Listen und Profile (RLS) | offen | F2; `pg_policies` vom Owner (OWNER.md §1) | neue Migration in `supabase/migrations/` (nicht anwenden), `ListRepository.joinListWithCode`/`getListMembers`, `recipe_service.dart` (Autoren), `push_notification_service.dart`, `list_activity_service.dart`, `web/list.html` |
+| F11 Reste aus F3 (Bausteine, kleine Funde) | offen | – | `widgets/design/{swipe_actions,row_actions,glass_toolbar}.dart`, `avo_icons.dart`, `items_provider.dart`, `screens/history/open_balances_screen.dart`, `translations/avo.dart` |
 
 ### F1 Liste und Einkaufsmodus
 
@@ -213,9 +214,40 @@ Text und Sprache, Einkaufsmodus, abhaken, rückgängig, Einkauf abschließen, Li
 Liste. Jeder Tipp auf jedem Screen: nichts hängt, nichts ruckelt, kein englischer Text. Funde beheben oder als Paket
 eintragen.
 
+### F11 Reste aus F3
+
+Klein, je ein Agent: `SwipeAction` braucht einen neutralen grauen Stil („Nicht interessiert“, „Diese Woche
+ausblenden“ sind jetzt grün); `RowActions` ohne Haptik beim Öffnen des Kontextmenüs; Inline-Titel-Überblendung in
+`GlassToolbar`; Kategorie-Symbole der Angebotszeilen sind Material-Glyphen (`categories.dart`, mit F5's neuen
+`AvoIcons` prüfen); die zwei `SpringCollapse` (Angebote, Verlauf) und `SpringRows` als ein Baustein in
+`widgets/design/`; Vollbild-Seiten haben unter „Bewegung reduzieren“ kein Zurück-Wischen (Überblende-Route);
+`ItemsNotifier.addItem` soll die gespeicherte Zeile liefern (dann entfällt das Raten in `offer_actions._savedRow`);
+V8 „Bezahlt“: ein erneutes Senden nach später Ablehnung schickt der anderen Person eine zweite Mitteilung;
+`avo_set_region` sagt noch „Region“ (Screen heißt „Postleitzahl“); `LiquidGlassGroup` übernimmt geänderte Tönung
+ebenfalls erst bei neuer Ansicht.
+
 ## Ergebnis der Pakete
 
 (Neueste oben. Je Paket 3–6 Zeilen.)
+
+**F3 (28.11.2026, ea43173…8468a77):** Einkauf abschließen geht nicht mehr verloren: dauerhafte Warteschlange pro Konto
+(`trip_outbox.dart`), Neusenden unter derselben ID ohne Doppel und ohne gelöschte Zeilen, Sendungen einer Liste
+nacheinander, ein wartender Einkauf wird beim nächsten Abschluss (V1 und Avo `complete_list`) wieder aufgenommen,
+Abmelden warnt; läuft mit dem heutigen Server ohne `b_trip_checkout*` („Markt ändern“ dann nur auf dem Gerät). B8c
+erledigt (`AmountField`, `AvoBarChart`, `numberXL`, `MenuValueRow`, `RowActions`, `AvoToast.onDismissed`,
+`addItemsSkippingOpen`), neu `PressHighlight`. Zwei Prüfungen (Mutter-Sicht 40, iOS-26-Gefühl 28 Funde) abgearbeitet:
+Wochenangebote lazy und ohne Flackern, „Auf die Liste“ mit sofortigem Toast und ehrlichem „Widerrufen“, Marktwahl ohne
+Sackgasse, „Postleitzahl“/„Meine Märkte“, Listen ohne Markt zeigen „Markt für {Liste} wählen“, Verlauf lazy mit
+Druck-Hervorhebung. Echte Fehler behoben: `SpringCollapse` beim Schließen, ladende Liste → Angebot in vorhandenen
+Artikel gemischt, Langdruck las Aufteilung nie vorab, Suchleiste lief bei AX5 über, **natives Glas übernahm neue
+Parameter nicht** (schwebender Hauptknopf, der erst aktiv wird, blieb weiß auf weiß, z. B. „Fertig“ auf der
+Postleitzahl-Seite; betrifft auch Rezepte/Kalorien). Simulator: iPhone 17 (26.5) war nie angemeldet, Durchgang auf
+iPhone 17 Pro (iOS 27) nach F1 nur teilweise (Last 400–800, Eingaben 5–10 s verzögert): Liste „Avo-Test“, PLZ 80331
+gesetzt, Glas-Fund; **F8 spielt Angebote je Markt, Preis auf die Liste, Abschluss, Verlauf, Betrag, Teilen ohne Last
+durch.** Tests nach dem letzten Merge: 7060 grün, 1 rot (nicht F3, unten). `flutter build ios --simulator` lief nach dem
+letzten Merge nicht mehr durch, weil iCloud das Flutter-SDK in `~/Documents/flutter2` auslagert (Platte 98 %, „readInto
+failed … Operation timed out“); letzter grüner Build `367f265` (vor dem einzeiligen Glas-Fix). **Owner: Platz schaffen
+oder das SDK aus `~/Documents` verlegen, sonst hängen alle Flutter-Läufe.** Offen: Zeile F11.
 
 **F2 (28.11.2026, 4982f03):** Teilen-Links `https://joinavo.app/join/<CODE>` landeten über
 `DeepLinkService._parseWebPath` auf Home (Universal Links kommen doppelt an, Flutter-Deep-Linking + app_links); jetzt
@@ -305,10 +337,12 @@ Wer die Übernahme aus Apple Health baut, muss Leserechte in `HealthKitChannel.s
 
 ## Bekannte rote Tests
 
-- `test/layout/screens/b/history_checkout_layout_test.dart` (54 rot bis zum Abbruch) und
-  `test/avo/avo_tab_root_test.dart` (seit F5 grün, lazy Controller): im
-  abgebrochenen Suite-Lauf von F7 (27.11.2026, Stand `a64f976`, bis dahin +623 −38) rot; F7 berührt diese Bereiche
-  nicht, gegen den sauberen Stand nicht geprüft. Gehören zu F3 bzw. F5.
+- `test/layout/screens/b/history_checkout_layout_test.dart`: seit F3 grün (Ursache `SpringCollapse` legte den
+  Controller erst in `dispose` an). `test/avo/avo_tab_root_test.dart`: seit F5 grün.
+- `test/data/services/item_write_queue_test.dart` „writes older than seven days are dropped when loading“ (F1): am
+  28.11. mittags im F3-Lauf rot (7060 grün, nur dieser rot); F3 berührt die Datei nicht, vermutlich datumsabhängig.
+- `test/layout/screens/b/avo_tab_layout_test.dart` und `calories_layout_test.dart` waren am 27.11. abends rot (Ticker
+  in `dispose`, `avo_tab_screen.dart`, `calories_diary_screen.dart`); nach F5/F6 nicht erneut geprüft.
 
 ## Stand
 
