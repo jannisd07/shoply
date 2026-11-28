@@ -13,6 +13,14 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
   `MenuValueRow` für „Bezahlt von“, `RowActions` statt Wischen und Langdruck einzeln; im Einkauf-Detail ist „Bezahlt
   von“ eine Zeile mit Unterzeile. „Andere Liste wählen“ öffnet bei großer Schrift wieder.
 - Monatskarte und Home auf `AvoBarChart` und `numberXL`; „Wieder auf die Liste“ über `addItemsSkippingOpen`.
+- Angebote: „Auf die Liste“ zeigt den Hinweis sofort und mit ehrlichem „Widerrufen“, auch wenn der Artikel schon auf der
+  Liste stand (dann stellt es die alte Menge wieder her). Angebotszeilen wischen und öffnen ihr Menü per langem Druck wie
+  der Rest der App (`RowActions`); die Wochenseite lädt ihre Zeilen lazy (`SliverList.builder`), die Suche flackert nicht
+  mehr.
+- Angebote: Postleitzahl- und Markt-Seiten haben Zurück-Pfeil und Wischen vom Rand; „Postleitzahl“ statt „Region“, „Meine
+  Märkte“ statt „Lieblingsmärkte“. Der Wortlaut steht in `offers.dart`, `angebote.md` ist darauf angeglichen.
+- Verlauf: Monatsliste lazy, Zeilen mit Druck-Hervorhebung (`PressHighlight`), bezahlte und gelöschte Zeilen schrumpfen
+  weg statt zu verschwinden; im Einkauf abschließen steht ein klares „Nicht gespeichert“ mit „Erneut versuchen“.
 
 ## 2026-11-27: Release-Vorbereitung TestFlight 1.2.0 (32) (Fertig-Phase, F7)
 

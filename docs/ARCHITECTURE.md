@@ -87,10 +87,18 @@ Einzel-Inserts, solange die Migration fehlt oder die Funktion zur Laufzeit schei
 B's Ablauf, Listen und Einkaufsmodus schließen danach nur. Offline bleibt der Abschluss sicher: eine dauerhafte
 Warteschlange pro Konto (`data/services/trip_outbox.dart`, SharedPreferences `trip_outbox_v1_<uid>`) bekommt den
 Einkauf vor dem ersten Senden, sendet bei Fehlern mit Wartezeit neu (2, 4, 8, 16, 30, dann 60 s) und stellt ihn beim
-Start als „Nicht gespeichert“ wieder her. Gestrichen wird er nur bei einer Serverantwort (gespeichert oder abgelehnt),
-bei „Widerrufen“ oder beim Löschen. Das erneute Senden ist idempotent: die App vergibt die Einkaufs-ID selbst
+Start als „Nicht gespeichert“ wieder her. Gestrichen wird er bei einer Serverantwort (gespeichert oder abgelehnt),
+bei „Widerrufen“ oder beim Löschen. Abmelden löscht die ganze Warteschlange und die Gerätewahl „Markt ändern“
+(`trip_store_override_v1_<uid>`) mit den übrigen kontogebundenen Schlüsseln (`clearAccountBoundPreferences`); vorher
+zählt die Warnung „{n} Änderungen sind noch nicht gesendet“ die wartenden Einkäufe mit (`countPendingChanges`). Das
+erneute Senden ist idempotent: die App vergibt die Einkaufs-ID selbst
 (`shopping_history.id`, die Artikelzeilen bekommen feste IDs daraus), ein Duplikat (`23505`) findet den schon
-gespeicherten Einkauf und ergänzt nur fehlende Artikel. Die App läuft gegen den Server ohne die Migrationen
+gespeicherten Einkauf und ergänzt nur fehlende Artikel. Solange ein Einkauf wartet, bleiben seine Artikel abgehakt.
+Damit sie nicht zweimal gespeichert werden, sendet `TripHistoryController` die Einkäufe einer Liste nacheinander (der
+zweite findet die Artikel dann nicht mehr abgehakt), und ein neuer Abschluss derselben Liste schließt den wartenden
+Einkauf ab, statt einen zweiten anzulegen: V1 zeigt dann „Ein früherer Einkauf dieser Liste ist noch nicht
+gespeichert“, übernimmt Markt, Betrag und Aufteilung und sendet ihn unter seiner ID (`waitingTripOf`, `retry`), Avos
+`complete_list` nutzt `checkoutOrResume`. Die App läuft gegen den Server ohne die Migrationen
 `b_trip_checkout*` (Einzel-Inserts nur mit vorhandenen Spalten) und mit ihnen (erst die Funktion, bei fehlender Funktion
 oder Spalte der Rückfall). „Markt ändern“ im Einkauf-Detail speichert ohne `set_trip_store` nur auf diesem Gerät
 (`data/services/trip_store_overrides.dart`, pro Konto); die Lesewege legen die Wahl über die Einkäufe, andere Mitglieder

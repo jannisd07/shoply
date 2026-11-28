@@ -78,12 +78,13 @@ Verlauf und Kosten teilen stehen in `docs/redesign/b-screens/avo.md` Abschnitt 5
 |---|---|---|---|---|
 | W (Wurzel) | `buildHistoryRoot` | A hängt `/history` als Push in den Listen-Branch | Glas-Knopf 44 `chevron.left` „Zurück“ | sichtbar |
 | K (Kind) | `historyChildRoutes`, relativ (`':tripId'`) | im Listen-Branch über dem Verlauf | Glas-Knopf 44 `chevron.left` | sichtbar |
-| V (Vollbild) | Kind mit `parentNavigatorKey: rootNavigatorKey` (`':tripId/amount'`, `':tripId/split'`) oder `historyRootRoutes` (absolut, `'/checkout/:listId'`) | Root-Navigator über der Tab-Leiste | `xmark` „Schließen“ (Beginn eines Ablaufs) bzw. `chevron.left` (Folgeschritt) | nicht sichtbar |
+| V (Vollbild) | Kind mit `parentNavigatorKey: rootNavigatorKey` (`':tripId/amount'`, `':tripId/split'`) oder `historyRootRoutes` (absolut, `'/checkout/:listId'`) | Root-Navigator über der Tab-Leiste | Glas-Knopf 44 `chevron.left` „Zurück“ (`EditorLeading.back`, auch bei V1) | nicht sichtbar |
 | B (Branch) | `historyBranchRoutes[AppBranch.lists]` (absolut, `'/splits'`) | Listen-Branch | Glas-Knopf 44 `chevron.left` | sichtbar |
 
-Übergang: Jede Route öffnet mit dem iOS-Push von rechts und schließt per Zurück-Wischen vom linken Rand. Nichts gleitet
-von unten herein. Auf V1, V6 und V7 ist das Zurück-Wischen gesperrt, solange es ungespeicherte Änderungen gibt; dann
-fragt „Schließen“ mit dem Dialog „Änderungen verwerfen?“ (V13).
+Übergang: Jede Route öffnet mit dem iOS-Push von rechts und schließt per Zurück-Wischen vom linken Rand. Das gilt auch
+für V1, V6 und V7 (`_fullScreenPage` in `history_routes.dart`); nur mit Bewegung reduzieren blenden sie über
+(`AvoMotion.fadeReduced`). Nichts gleitet von unten herein. Auf V1, V6 und V7 ist das Zurück-Wischen gesperrt, solange es
+ungespeicherte Änderungen gibt; dann fragt „Zurück“ mit dem Dialog „Änderungen verwerfen?“ (V13).
 
 ### 1.2 Alle Pfade
 
@@ -232,6 +233,7 @@ Aus A-Tokens gebaut, ohne eigene Farben, Größen oder Dauern:
 | Verbindung schlecht | `StatusRow`, Bereich `system` (Schlüssel neu, gleicher Text wie in `kalorien.md`) | `sys_status_poor` | Verbindung schlecht. Es wird der letzte Stand gezeigt. | Poor connection. Showing the last saved data. |
 | Zeile wird gesendet | Symbol `arrow.triangle.2.circlepath` 10 pt hinter dem Betrag | `hist_row_sending_a11y` | wird gespeichert | saving |
 | Zeile nicht gespeichert | `exclamationmark.circle` 15 in #D70015 statt Betrag, Text darunter, Tippen wiederholt, Fehler-Haptik beim Scheitern | `common_not_saved` | Nicht gespeichert | Not saved |
+| | Kann die Zeile wiederholt werden (V4), steht statt dessen unter dem Untertitel ein Satz 15/20 `destructive`; der Text unter dem Symbol entfällt | `hist_row_retry` | Nicht gespeichert. Zum Wiederholen tippen. | Not saved. Tap to try again. |
 | | VoiceOver-Zusatz | `hist_row_not_saved_a11y` | nicht gespeichert. Doppeltippen zum Wiederholen. | not saved. Double-tap to try again. |
 | Modul Kosten teilen aus | Abschnitte, Unterzeilen und Hinweise zum Teilen verschwinden ohne Lücke; Routen V7, V8 zeigen den Dialog aus V13; gespeicherte Aufteilungen bleiben | | | |
 | Modul Angebote aus oder Kill-Switch | jede Ersparnis-Zeile, -Zahl und Angebots-Pille verschwindet ohne Lücke; Markt-Angaben bleiben (Kern) | | | |
@@ -390,8 +392,8 @@ Bildschirmhöhe.
 
 ### 3.13 Glas pro Screen
 
-Höchstens drei Glas-Flächen gleichzeitig. V1: `xmark` und untere Kapsel. V4: Zurück, Filter, Tab-Leiste. V5: Zurück,
-„Mehr“, Tab-Leiste. V6 und V7: `xmark` und getönter Primär-Kreis. V8: Zurück, Tab-Leiste. Der Rückgängig-Hinweis ist auf
+Höchstens drei Glas-Flächen gleichzeitig. V1: „Zurück“ und untere Kapsel. V4: Zurück, Filter, Tab-Leiste. V5: Zurück,
+„Mehr“, Tab-Leiste. V6 und V7: „Zurück“ und getönter Primär-Kreis. V8: Zurück, Tab-Leiste. Der Rückgängig-Hinweis ist auf
 V4 und V5 die vierte Fläche für 4 s; ob er mitzählt, entscheidet A (E-18, Anfrage A-V15). Getönte Kapsel bzw. getönter
 Kreis: genau einer pro Screen.
 
@@ -421,12 +423,14 @@ GPS) und Snackbar „Kosten teilen“.
 
 **Aufbau.**
 
-1. Toolbar (54 pt): links `GlassIconButton` `xmark` „Schließen“; Mitte Inline-Titel „Einkauf abschließen“; rechts
+1. Toolbar (54 pt): links `GlassIconButton` `chevron.left` „Zurück“ (`EditorLeading.back`); Mitte Inline-Titel „Einkauf abschließen“; rechts
    nichts. Darunter `ScrollEdgeFade`.
 2. Zusammenfassung, `InsetSection` ohne Kopf, eine Zeile mit Innenrand 16:
    - „9 Artikel im Wagen“ 17/22 Semibold (Zahl als `RollingNumber`, falls Lena während des Öffnens noch abhakt).
    - darunter 15/20 `label`: „2 bleiben auf Wocheneinkauf: Brokkoli, Gouda in Scheiben“. Höchstens drei Namen, dann
      „und 4 weitere“. Ist alles abgehakt, entfällt die Zeile.
+   - Fußnote der Gruppe (`hist_b2_checkout_what_happens`, bei einem Artikel `_one`): sagt vor dem Tippen, was „Einkauf
+     speichern“ tut. Die abgehakten Artikel verschwinden von der Liste und stehen danach im Verlauf.
 3. `SectionCaps` „WO WARST DU?“, darunter `InsetSection` ohne Trenner mit `StoreChoiceChips` (Innenrand 12 × 16, `Wrap`,
    Abstand 8 waagerecht und senkrecht):
    - Chips (`AppFilterChip` mit führendem 8-pt-Markenpunkt, Anfrage A-V1), Einfachauswahl, erneutes Tippen hebt die
@@ -472,6 +476,8 @@ solange der Nutzer noch nichts angetippt hat. Speichern geht immer, auch ohne Ma
 | Standort erlaubt, aber nicht ermittelt (3 s Zeitlimit, Fehler, offline) | kein Hinweis, kein Standort-Chip (heute meldet das Sheet fälschlich „Ohne Standortzugriff“) |
 | „Markt automatisch erkennen“ aus (Einstellungen) | keine Standort-Abfrage, kein gelernter Markt; nur der Markt der Liste |
 | Offline | alles wie online, kein Standort-Chip (Overpass braucht Netz); Speichern geht in die Warteschlange, der Einkauf steht sofort mit Sync-Zeichen im Verlauf |
+| Speichern scheitert sofort (online, Server lehnt ab) | V1 bleibt offen. Oben im Inhalt `StatusRow(kind: failed)` `hist_b2_save_failed` (Einkauf nicht gespeichert, die Artikel bleiben abgehakt) mit „Erneut versuchen“ (`common_try_again`); die Zeile scrollt ins Bild, Fehler-Haptik. V1 hält den Einkauf (`TripHistoryController.hold`), er wird währenddessen nicht automatisch gesendet. Das nächste Speichern, auch über die Kapsel, sendet denselben Einkauf noch einmal, mit Markt, Betrag, Aufteilung und Wagen, wie V1 sie jetzt zeigt; ein Teil, der den Server schon erreicht hat, wird ergänzt, nie doppelt gespeichert. Nach einem Fehlschlag fragt Zurück nichts mehr (es gibt nichts zu verwerfen): V1 übergibt den Einkauf (`handOver`), er geht von selbst weiter, im Verlauf als „Nicht gespeichert“, eine spätere Ablehnung kommt als Hinweis |
+| Ein früherer Einkauf der Liste wartet noch | Öffnet man V1 für eine Liste, deren Einkauf noch nicht gespeichert ist, übernimmt V1 diesen Einkauf (`waitingTripOf`, `hold`) mit seinem Markt, Betrag und seiner Aufteilung und zeigt oben `StatusRow(pending)` `hist_checkout_resuming`. Speichern schließt genau diesen Einkauf ab (`retry` mit derselben ID), es entsteht kein zweiter. Avo's „Einkauf abschließen“ macht dasselbe (`checkoutOrResume`). Unverändert zurück fragt nichts |
 | Speichern scheitert später beim Abgleich | Zeile im Verlauf „Nicht gespeichert“, Tippen wiederholt; die Artikel bleiben bis zur Bestätigung lokal als erledigt markiert und gehen nicht verloren |
 | Betrag ungültig („abc“, negativ) | Satz 13/18 in `label` mit `exclamationmark.circle` in #D70015 unter der Gruppe; die Kapsel ist gedimmt, solange das Feld etwas Ungültiges enthält. Korrigieren oder Leeren gibt sie frei (leer heißt: Einkauf ohne Betrag) |
 | Betrag ungewöhnlich hoch (über 1.000 €) | Hinweis 13/18 `secondaryLabel` „Stimmt der Betrag? 1.428,00 €“, blockiert nicht |
@@ -479,7 +485,7 @@ solange der Nutzer noch nichts angetippt hat. Speichern geht immer, auch ohne Ma
 | Liste mit nur dir | Gruppe 5 entfällt (Kosten teilen für Namens-Personen geht später in V5, F12-6) |
 | Modul Angebote aus, Kill-Switch, ohne echte Region, Schalter aus, Ersparnis unter 0,50 € | `SavingsLine` entfällt ohne Lücke |
 | Pro (falls Kosten teilen Pro wird) | `ToggleRow` mit `ProBadge`; Einschalten läuft über `ProGate.run` zur Paywall, nach dem Kauf steht der Schalter an |
-| Ungespeicherte Eingabe und „Schließen“ | nur wenn ein Betrag getippt oder der Markt geändert wurde: Dialog „Änderungen verwerfen?“; sonst schließt V1 sofort, der Einkaufsmodus bleibt |
+| Ungespeicherte Eingabe und „Zurück“ | nur wenn ein Betrag getippt oder der Markt geändert wurde: Dialog „Änderungen verwerfen?“; sonst schließt V1 sofort, der Einkaufsmodus bleibt |
 
 **Texte.**
 
@@ -510,6 +516,11 @@ solange der Nutzer noch nichts angetippt hat. Speichern geht immer, auch ohne Ma
 | `hist_checkout_split_many` | Mit {a}, {b} und {n} weiteren. Danach legst du die Anteile fest. | With {a}, {b} and {n} others. You'll set the shares next. |
 | `hist_savings_sentence` | Ca. {amount} durch Angebote gespart, laut Händler | About {amount} saved through offers, according to the retailer |
 | `hist_checkout_save` | Einkauf speichern | Save trip |
+| `hist_b2_saving` | Wird gespeichert | Saving |
+| `hist_b2_checkout_what_happens` | Die abgehakten Artikel verschwinden von der Liste und stehen danach im Verlauf. | The checked items leave the list and go to your history. |
+| `hist_b2_checkout_what_happens_one` | Der abgehakte Artikel verschwindet von der Liste und steht danach im Verlauf. | The checked item leaves the list and goes to your history. |
+| `hist_b2_save_failed` | Noch nicht gespeichert. Der Einkauf steht im Verlauf und wird automatisch noch einmal gesendet. Bis dahin bleiben deine Artikel abgehakt. | Not saved yet. The trip is in your history and will be sent again automatically. Your items stay checked until then. |
+| `hist_checkout_resuming` | Ein früherer Einkauf dieser Liste ist noch nicht gespeichert. Speichern schließt ihn ab. | An earlier trip on this list isn't saved yet. Saving completes it. |
 | `hist_checkout_empty_title` | Noch nichts im Wagen. | Nothing in the cart yet. |
 | `hist_checkout_empty_body` | Hake ab, was du in den Wagen legst. Erst dann kommt ein Einkauf in deinen Verlauf. | Check off what goes into your cart. Only then does a trip go into your history. |
 | `hist_back_to_list` | Zurück zur Liste | Back to the list |
@@ -524,14 +535,15 @@ leerer Verlauf (Owner-Frage 5). Die Kapsel heißt „Einkauf speichern“, der H
 **Interaktion.**
 
 - „Einkauf speichern“ speichert sofort optimistisch über die atomare Abschluss-Funktion (`complete_shopping_trip`,
-  Abschnitt 7) und schließt V1 mit dem Push-Übergang rückwärts. Danach V3. Kein Warten auf das Netz, kein Spinner an der
-  Kapsel, außer der Aufruf wird synchron abgelehnt (Liste weg, schon abgeschlossen); dann bleibt V1 offen und zeigt den
-  passenden Zustand.
+  Abschnitt 7) und schließt V1 mit dem Push-Übergang rückwärts. Danach V3. Kein Warten auf das Netz. Online wartet V1
+  höchstens kurz (`checkoutRejectWait`) auf ein sofortiges „Nein“ (Liste weg, schon abgeschlossen, Server-Fehler); in
+  dieser Zeit zeigt die Kapsel `hist_b2_saving` mit Aktivitätsanzeige statt ausgegraut zu wirken. Bei einem „Nein“ bleibt
+  V1 offen und zeigt den passenden Zustand, offline schließt V1 sofort.
 - Chips: `AvoMotion.quick`, keine Haptik. „Anderer Markt …“ pusht V2; die Wahl kommt als gewählter Chip vorn in die
   Reihe zurück und setzt nur den Markt dieses Einkaufs, nicht den der Liste.
 - Betrag: Fokus öffnet den Ziffernblock mit Komma; Ziehen im Inhalt schließt die Tastatur (`keyboardDismissBehavior`
   `onDrag`). Beim Verlassen wird „42,8“ zu „42,80 €“.
-- Zurück-Wischen und `xmark` ohne Änderungen schließen sofort, `openCheckoutFlow` liefert `false`, der Einkaufsmodus
+- Zurück-Wischen und „Zurück“ ohne Änderungen schließen sofort, `openCheckoutFlow` liefert `false`, der Einkaufsmodus
   bleibt.
 
 **Barrierefreiheit.**
@@ -548,7 +560,7 @@ leerer Verlauf (Owner-Frage 5). Die Kapsel heißt „Einkauf speichern“, der H
 | Ersparnis | Circa 3,20 Euro durch Angebote gespart, laut Händler. | About 3 euros 20 saved through offers, according to the retailer. |
 | Kapsel | Einkauf speichern. Taste. | Save trip. Button. |
 
-Die Chips bilden eine Gruppe mit dem Namen „Wo warst du?“ (Auswahl eines Elements). Fokus-Reihenfolge: Schließen, Titel,
+Die Chips bilden eine Gruppe mit dem Namen „Wo warst du?“ (Auswahl eines Elements). Fokus-Reihenfolge: Zurück, Titel,
 Zusammenfassung, „Wo warst du?“ und Chips, Fußnote, Betrag, Fußnote, Kosten teilen, Ersparnis, Kapsel.
 
 Große Schrift: ab xxxL stapelt „Betrag“ den Titel über dem Feld (Feld volle Breite, linksbündig); Chips brechen um
@@ -765,7 +777,7 @@ immer, was die Reihe zeigt. Die Reihe wechselt nur beim Öffnen, nie unter dem F
 | `hist_weekday_1` … `hist_weekday_7` | montags, dienstags, mittwochs, donnerstags, freitags, samstags, sonntags | Mondays, Tuesdays, Wednesdays, Thursdays, Fridays, Saturdays, Sundays |
 | `hist_chart_first` | Ab dem zweiten Monat siehst du hier deinen Verlauf. | From your second month on, you'll see your history here. |
 | `hist_tip_amount` | Tipp: Gib beim Abschluss den Betrag ein, dann siehst du hier deine Ausgaben. | Tip: Enter the amount when you finish shopping to see your spending here. |
-| `hist_list_end` | Ältere Einkäufe gibt es nicht. | No older trips. |
+| `hist_list_end` | Das sind alle deine Einkäufe. | That's all of your trips. |
 | `hist_trip_sub` | {list} · {date} · {n, plural, =1{1 Artikel} other{# Artikel}} | {list} · {date} · {n, plural, =1{1 item} other{# items}} |
 | `hist_trip_by` | von {name} | by {name} |
 | `hist_trip_owes_you` | {name} schuldet dir {amount} | {name} owes you {amount} |
@@ -874,7 +886,7 @@ die Warteschlange mit `ShoppingHistoryService.deleteHistory`, das künftig bei e
      rechts Betrag 17/22 tabellarisch und dahinter Text-Knopf „Bezahlt“ (wenn du gezahlt hast) bzw. „Zurückgezahlt“
      (wenn du schuldest). Bezahlte Zeilen haben keinen Knopf.
    - Als letzte Zeile der Gruppe ein schreibgeschütztes `ValueRow` „Bezahlt von“ mit Wert „Du“, dem Namen oder „Ein
-     Mitglied“ und Unterzeile „42,80 € · gleich aufgeteilt“ (bzw. „individuell aufgeteilt“). Der Zahler ändert sich
+     Mitglied“ und Unterzeile „42,80 € · gleich aufgeteilt“ (bzw. „individuell aufgeteilt“; `hist_split_summary_equal` und `_custom`, Texte in der Tabelle unten). Der Zahler ändert sich
      nur in V7 („Ändern“).
    - Ohne Aufteilung statt der Gruppe eine Zeile `eurosign.circle` in `tint`, „Kosten teilen“ 17/22 in `tint`, Unterzeile
      „Mit Lena“ (bei Listen ohne Mitglieder „Mit Personen ohne Konto“); öffnet V7.
@@ -920,6 +932,7 @@ die Warteschlange mit `ShoppingHistoryService.deleteHistory`, das künftig bei e
 | `hist_readd_target` | Auf {list}. | To {list}. |
 | `hist_readd_some_open` | Auf {list}. {n, plural, =1{1 Artikel steht dort schon.} other{# Artikel stehen dort schon.}} | To {list}. {n, plural, =1{1 item is already there.} other{# items are already there.}} |
 | `hist_readd_all_open` | Alles steht schon auf {list}. | Everything is already on {list}. |
+| `hist_readd_failed` | Konnte nicht auf die Liste gesetzt werden. | Couldn't add to the list. |
 | `hist_readd_done` | {n, plural, =1{1 Artikel auf {list}} other{# Artikel auf {list}}} | {n, plural, =1{1 item added to {list}} other{# items added to {list}}} |
 | `hist_item_readd` | Auf die Liste | Add to list |
 | `hist_item_readd_other` | Auf andere Liste … | Add to another list … |
@@ -959,6 +972,8 @@ die Warteschlange mit `ShoppingHistoryService.deleteHistory`, das künftig bei e
   Zusammenführen in vorhandene offene Artikel (Anfrage A-V19). Der Screen bleibt stehen; die Artikelzeilen bekommen
   „Steht auf Wocheneinkauf“ (wächst ein), die Fußnote wechselt, Hinweis „9 Artikel auf Wocheneinkauf“ mit „Widerrufen“
   (`undoAddItems`). Beim Einkauf vom 4. Nov. mit 2 schon offenen Artikeln: „5 Artikel auf Wocheneinkauf“. Keine Haptik.
+  Scheitert das Hinzufügen, kommt fehlerhaptisch der Hinweis `hist_readd_failed` („Konnte nicht auf die Liste gesetzt
+  werden.“, ohne Aktion).
 - Pull-down am Chevron-Knopf: wählt die Ziel-Liste nur für diese Aktion; die Fußnote nennt sie sofort.
 - Artikelzeile nach rechts wischen: „Auf die Liste“ (`tint`, leichter Impuls an der Schwelle, volles Wischen löst aus).
   Langdruck: Kontextmenü „Auf die Liste“, „Auf andere Liste …“ (Untermenü mit den Listen).
@@ -1017,20 +1032,20 @@ Einkäufer kommt hierher; ein Deep Link eines anderen Mitglieds zeigt V5 mit dem
 
 **Aufbau.** `FullScreenEditor` von A (S2b, Anfrage A-V20):
 
-1. Toolbar: links `xmark` „Schließen“; Mitte Inline-Titel „Betrag“; rechts getönter Primär-Kreis 44 `check` „Betrag
+1. Toolbar: links `chevron.left` „Zurück“; Mitte Inline-Titel „Betrag“; rechts getönter Primär-Kreis 44 `check` „Betrag
    speichern“, deaktiviert, solange der Wert ungültig oder unverändert ist.
 2. Weiße Gruppe Radius 26, Innenabstand 16: Beschriftung „Gesamtbetrag“ 15/20 `secondaryLabel`, darunter `AmountField`
    groß (`numberXL`, linksbündig, höchstens 51 pt, Fokus beim Öffnen, Ziffernblock mit Komma). Fußnote unter der Gruppe:
    „Wocheneinkauf · ● Lidl · Sa., 7. Nov.“ (`StoreLabel` im Satz).
 3. Nur wenn es eine Aufteilung gibt: Satz 15/20 `label` mit `exclamationmark.circle` 15 in `secondaryLabel` davor: „Die
    Anteile werden neu berechnet. Wer schon bezahlt hat und einen neuen Anteil bekommt, gilt wieder als offen.“ Bei
-   individueller Aufteilung stattdessen: „Die Aufteilung ist individuell. Prüf die Anteile danach unter Kosten teilen.“
+   individueller Aufteilung stattdessen: „Die Aufteilung ist individuell. Prüfe die Anteile danach unter Kosten teilen.“
    (die Anteile bleiben, bis man sie in V7 anpasst; V5 zeigt dann „Noch 3,20 € zu verteilen“, siehe V7).
 4. Ist das Feld leer und gab es vorher einen Betrag: Satz 15/20 `secondaryLabel` „Ohne Betrag zählt dieser Einkauf
    nicht zu deinen Ausgaben.“ Speichern entfernt dann den Betrag.
 
 **Zustände.** Ungültig: Satz `hist_amount_invalid` unter dem Feld, Speichern aus. Ungewöhnlich hoch: `hist_amount_check`,
-blockiert nicht. Offline: Speichern geht in die Warteschlange. Ungespeichert und „Schließen“: Dialog „Änderungen
+blockiert nicht. Offline: Speichern geht in die Warteschlange. Ungespeichert und „Zurück“: Dialog „Änderungen
 verwerfen?“. Speichern scheitert später: Kopf in V5 zeigt den alten Betrag, Hinweis „Betrag nicht gespeichert“ mit
 „Erneut versuchen“, Fehler-Haptik.
 
@@ -1043,7 +1058,7 @@ verwerfen?“. Speichern scheitert später: Kopf in V5 zeigt den alten Betrag, H
 | `hist_amount_save` | Betrag speichern | Save amount |
 | `hist_trip_context` | {list} · {store} · {date} | {list} · {store} · {date} |
 | `hist_amount_split_note` | Die Anteile werden neu berechnet. Wer schon bezahlt hat und einen neuen Anteil bekommt, gilt wieder als offen. | The shares will be recalculated. Anyone who already paid and gets a new share counts as open again. |
-| `hist_amount_split_custom_note` | Die Aufteilung ist individuell. Prüf die Anteile danach unter Kosten teilen. | The split is custom. Check the shares under Split costs afterwards. |
+| `hist_amount_split_custom_note` | Die Aufteilung ist individuell. Prüfe die Anteile danach unter Kosten teilen. | The split is custom. Check the shares under Split costs afterwards. |
 | `hist_amount_clear_note` | Ohne Betrag zählt dieser Einkauf nicht zu deinen Ausgaben. | Without an amount, this trip isn't counted in your spending. |
 | `hist_amount_saved` | Betrag gespeichert | Amount saved |
 | `hist_amount_save_failed` | Betrag nicht gespeichert | Amount not saved |
@@ -1075,7 +1090,7 @@ Modul Kosten teilen (V13). Parameter `amount=` (Cent, aus V1) und `from=checkout
 
 **Aufbau.** `FullScreenEditor` von A:
 
-1. Toolbar: links `xmark` „Schließen“; Mitte Inline-Titel „Kosten teilen“; rechts getönter Primär-Kreis 44 `check`
+1. Toolbar: links `chevron.left` „Zurück“; Mitte Inline-Titel „Kosten teilen“; rechts getönter Primär-Kreis 44 `check`
    „Aufteilung speichern“, deaktiviert, bis alles gültig ist (der Grund steht immer sichtbar im Summen-Fuß).
 2. Weiße Gruppe Radius 26, Innenabstand 16: „Gesamtbetrag“ 15/20 `secondaryLabel`, darunter `AmountField` groß
    (`numberXL`, linksbündig). Fußnote: „Wocheneinkauf · ● Lidl · Sa., 7. Nov.“ Unter dem Feld, falls leer oder 0: Satz
@@ -1092,7 +1107,8 @@ Modul Kosten teilen (V13). Parameter `amount=` (Cent, aus V1) und `from=checkout
      „Individuell“: `AmountField` kompakt als Kapsel auf `fill` (wächst mit dem Inhalt, mindestens 88 pt breit, 44 hoch),
      Text in `label`.
 6. Letzte Zeile der Gruppe: `person.badge.plus` 20 in `tint`, „Person hinzufügen“ 17/22 in `tint`. Tippen macht daraus eine
-   neue Zeile mit Textfeld „Name“ (Fokus, Tastatur mit Großschreibung); Return übernimmt, leeres Return verwirft. Doppelter
+   neue Zeile mit Textfeld „Name“ (Fokus, Tastatur mit Großschreibung); Return oder der sichtbare Text-Knopf
+   „Hinzufügen“ (`hist_b2_split_add_confirm`, aus, solange das Feld leer ist) übernimmt, leeres Return verwirft. Doppelter
    Name: Satz 13/18 in `label` mit `exclamationmark.circle` in #D70015 unter dem Feld „Lena ist schon dabei.“ (Feld
    bleibt offen).
 7. Summen-Fuß 13/18 unter der Gruppe, in dieser Reihenfolge der Gründe:
@@ -1129,7 +1145,7 @@ Bezahlt-Status bleibt für jede Person, deren Anteil gleich bleibt.
 | Speichern | optimistisch, V7 schließt sofort; Hinweis „Aufteilung gespeichert“ mit „Widerrufen“ (stellt die vorige Aufteilung inklusive Bezahlt-Status wieder her). Keine Erfolgs-Haptik, keine Figur. Aus V1 kommend: kein eigener Hinweis, der Hinweis aus V3 nimmt beides zurück |
 | Speichern scheitert | Hinweis wird „Aufteilung nicht gespeichert“ mit „Erneut versuchen“, Fehler-Haptik; V5 zeigt den alten Stand |
 | Offline | Speichern in die Warteschlange, Mitteilungen beim Abgleich (nach Ablauf des Hinweises) |
-| Ungespeichert und „Schließen“ oder Zurück-Wischen | Zurück-Wischen gesperrt; „Schließen“ fragt „Änderungen verwerfen?“. Aus V1 kommend heißt Schließen ohne Speichern: Einkauf ist gespeichert, nicht geteilt |
+| Ungespeichert und „Zurück“ oder Zurück-Wischen | Zurück-Wischen gesperrt; „Zurück“ fragt „Änderungen verwerfen?“. Aus V1 kommend heißt Zurück ohne Speichern: Einkauf ist gespeichert, nicht geteilt |
 | Modul aus | Route zeigt zuerst den Dialog V13 |
 | Pro (falls) | V7 öffnet erst nach dem Kauf; Auslöser ist die Zeile oder der Schalter, der `ProGate.run` aufruft |
 
@@ -1149,6 +1165,7 @@ Bezahlt-Status bleibt für jede Person, deren Anteil gleich bleibt.
 | `hist_split_has_paid` | hat bezahlt | paid |
 | `hist_split_add_person` | Person hinzufügen | Add person |
 | `hist_split_name_placeholder` | Name | Name |
+| `hist_b2_split_add_confirm` | Hinzufügen | Add |
 | `hist_split_name_taken` | {name} ist schon dabei. | {name} is already included. |
 | `hist_split_remove` | Entfernen | Remove |
 | `hist_split_need_amount` | Gib den Betrag ein. | Enter the total. |
@@ -1190,7 +1207,7 @@ Bezahlt-Status bleibt für jede Person, deren Anteil gleich bleibt.
 | Speichern deaktiviert | Aufteilung speichern, gedimmt. Noch 3,20 Euro zu verteilen. | Save split, dimmed. 3 euros 20 left to assign. |
 
 Der Auswahl-Kreis ist ein Schalter mit Zustand („teilt mit“ / „teilt nicht mit“), kein Häkchen „erledigt“. Fokus nach dem
-Hinzufügen einer Person: auf der neuen Zeile. Fokus-Reihenfolge: Schließen, Titel, Speichern, Gesamtbetrag, Fußnote,
+Hinzufügen einer Person: auf der neuen Zeile. Fokus-Reihenfolge: Zurück, Titel, Speichern, Gesamtbetrag, Fußnote,
 Bezahlt von, Segment, „Wer teilt?“, Teilnehmer, Person hinzufügen, Summen-Fuß.
 
 Große Schrift: ab xxL wird das Segment ein Pull-down „Aufteilen: Gleich“ (A-Baustein). Ab AX1 stapeln die Zeilen:
@@ -1487,7 +1504,7 @@ Monatswerte rollen, kein Rückgängig. Fehler: Zeile kommt zurück, Hinweis „L
 versuchen“, Fehler-Haptik (behebt Bug 5). Offline: Löschen wartet in der Warteschlange, die Zeile bleibt bis dahin
 gedimmt mit Sync-Zeichen.
 
-**„Änderungen verwerfen?“** in V1, V6 und V7 bei „Schließen“ mit Änderungen: Alert mit `common_discard_changes_title`,
+**„Änderungen verwerfen?“** in V1, V6 und V7 bei „Zurück“ mit Änderungen: Alert mit `common_discard_changes_title`,
 Knöpfe `common_discard` (rot) und `common_keep_editing` (fett, Standard). Kein Aktionsblatt von unten.
 
 **„Kosten teilen ist ausgeschaltet“** vor `/splits` und `/history/:tripId/split`: `showModuleOffAlert(context,
@@ -1508,7 +1525,7 @@ verschwinden (3.14).
 | Schlüssel | Deutsch | English |
 |---|---|---|
 | `hist_location_title` | Markt per Standort erkennen? | Find your store by location? |
-| `hist_location_body` | {app} fragt beim Abschluss einmal deinen Standort ab und sucht Märkte in der Nähe über OpenStreetMap. Ausschalten kannst du das in den Einstellungen. | {app} checks your location once when you finish shopping and looks up nearby stores on OpenStreetMap. You can turn this off in Settings. |
+| `hist_location_body` | {app} fragt beim Abschluss einmal deinen Standort ab, um Märkte in deiner Nähe zu finden (über OpenStreetMap). Das kannst du in den Einstellungen ausschalten. | {app} checks your location once when you finish shopping to find stores nearby (through OpenStreetMap). You can turn this off in Settings. |
 | `hist_location_continue` | Weiter | Continue |
 
 Knöpfe „Nicht jetzt“ (`common_not_now`) und „Weiter“ (Standard). Nach „Weiter“ kommt die Systemabfrage; nach einer
@@ -1621,7 +1638,7 @@ Nummern mit Präfix A-V, damit sie nicht mit den Anfragen aus `kalorien.md` (A-R
 | A-V17 | Wischaktionen auf Zeilen (links und rechts, Schwelle mit leichtem Impuls, volles Wischen löst aus, als VoiceOver-Aktionen) und Kontextmenü per Langdruck (S2b-Menüs) als gemeinsamer Baustein | V4, V5, V7, V8 |
 | A-V18 | `Avatar` 20, 28 und 40 mit Initiale auf `tintSoft` oder Foto (S2b) | V5, V7, V8 |
 | A-V19 | `ItemRepository.addItems(..., skipOpenDuplicates: true)`: Artikel, die schon offen auf der Ziel-Liste stehen, werden übersprungen statt zusammengeführt; Ergebnis nennt die übersprungenen | „Alle wieder auf die Liste“ (V5) |
-| A-V20 | `FullScreenEditor` (S2b): gesperrtes Zurück-Wischen und Rückfrage beim Schließen, solange `isDirty`; untere Kapsel, die über der Tastatur mitläuft | V1, V6, V7 |
+| A-V20 | `FullScreenEditor` (S2b): gesperrtes Zurück-Wischen und Rückfrage bei „Zurück“, solange `isDirty`; untere Kapsel, die über der Tastatur mitläuft | V1, V6, V7 |
 | A-V21 | E-06: großer Titel für Verlauf und Offene Beträge, auch wenn sie dritte Ebene sind | V4, V8 |
 | A-V22 | `LocalStore` und `WriteQueue` mit Bereich `history` und Aufgaben mit „frühestens ab“ (für Mitteilungen nach dem Rückgängig-Fenster), die beim Widerrufen gestrichen werden | 3.1 |
 
@@ -1742,7 +1759,7 @@ hell und dunkel; dazu je einmal erhöhter Kontrast, Reduce Motion, Transparenz r
 - [ ] Menü „Mehr“ ohne graue Einträge: nicht Erlaubtes fehlt.
 
 **V6 Betrag und V7 Kosten teilen**
-- [ ] Vollbild mit `xmark` und getöntem Häkchen; Häkchen gedimmt, solange ungültig, Grund im Fuß sichtbar.
+- [ ] Vollbild von rechts mit „Zurück“ und getöntem Häkchen; Häkchen gedimmt, solange ungültig, Grund im Fuß sichtbar.
 - [ ] V7: Segment „Gleich | Individuell“ (ab xxL Pull-down), Auswahl-Kreise statt Abhak-Kreise, Anteile auf den Cent,
       Restcent-Satz, „Noch 3,20 € zu verteilen“ mit Symbol plus Text.
 - [ ] Hinweis „Der Anteil von Lena ändert sich …“ vor dem Speichern sichtbar.

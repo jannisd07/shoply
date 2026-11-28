@@ -80,7 +80,7 @@ aus Abschnitt 2.3 und dieselbe Rechnung aus `offer_savings.dart`.
 |---|---|---|---|---|
 | Wurzel | `buildOffersRoot` | A hängt `/offers` als Push in den Listen-Branch | `GlassIconButton` `chevronBack` „Zurück“ | sichtbar |
 | K (Kind) | `offersChildRoutes`, Pfade relativ (`'list/:listId'`) | im Listen-Branch | `chevronBack` | sichtbar |
-| V (Vollbild) | `offersRootRoutes`, Pfade absolut (`'/offers/offer/:offerId'`, `'/stores/pick'`) | Root-Navigator über der Tab-Leiste, über dem Tab, aus dem man kommt | `chevronBack` (Detail) oder `xmark` „Schließen“ (Auswahl, Bearbeiten) | nicht sichtbar |
+| V (Vollbild) | `offersRootRoutes`, Pfade absolut (`'/offers/offer/:offerId'`, `'/stores/pick'`) | Root-Navigator über der Tab-Leiste, über dem Tab, aus dem man kommt; von rechts geschoben, bei „Bewegung reduzieren“ überblendet | `chevronBack` „Zurück“ (auch Auswahl und Bearbeiten: von rechts geschoben, kein Cover; Audit-Fix O2) | nicht sichtbar |
 | E (Einstellung) | `offersSettingsRoutes`, relativ zu `/settings` (`'offers'`, `'offers/region'`, `'offers/markets'`) | Profil-Tab | `chevronBack` | sichtbar |
 
 **Warum Angebot, Markt wählen, Region aus der Liste und Rezept-Angebote V-Routen sind:** Sie öffnen aus drei Tabs
@@ -358,7 +358,7 @@ nicht wieder; der Zustand liegt im Konto (Regel 15, Lücke L6).
 | Sektion klappt zusammen (Modul aus in S12, ausgeblendete Liste) | `AvoMotion.standard` | sofort, Überblendung |
 | Segment und Chips | `AvoMotion.quick`, Inhalt per Überblendung | Überblendung |
 | Umsortieren (S13) | Zeile folgt dem Finger 1:1, Nachbarn mit `AvoMotion.standard`, Loslassen mit Geschwindigkeit an `AvoMotion.move` | nur über Aktionen „Nach oben“/„Nach unten“, Überblendung |
-| Wischen auf Zeilen (S7, S10) | 1:1 mit dem Finger, Gummiband, Entscheidung nach Richtung der Geschwindigkeit | Aktion über Kontextmenü |
+| Wischen auf Zeilen (S7, S10) | 1:1 mit dem Finger, Gummiband, Entscheidung nach Richtung der Geschwindigkeit | bleibt (Wischen ist keine Bewegung der Seite); das Kontextmenü bietet dieselben Aktionen |
 
 Keine Endlos-Animation, kein Schimmer, kein Pulsieren.
 
@@ -382,14 +382,14 @@ Kein Erfolg-Haptik in diesem Bereich (Geld ist kein Erfolgsmoment, E-14).
   solange der Hinweis steht.
 - Rückgängig statt Rückfrage überall in diesem Bereich. Es gibt hier keinen Bestätigungsdialog außer „Änderungen
   verwerfen?“ (S16).
-- Alle Hinweise des Bereichs:
+- Alle Hinweise des Bereichs (Wortlaut: `offers.dart` ist maßgeblich, seit F3; „Auf die Liste“ zeigt den Hinweis sofort, auch wenn der Artikel schon auf der Liste stand, und „Widerrufen“ stellt den Zustand davor wieder her):
 
 | Auslöser | Schlüssel | Deutsch | English |
 |---|---|---|---|
 | Markt gewählt | `offer_toast_store_set` | Markt: {store} | Store: {store} |
-| Kein fester Markt | `offer_toast_store_none` | Kein fester Markt | No fixed store |
-| Preis übernommen | `offer_toast_price_taken` | Preis für {item} übernommen | Price added to {item} |
-| Preis entfernt | `offer_toast_price_removed` | Preis für {item} entfernt | Price removed from {item} |
+| Kein Markt | `offer_toast_store_none` | Kein Markt festgelegt | No store set |
+| Preis übernommen | `offer_toast_price_taken` | Preis bei {item} eingetragen | Price added to {item} |
+| Preis entfernt | `offer_toast_price_removed` | Preis bei {item} entfernt | Price removed from {item} |
 | Preis nicht gespeichert (Aktion `common_try_again`) | `offer_toast_price_failed` | Preis nicht gespeichert | Price not saved |
 | Angebot an vorhandenen Artikel gehängt | `offer_toast_attached` | Angebot an {item} angehängt | Offer added to {item} |
 | … auf einer anderen Liste | `offer_toast_attached_list` | Angebot an {item} auf {list} angehängt | Offer added to {item} on {list} |
@@ -398,11 +398,11 @@ Kein Erfolg-Haptik in diesem Bereich (Geld ist kein Erfolgsmoment, E-14).
 | Hinzufügen gescheitert (Aktion `common_try_again`) | `offer_toast_add_failed` | Nicht hinzugefügt | Not added |
 | Angebot für einen Artikel ausgeblendet | `offer_toast_offer_hidden` | Angebot für {item} ausgeblendet | Offer hidden for {item} |
 | Angebote für eine Liste ausgeblendet | `offer_toast_list_hidden` | Angebote für {list} ausgeblendet | Offers hidden for {list} |
-| Ersparnis-Zeile diese Woche ausgeblendet | `offer_toast_summary_week` | Ersparnis-Zeile für diese Woche ausgeblendet | Savings line hidden for this week |
-| Ersparnis-Zeile ausgeschaltet | `offer_toast_summary_off` | Ersparnis-Zeile ausgeschaltet | Savings line turned off |
+| Ersparnis-Zeile diese Woche ausgeblendet | `offer_toast_summary_week` | Ersparnis für diese Woche ausgeblendet | Savings hidden for this week |
+| Ersparnis-Zeile ausgeschaltet | `offer_toast_summary_off` | Ersparnis wird nicht mehr angezeigt | Savings no longer shown |
 | „Nicht interessiert“ | `offer_toast_not_interested` | Ausgeblendet bis {date} | Hidden until {date} |
-| Region gespeichert | `offer_toast_region_set` | Region: {postcode} {city} | Area: {postcode} {city} |
-| Region entfernt | `offer_toast_region_removed` | Region entfernt | Area removed |
+| Postleitzahl gespeichert | `offer_toast_region_set` | Postleitzahl: {postcode} {city} | Postcode: {postcode} {city} |
+| Postleitzahl entfernt | `offer_toast_region_removed` | Postleitzahl entfernt | Postcode removed |
 | Lieblingsmarkt entfernt | `offer_toast_favorite_removed` | {store} entfernt | {store} removed |
 
 ### 3.8 Kontrast (WCAG 2.1 AA, berechnet aus den D2-Werten)
@@ -558,7 +558,7 @@ Wert aus `storeForListProvider`; Tippen öffnet S2 direkt.
 2. Märkte aus dem Verlauf dieser Liste, die keine Lieblingsmärkte sind (höchstens 3).
 3. Ohne beides: die häufigsten Ketten des Verzeichnisses (Lidl, Aldi Süd bzw. Aldi Nord nach PLZ, REWE, Edeka,
    Kaufland, Netto).
-4. Trenner, „Anderer Markt …“ (`storefront`, öffnet S2), „Kein fester Markt“.
+4. Trenner, „Anderer Markt …“ (`storefront`, öffnet S2), „Kein Markt“.
 
 Auswahl wirkt sofort: Chip-Text blendet über, A sortiert die Gänge um, die Angebote der neuen Kette werden einmal für
 diese Liste abgeglichen (eine Nutzer-Aktion, kein Hintergrund-Abgleich), Rückgängig-Hinweis `offer_toast_store_set`.
@@ -566,18 +566,20 @@ Keine Haptik.
 
 **Rückfrage-Menü** (gleiches Menü, wenn der Chip ein Vorschlag ist): Titelzeile „Ist das deine Lidl-Liste?“ (13/18
 `secondaryLabel`, kein Knopf), „Ja, Lidl“ (Häkchen; setzt `source = user`, Strichrand verschwindet mit
-`AvoMotion.quick`), „Anderer Markt …“, „Nicht fragen“ (dauerhaft für diese Liste und diesen Markt; ein anderer Markt
+`AvoMotion.quick`), „Anderer Markt …“, „Nicht mehr nachfragen“ (dauerhaft für diese Liste und diesen Markt; ein anderer Markt
 darf später vorgeschlagen werden; Chip wird „Markt wählen“).
+
+Wortlaut: `offers.dart` ist maßgeblich (seit F3); die Tabelle zeigt den Stand dazu.
 
 | Schlüssel | Deutsch | English |
 |---|---|---|
 | `offer_store_choose` | Markt wählen | Choose store |
 | `offer_store_from_name_tip` | Markt aus dem Namen erkannt. Tippen zum Ändern. | Store recognised from the list name. Tap to change. |
 | `offer_store_other` | Anderer Markt … | Other store… |
-| `offer_store_none` | Kein fester Markt | No fixed store |
+| `offer_store_none` | Kein Markt | No store |
 | `offer_store_confirm_title` | Ist das deine {store}-Liste? | Is this your {store} list? |
 | `offer_store_confirm_yes` | Ja, {store} | Yes, {store} |
-| `offer_store_dont_ask` | Nicht fragen | Don't ask again |
+| `offer_store_dont_ask` | Nicht mehr nachfragen | Don't ask again |
 | `offer_toast_store_failed` | Markt nicht gespeichert | Store not saved |
 | `offer_store_chip_a11y` | Markt: {store}, ändern | Store: {store}, change |
 | `offer_store_chip_suggested_a11y` | Vorschlag: {store}. Bestätigen oder ändern | Suggested store: {store}. Confirm or change |
@@ -606,7 +608,7 @@ Rückgängig-Hinweis.
 
 **Aufbau.**
 
-1. `GlassToolbar`: links `GlassIconButton` `xmark` „Schließen“, Inline-Titel „Markt“, rechts nichts (Tippen wählt).
+1. `GlassToolbar`: links `GlassIconButton` `chevronBack` „Zurück“, Inline-Titel „Markt“, rechts nichts (Tippen wählt).
 2. `AvoSearchField` „Markt suchen“, 16 vom Rand.
 3. `SectionCaps` „Deine Märkte“ + `InsetSection`: Lieblingsmärkte und schon genutzte Märkte; Zeile 52: `StoreMark` 28,
    Name 17/22; der aktuelle Markt mit Häkchen 17 pt in `tint` am Zeilenanfang. Fehlt die Sektion, steht nichts da.
@@ -614,7 +616,7 @@ Rückgängig-Hinweis.
    Zeile 60: `StoreMark` 28, Name, Unterzeile „Kaiser-Joseph-Straße · 120 m“. Blendet ein, sobald die Abfrage fertig
    ist, und schiebt nur „Alle Märkte“ nach unten (unterhalb der Leseposition).
 5. `SectionCaps` „Alle Märkte“ + Gruppe: Ketten-Verzeichnis alphabetisch.
-6. Gruppe mit einer Zeile „Kein fester Markt“.
+6. Gruppe mit einer Zeile „Kein Markt“.
 
 **Suche.** Filtert alle Sektionen sofort lokal (Aliase und Tippfehler: „lidel“ findet Lidl). Ohne Treffer: Text 17/22
 „Kein Markt mit „Bio Kaiser“ gefunden.“ und Text-Knopf „„Bio Kaiser“ als eigenen Markt verwenden“. Ein eigener Markt
@@ -733,16 +735,16 @@ Händlerbild, rohe Fehler-Snackbar, Datum fest deutsch).
 3. 16 darunter, linksbündig: `OfferPriceTag` L „0,99 €“.
 4. 24 darunter `InsetSection` mit `ValueRow`s (fehlende Daten: Zeile entfällt):
    „laut Händler statt“ · „1,19 €“; „Grundpreis“ · „0,99 €/l“; „Gültig“ · „bis Sa., 14. Nov.“ bzw. „abgelaufen“;
-   „Markt“ · `StoreLabel` Lidl; „Region“ · „79098 Freiburg“.
+   „Markt“ · `StoreLabel` Lidl; „Gilt für“ · „79098 Freiburg“.
 5. Nur bei unsicherem Treffer: eigene Gruppe mit einer Zeile, `questionmark.circle` 22 `secondaryLabel`, Text 16/21
-   `label`: „Ähnliches Produkt. Prüf vor dem Kauf, ob es zu „Milch“ passt.“
-6. Nur bei `mode=take`: Text-Knopf „Nicht dieses Angebot“ (17/22 `tint`, 44 hoch, zentriert).
+   `label`: „Ähnliches Produkt. Prüfe vor dem Kauf, ob es zu „Milch“ passt.“
+6. Nur bei `mode=take`: Text-Knopf „Dieses Angebot ausblenden“ (17/22 `tint`, 44 hoch, zentriert).
 7. Nur wenn es welche gibt: `SectionCaps` „Weitere Angebote bei Lidl“ + Gruppe mit höchstens 3 `OfferRow` (voll,
    gleicher Markt, passend zum selben Artikel). Tippen tauscht das Angebot dieses Screens (Inhalt blendet über, der
    Titel bleibt; VoiceOver sagt „Angebot gewechselt: {produkt}“).
 8. `OffersSourceFootnote`.
-9. Unten schwebend die Hauptaktion (2.1): `AppButton.primary` „Preis übernehmen“ (`mode=take`) bzw. „Auf die Liste“
-   (`mode=add`). Ist der Preis dieses Angebots schon übernommen: `AppButton.secondary` „Übernommenen Preis entfernen“.
+9. Unten schwebend die Hauptaktion (2.1): `AppButton.primary` „Preis bei {Artikel} eintragen“ (`mode=take`) bzw. „Auf die Liste“
+   (`mode=add`). Ist der Preis dieses Angebots schon übernommen: `AppButton.secondary` „Preis wieder entfernen“.
    Abgelaufen: deaktiviert mit „Angebot abgelaufen“. Ab AX3 steht die Hauptaktion am Ende des Inhalts statt schwebend
    (sonst verdeckt sie den halben Bildschirm).
 
@@ -757,10 +759,12 @@ Händlerbild, rohe Fehler-Snackbar, Datum fest deutsch).
 | Offline | geht in die Warteschlange, Sync-Zeichen am Artikel |
 | „Auf die Liste“ mit `list=` | setzt direkt auf diese Liste (Anhängen statt Duplikat, K12-04), Hinweis `offer_toast_added_list` bzw. `offer_toast_attached_list` |
 | „Auf die Liste“ ohne `list=` | öffnet das Menü „Auf welche Liste?“ (S10) aus dem Knopf |
-| „Nicht dieses Angebot“ | blendet dieses Angebot für diesen Artikel bis zum Ablauf aus, schließt, Hinweis `offer_toast_offer_hidden` |
+| „Dieses Angebot ausblenden“ | blendet dieses Angebot für diesen Artikel bis zum Ablauf aus, schließt, Hinweis `offer_toast_offer_hidden` |
 | Angebot läuft während des Lesens ab | „Gültig“ zeigt „abgelaufen“, Hauptaktion deaktiviert |
 | Modul aus oder Kill-Switch während der Screen offen ist | schließt still beim nächsten Wechsel des Flags |
 | Pro | nie |
+
+Wortlaut: `offers.dart` ist maßgeblich (seit F3); die Tabelle zeigt den Stand dazu.
 
 | Schlüssel | Deutsch | English |
 |---|---|---|
@@ -770,13 +774,13 @@ Händlerbild, rohe Fehler-Snackbar, Datum fest deutsch).
 | `offer_detail_valid` | Gültig | Valid |
 | `offer_detail_expired` | abgelaufen | ended |
 | `offer_detail_store` | Markt | Store |
-| `offer_detail_area` | Region | Area |
-| `offer_detail_similar` | Ähnliches Produkt. Prüf vor dem Kauf, ob es zu „{item}“ passt. | Similar product. Check that it suits “{item}” before you buy it. |
-| `offer_detail_not_this` | Nicht dieses Angebot | Not this offer |
+| `offer_detail_area` | Gilt für | Applies to |
+| `offer_detail_similar` | Ähnliches Produkt. Prüfe vor dem Kauf, ob es zu „{item}“ passt. | Similar product. Check that it suits “{item}” before you buy it. |
+| `offer_detail_not_this` | Dieses Angebot ausblenden | Hide this offer |
 | `offer_detail_more_at` | Weitere Angebote bei {store} | More offers at {store} |
-| `offer_detail_take_price` | Preis übernehmen | Use this price |
+| `offer_detail_take_price` | Preis bei {item} eintragen | Add price to {item} |
 | `offer_detail_add_to_list` | Auf die Liste | Add to list |
-| `offer_detail_remove_price` | Übernommenen Preis entfernen | Remove this price |
+| `offer_detail_remove_price` | Preis wieder entfernen | Remove this price |
 | `offer_detail_expired_action` | Angebot abgelaufen | Offer has ended |
 | `offer_detail_gone` | Dieses Angebot ist nicht mehr gespeichert. | This offer is no longer saved. |
 | `offer_detail_swapped_a11y` | Angebot gewechselt: {product} | Offer changed: {product} |
@@ -1073,19 +1077,22 @@ Lieblingsmärkte (L4), Listen (A, `listsNotifierProvider`, „Liste von heute“
 
 ---
 
-### S11 Region `/settings/offers/region` und `/stores/region` (bei Kill-Switch „Standort“)
+### S11 Postleitzahl (früher „Region“) `/settings/offers/region` und `/stores/region` (bei Kill-Switch „Standort“)
 
 **Zweck.** Für welche Region sollen Angebote gelten? Ersetzt `zip_code_sheet.dart`, `showManualZipDialog` und das
 Konzept-Sheet „Region für Angebote“ samt zweitem Sheet für die Standort-Erklärung. Die PLZ wandert aus „Persönliche
 Daten“ hierher; die Ersatz-PLZ 10115 gibt es nicht mehr.
 
-**Route.** E im Profil-Tab aus S12; V `/stores/region` aus S7-Hinweis, S6, S9, S10 und Avo. Ein Widget, zwei Köpfe:
+**Route.** E im Profil-Tab aus S12; V `/stores/region` aus S7-Hinweis, S6, S9, S10 und Avo. Ein Widget, zwei Köpfe.
+Beide werden von rechts hereingeschoben (V mit Überblendung bei „Bewegung reduzieren“), darum haben beide den
+Zurück-Chevron; ein `xmark` gehört nur zu einem Cover von unten (CLAUDE.md: Vollbild per `context.push` mit
+Zurück-Knopf; Audit-Fix O2, 27.11.2026):
 
 | | E | V |
 |---|---|---|
-| links | `chevronBack` „Zurück“ | `xmark` „Schließen“ |
+| links | `chevronBack` „Zurück“ | `chevronBack` „Zurück“ (ohne Tab-Leiste) |
 | rechts | getönte Text-Kapsel „Fertig“ (44, D2-Artikel), aktiv bei gültiger, geänderter Region | gleich |
-| Titel | Inline „Region“, bei Kill-Switch „Standort“ | gleich |
+| Titel | Inline „Postleitzahl“, bei Kill-Switch „Standort“ | gleich |
 
 **Aufbau.**
 
@@ -1097,7 +1104,7 @@ Daten“ hierher; die Ersatz-PLZ 10115 gibt es nicht mehr.
 3. Gruppe 2: `TextFieldRow` (A) „Postleitzahl“, Platzhalter „z. B. 79098“. In der Zeile unter dem Feld der Ort als
    `hintText` „79098 · Freiburg im Breisgau“ (lokal aus der PLZ-Tabelle, ohne Tabelle „PLZ 79098“) bzw. der Fehler
    als `errorText` in `destructive` (VoiceOver „Fehler: …“).
-4. Nur wenn eine Region gesetzt ist: `DestructiveRow` „Region entfernen“ in eigener Gruppe; ohne Rückfrage, mit
+4. Nur wenn eine Postleitzahl gesetzt ist: `DestructiveRow` „Postleitzahl entfernen“ in eigener Gruppe; ohne Rückfrage, mit
    Rückgängig-Hinweis, der Screen bleibt offen und das Feld wird leer.
 
 **Zustände.**
@@ -1108,16 +1115,18 @@ Daten“ hierher; die Ersatz-PLZ 10115 gibt es nicht mehr.
 | Standort abgelehnt | Zeile 1 wird `StatusRow(kind: permission)` mit Aktion (öffnet die iOS-Einstellungen); Feld bleibt nutzbar | `offer_location_off` | Standort ist aus. In Einstellungen erlauben | Location is off. Allow it in Settings |
 | Standort nicht ermittelbar | `StatusRow(kind: sectionError)` | `offer_location_unavailable` | Standort gerade nicht verfügbar. Gib deine Postleitzahl ein. | Location isn't available right now. Enter your postcode. |
 | Standort im Ausland | Text unter Zeile 1 | `offer_location_abroad` | Angebote gibt es nur für Deutschland. | Offers are only available in Germany. |
-| Weniger als 5 Ziffern beim Verlassen des Felds | Fehlerzeile, „Fertig“ aus | `offer_postcode_digits` | Bitte 5 Ziffern eingeben. | Enter 5 digits. |
+| Weniger als 5 Ziffern beim Verlassen des Felds | Fehlerzeile, „Fertig“ aus (während des Tippens steht `offer_postcode_hint` „Gib 5 Ziffern ein.“ / „Enter 5 digits.“) | `offer_postcode_digits` | Gib alle 5 Ziffern ein. | Enter all 5 digits. |
 | Unbekannte PLZ | Fehlerzeile, „Fertig“ aus | `offer_postcode_unknown` | Diese Postleitzahl kennen wir nicht. | We don't know this postcode. |
 | Offline | Speichern lokal, gilt sofort | | | |
-| Schließen mit ungesicherter Änderung | Dialog „Änderungen verwerfen?“ (S16) | | | |
+| Zurück mit ungesicherter Änderung (Chevron oder vom Rand gewischt) | Dialog „Änderungen verwerfen?“ (S16); beim Wischen gibt die Seite mit Gummiband nach, federt zurück und fragt dann | | | |
 | Kill-Switch | Titel „Standort“, eigener Satz, Ausland-Text ohne „Angebote“ | `offer_location_abroad_stores` | Avo kennt bisher nur Märkte in Deutschland. | Avo only knows stores in Germany so far. |
 | Modul aus | öffnet normal (die Region bleibt für später gespeichert) | | | |
 
+Wortlaut: `offers.dart` ist maßgeblich (seit F3); die Tabelle zeigt den Stand dazu.
+
 | Schlüssel | Deutsch | English |
 |---|---|---|
-| `offer_region_title` | Region | Area |
+| `offer_region_title` | Postleitzahl | Postcode |
 | `offer_region_title_stores` | Standort | Location |
 | `offer_region_intro` | Angebote gelten für eine Region, nicht für einen einzelnen Markt. Wir speichern deine Postleitzahl und schicken sie nur an die Angebotsquelle. | Offers apply to an area, not to a single store. We store your postcode and only send it to the offer source. |
 | `offer_region_intro_stores` | Mit deinem Standort kann Avo Märkte in deiner Nähe vorschlagen. | With your location, Avo can suggest stores near you. |
@@ -1128,11 +1137,11 @@ Daten“ hierher; die Ersatz-PLZ 10115 gibt es nicht mehr.
 | `offer_postcode_placeholder` | z. B. {example} | e.g. {example} |
 | `offer_postcode_place` | {postcode} · {city} | {postcode} · {city} |
 | `offer_postcode_place_fallback` | PLZ {postcode} | Postcode {postcode} |
-| `offer_region_remove` | Region entfernen | Remove area |
+| `offer_region_remove` | Postleitzahl entfernen | Remove postcode |
 | `done` (Bestand) | Fertig | Done |
 
 **Barrierefreiheit.** Feld mit Label „Postleitzahl“ und Wert; Fehler werden angesagt und hängen am Feld („Postleitzahl,
-7909, Bitte 5 Ziffern eingeben.“); Ortszeile als Wert-Hinweis des Felds. „Fertig“ deaktiviert liest „gedimmt“. AX:
+7909, Gib alle 5 Ziffern ein.“); Ortszeile als Wert-Hinweis des Felds. „Fertig“ deaktiviert liest „gedimmt“. AX:
 Beschriftung über dem Feld, Ziffernfeld wächst mit der Schrift (keine feste Höhe).
 
 **Daten.** `regionProvider` (neu, ersetzt `userZipCodeProvider`/`effectiveZipProvider`, L5),
@@ -1223,17 +1232,17 @@ Erkennung, ausgeblendete Listen (alle in `offerPrefsProvider`, L4; heute `hidden
 
 ---
 
-### S13 Lieblingsmärkte `/settings/offers/markets` (Kern)
+### S13 Meine Märkte `/settings/offers/markets` (Kern; in der Spec früher „Lieblingsmärkte“)
 
 **Zweck.** Bei welchen Märkten kaufe ich ein, und in welcher Reihenfolge? Die Reihenfolge ist der Vorrang bei Listen
 ohne Markt (K12-03) und die Reihenfolge im Markt-Menü.
 
-**Route.** E im Profil-Tab aus S12. Kopf `chevronBack`, Inline-Titel „Lieblingsmärkte“ (dritte Ebene).
+**Route.** E im Profil-Tab aus S12. Kopf `chevronBack`, Inline-Titel „Meine Märkte“ (dritte Ebene).
 
 **Aufbau.**
 
-1. `SectionCaps` „Deine Märkte“ + Gruppe: Zeile 52 mit Auswahl-Kreis (gewählt, `tint`), `StoreMark` 28, Name, rechts
-   Zieh-Griff (`line.3.horizontal`, 22 in 44). Fußnote `offer_favorites_note`.
+1. `SectionCaps` „Ausgewählt“ + Gruppe: Zeile 52 mit Auswahl-Kreis (gewählt, `tint`), `StoreMark` 28, Name, rechts
+   Zieh-Griff (`line.3.horizontal`, 22 in 44). Fußnote `offer_favorites_note_stores`, dazu der Sortier-Satz `offer_favorites_note_sort`.
 2. Ab 12 Ketten: `AvoSearchField` „Markt suchen“ über „Weitere Märkte“.
 3. `SectionCaps` „Weitere Märkte“ + Gruppe: Ketten-Verzeichnis alphabetisch, Auswahl-Kreis leer (`uncheckedRing`).
 
@@ -1242,17 +1251,17 @@ ohne Markt (K12-03) und die Reihenfolge im Markt-Menü.
 `offer_toast_favorite_removed`. Umsortieren über den Zieh-Griff von A's `ReorderableInsetSection` (Halten hebt die Zeile,
 Nachbarn machen Platz, Einrasten mit `selection`-Haptik); „Nach oben“ / „Nach unten“ sind VoiceOver-Aktionen des Griffs.
 
-**Zustände.** Keine gewählt: Satz 17/22 „Noch keine Lieblingsmärkte.“ an Stelle der Gruppe, Fußnote bleibt. Offline:
+**Zustände.** Keine gewählt: Satz 17/22 „Noch keine Märkte ausgewählt.“ an Stelle der Gruppe, Fußnote bleibt. Offline:
 gilt sofort lokal. Kill-Switch: Fußnote `offer_favorites_note_stores`. Reduce Motion: Überblenden statt Wandern.
 
 | Schlüssel | Deutsch | English |
 |---|---|---|
-| `offer_favorites_title` | Lieblingsmärkte | Favourite stores |
-| `offer_favorites_yours` | Deine Märkte | Your stores |
+| `offer_favorites_title` | Meine Märkte | My stores |
+| `offer_favorites_yours` | Ausgewählt | Selected |
 | `offer_favorites_more` | Weitere Märkte | More stores |
-| `offer_favorites_note` | Listen ohne festen Markt zeigen Angebote dieser Märkte, in dieser Reihenfolge. | Lists without a fixed store show offers from these stores, in this order. |
 | `offer_favorites_note_stores` | Diese Märkte stehen oben, wenn du für eine Liste einen Markt wählst. | These stores come first when you choose a store for a list. |
-| `offer_favorites_empty` | Noch keine Lieblingsmärkte. | No favourite stores yet. |
+| `offer_favorites_note_sort` | Zum Sortieren halte das Symbol rechts gedrückt und verschiebe die Zeile. | To change the order, hold the handle on the right and drag the row. |
+| `offer_favorites_empty` | Noch keine Märkte ausgewählt. | No stores selected yet. |
 
 **Barrierefreiheit.** Der Auswahl-Kreis (`SelectCircle`) ist ein Schalter mit dem Marktnamen (aus = entfernen); der
 Zieh-Griff ist ein eigenes Element („Lidl umsortieren“, „Position 1 von 3“) mit „Nach oben“ / „Nach unten“ und Ansage
@@ -1393,7 +1402,7 @@ und `common_route_error_action` „Zur Startseite“. Kein Wort „Angebot“, k
 getippt oder vom Rand gewischt wird. Zentrierter Dialog von A (`confirm_dialog.dart`), Texte `common_discard_changes_title`,
 `common_discard` (destruktiv), `common_keep_editing` (fett). Kein Aktionsblatt.
 
-**Keine weiteren Dialoge.** „Region entfernen“, „ausblenden“, „Nicht dieses Angebot“, Marktwahl: Rückgängig statt
+**Keine weiteren Dialoge.** „Postleitzahl entfernen“, „ausblenden“, „Dieses Angebot ausblenden“, Marktwahl: Rückgängig statt
 Rückfrage.
 
 ---
@@ -1564,13 +1573,13 @@ genannt). Zusätzlich je Screen: 320 × 568 bei L und AX3, 440 × 956 bei AX5, d
 
 **S1 Markt-Chip**
 - [ ] Weiße Kapsel mit Kachel, Name, Chevron; vorgeschlagen „Lidl?“ mit Strichrand; ohne Markt „Markt wählen“.
-- [ ] Menü aus dem Chip: Lieblingsmärkte mit Häkchen am aktuellen, Trenner, „Anderer Markt …“, „Kein fester Markt“.
+- [ ] Menü aus dem Chip: Lieblingsmärkte mit Häkchen am aktuellen, Trenner, „Anderer Markt …“, „Kein Markt“.
 - [ ] Nach Wahl: Rückgängig-Hinweis „Markt: REWE · Widerrufen“ über der Tab-Leiste.
 - [ ] AX1: Chip in eigener Zeile; 320/L: Chip und Metazeile umbrochen.
 
 **S2 Markt wählen**
-- [ ] Keine Tab-Leiste, `xmark` links, Titel „Markt“, Suchfeld, Sektionen „Deine Märkte“ (Häkchen), „In der Nähe“
-      (Straße · Entfernung), „Alle Märkte“, Zeile „Kein fester Markt“.
+- [ ] Keine Tab-Leiste, `chevronBack` links, Titel „Markt“, Suchfeld, Sektionen „Deine Märkte“ (Häkchen), „In der
+      Nähe“ (Straße · Entfernung), „Alle Märkte“, Zeile „Kein Markt“ (bleibt auch bei einer Suche ohne Treffer).
 - [ ] Ohne Standort fehlt „In der Nähe“ ohne Lücke und ohne Frage.
 - [ ] Suche ohne Treffer: Satz und „„Bio Kaiser“ als eigenen Markt verwenden“.
 
@@ -1617,7 +1626,7 @@ genannt). Zusätzlich je Screen: 320 × 568 bei L und AX3, 440 × 956 bei AX5, d
 
 **S11 Region**
 - [ ] Satz zur Region, „Standort verwenden“ mit Erklärung, Feld „Postleitzahl“, Ortszeile „79098 · Freiburg im
-      Breisgau“, „Region entfernen“ in #D70015, „Fertig“ getönt oben rechts.
+      Breisgau“, „Postleitzahl entfernen“ in #D70015, „Fertig“ getönt oben rechts.
 - [ ] Fehler „Diese Postleitzahl kennen wir nicht.“ mit Symbol in Rot, „Fertig“ gedimmt.
 - [ ] Standort abgelehnt: Statuszeile „Standort ist aus. In Einstellungen erlauben“.
 - [ ] Kill-Switch: Titel „Standort“, kein Wort „Angebot“.
