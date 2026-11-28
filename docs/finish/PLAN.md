@@ -88,7 +88,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 | iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | F1 (worktree-f1-liste) |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | offen (App installiert 27.11.2026) | F3 (worktree-f3-angebote-einkauf) |
 | iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | nein | F5 (f5-glas-1297f7) |
-| iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | F6 (f6-kalorien-d2c227, nur für den Abschluss-Screenshot) |
+| iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | frei |
 | Avo Vorschau (iPhone 17 Pro) `CE628BBB-C9DB-4545-9ED1-318B894D5346` | 26.5 | offen | **reserviert für den Owner**: die Hauptsitzung installiert dort nach jedem fertigen Paket den aktuellen `main`. Sitzungen benutzen ihn nicht. |
 
 ## Pakete
@@ -223,7 +223,7 @@ wird beim Rückgängig zurückgenommen; Rezept öffnet über dem Home-Tab). Woch
 bei `released: false` überall aus, auch bei gespeichertem `meal_plan: true` (Test). Tagebuch-Fix wie bei F3: ein
 `late final` AnimationController wurde erst in `dispose` angelegt („deactivated widget's ancestor“); dasselbe Muster
 ist ein Kandidat für die roten Rezepte-Tests (F5). Kalorien-, Routen-, Modul- und Übersetzungstests: 1476 grün; ganze
-Suite und Simulator-Screenshot wegen Last (Regel 10) offen. Offen in OPEN-ISSUES §5: S15/S19 neu in D2, Restpunkte
+Suite und Simulator-Screenshot offen (Last über 200, nur 8,4 GB frei; für F8). Offen in OPEN-ISSUES §5: S15/S19 neu in D2, Restpunkte
 von S16/S21, Avo-Tool-Text zu Challenges.
 
 **F7 (27.11.2026, a64f976):** Version 1.2.0+32. Berechtigungstexte gegen den Code geprüft, Deutsch in `Info.plist`,
