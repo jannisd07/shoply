@@ -1,8 +1,8 @@
 /// Everything Teil A places from Teil B, in one import
 /// (`docs/redesign/prompt-b-vorrang.md`).
 ///
-/// Every widget renders nothing (or, for [ArticleImage], a neutral square of
-/// its final size) while its module is off, the offers kill switch is on,
+/// Every widget renders nothing (for [ArticleImage]: zero size, decided
+/// synchronously, so rows never jump) while its module is off, the offers kill switch is on,
 /// the list hides offers or there is no data, so hosts never reserve space
 /// for missing content. Signatures change only through a request in
 /// `docs/redesign/status-B.md`.

@@ -76,6 +76,18 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 
 ## 2. Sicherheit und Abos
 
+- **RLS von `shopping_items` prüfen (F1, Listen-Warteschlange):** Die App legt neue Artikel jetzt mit einer auf dem
+  Gerät erzeugten `id` an (damit ein wiederholter Versuch keinen zweiten Artikel anlegt) und schreibt beim späten
+  „Widerrufen“ eine gelöschte Zeile mit ihrer alten `id` und ihrem `added_by` zurück (`restoreItem`). Im Repo steht
+  die INSERT-Policy nicht. Bitte im Dashboard nachsehen, dass sie eine vorgegebene `id` und ein fremdes `added_by`
+  eines Listenmitglieds zulässt (Prüfung nur auf Mitgliedschaft der Liste). Lehnt sie die `id` ab (42501), legt die
+  App den Artikel mit einer Server-`id` an; dann ist das Hinzufügen bei abgerissener Verbindung nicht mehr sicher vor
+  Doppelten. Dazu zwei Fragen an die Datenbank: (1) Setzt ein Trigger `shopping_items.updated_at` beim Update neu?
+  Dann erkennt die App beim „Milch“ + „Milch“-Erhöhen einen schon gelandeten Versuch nicht (sie markiert ihn über
+  `updated_at`), und eine verlorene Antwort kann die Menge doppelt erhöhen. (2) `restoreItem` schickt alle Spalten des
+  App-Modells (auch `sort_order` nur, wenn gesetzt, aber z. B. `language`, `order_index`, `checked_at`); fehlt eine
+  davon im Live-Schema, wird jedes späte „Widerrufen“ still zu einer neuen Zeile.
+
 - **Edge Function `ai` neu deployen (Teil B, BA8):** `supabase functions deploy ai`. Bringt Avos neues Werkzeug
   `show_settings_link` (bei „Lösch mein Konto“ zeigt Avo nur eine Zeile zu Konto bzw. Konto löschen und handelt nie
   selbst), die neuen `update_setting`-Schlüssel (Listen-Schalter, Mitteilungen und Uhrzeiten, Liste beim Start,
@@ -140,6 +152,11 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 
 ## 5. Bekannte Restarbeiten im Code (kann Claude machen)
 
+- Kalorien (nach F6, 27.11.2026): Woche (S15) und Challenges (S19) neu in D2 bauen (heute ausgeblendet, Pfade leiten
+  aufs Tagebuch; laufende Challenges lassen sich in der App nicht mehr einchecken). Dann auch den Text von
+  `get_challenge_status` in `supabase/functions/_shared/avo_tools.ts` prüfen („happens in the app“) und deployen.
+  Gewicht (S16): Bereich „Jahr/Alle“ braucht einen Provider mit Zeitraum (heute 90 Tage), Health-Einträge anderer
+  Apps fehlen. Ideen (S21): Sortierung „eigene zuerst“, Listenname, Allergie-Hinweis, Kontextmenü fehlen (Daten).
 - `RecipeService.getRecipes()` lädt die ganze Rezepttabelle mit allen Bewertungen (jetzt nur noch einmal statt
   3–4×). Für echtes Paging braucht es eine View oder Spalten `average_rating`/`rating_count`.
 - Fünf Kategorie-Systeme (ProductCategory, ProductClassifierService, SmartCategorizationService, Scanner,

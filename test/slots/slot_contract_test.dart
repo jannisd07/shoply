@@ -326,25 +326,26 @@ void main() {
     expect(done, 1, reason: 'exactly once');
   });
 
-  testWidgets('ArticleImage keeps its final size as a neutral square', (
-    tester,
-  ) async {
-    await _pumpSlot(
-      tester,
-      Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ArticleImage(item: item),
-          ArticleImage(item: item, size: 52, radius: 12),
-        ],
-      ),
-    );
-    final sizes = [
-      for (final e in find.byType(ArticleImage).evaluate())
-        tester.getSize(find.byWidget(e.widget)),
-    ];
-    expect(sizes, [const Size.square(44), const Size.square(52)]);
-  });
+  testWidgets(
+    'ArticleImage without any picture takes no space, no grey square',
+    (tester) async {
+      await _pumpSlot(
+        tester,
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ArticleImage(item: item),
+            ArticleImage(item: item, size: 52, radius: 12),
+          ],
+        ),
+      );
+      final sizes = [
+        for (final e in find.byType(ArticleImage).evaluate())
+          tester.getSize(find.byWidget(e.widget)),
+      ];
+      expect(sizes, [Size.zero, Size.zero]);
+    },
+  );
 
   group('offersHiddenForListProvider', () {
     test('is false for a list nobody hid', () {
@@ -435,10 +436,15 @@ void main() {
   group('openLogRecipe', () {
     Future<List<Override>> calorieOverrides() async {
       final env = await CalorieTestEnv.create();
-      return [...env.overrides(), aiRemoteEnabledProvider.overrideWithValue(true)];
+      return [
+        ...env.overrides(),
+        aiRemoteEnabledProvider.overrideWithValue(true),
+      ];
     }
 
-    testWidgets('pushes the full-screen diary entry from the right', (tester) async {
+    testWidgets('pushes the full-screen diary entry from the right', (
+      tester,
+    ) async {
       final observer = _PushObserver();
       await _pumpLauncher(
         tester,

@@ -13,6 +13,7 @@ import 'package:shoply/presentation/screens/lists/widgets/share_list_dialog.dart
 import 'package:shoply/presentation/screens/profile/settings/data/list_preferences.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/lists_provider.dart';
+import 'package:shoply/presentation/widgets/article_image.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 import 'package:shoply/routes/route_paths.dart';
 
@@ -68,6 +69,17 @@ final listDetailIsOwnerProvider = Provider.family<bool?, String>((ref, listId) {
 bool listImagesShown(BuildContext context, WidgetRef ref) =>
     articleImagesShown(context, ref) &&
     ref.watch(listPreferencesProvider.select((p) => p.showItemImages));
+
+/// [listImagesShown] and at least one of [items] can have a picture
+/// ([articleImagePossible]): hairlines start at the text edge when no row
+/// shows an image.
+bool listImagesShownFor(
+  BuildContext context,
+  WidgetRef ref,
+  Iterable<ShoppingItemModel> items,
+) =>
+    listImagesShown(context, ref) &&
+    items.any((item) => articleImagePossible(ref, item));
 
 /// Sum of the saved prices of the open [items] (price × count for piece
 /// items), or null when none of them has a price. Owner rule 07.11.2026:

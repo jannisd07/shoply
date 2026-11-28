@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/physics.dart';
 import 'package:shoply/core/design/design.dart';
@@ -154,8 +156,12 @@ enum _AppButtonVariant {
 /// - [AppButton.destructiveFilled]: red fill, white text ("Löschen").
 ///
 /// States: pressed (0.97 scale and 90 % opacity on touch down), disabled
-/// ([onPressed] null: 40 % opacity, VoiceOver "dimmed"), working (a small
-/// activity indicator replaces the icon, the width stays, taps are blocked).
+/// ([onPressed] null: 40 % opacity inside content; when [floating], 40 %
+/// would show the content through, so the glass stays solid and untinted
+/// and only label and icon dim to `tertiaryLabel`, Konzept 00 §12.20; its
+/// whole shape takes taps either way; VoiceOver "dimmed"), working (a small
+/// activity indicator replaces the icon, the width stays, taps are
+/// blocked). [heightOf] computes the height without a layout.
 /// Long labels and accessibility text sizes wrap instead of being cut; the
 /// capsule then becomes a rounded rectangle with a 22 pt radius.
 /// Never triggers haptics.
@@ -290,29 +296,26 @@ class AppButton extends StatelessWidget {
     final filled = _filled;
     final enabled = onPressed != null;
 
-    final foreground = switch (_variant) {
-      _AppButtonVariant.primary => colors.onTint,
-      _AppButtonVariant.secondary => colors.label,
-      _AppButtonVariant.plain => colors.tint,
-      _AppButtonVariant.destructive => colors.destructive,
-      _AppButtonVariant.filledNeutral => colors.label,
-      _AppButtonVariant.destructiveFilled => colors.onTint,
-    };
-    final textKind = filled && !large
-        ? AvoTextStyle.subhead
-        : AvoTextStyle.body;
+    // Disabled over content: solid glass, label and icon `tertiaryLabel`
+    // (Konzept 00 §12.20) instead of 40 % opacity.
+    final dimmedGlass = !enabled && floating;
+    final foreground = dimmedGlass
+        ? colors.tertiaryLabel
+        : switch (_variant) {
+            _AppButtonVariant.primary => colors.onTint,
+            _AppButtonVariant.secondary => colors.label,
+            _AppButtonVariant.plain => colors.tint,
+            _AppButtonVariant.destructive => colors.destructive,
+            _AppButtonVariant.filledNeutral => colors.label,
+            _AppButtonVariant.destructiveFilled => colors.onTint,
+          };
+    final textKind = _textKind(filled: filled, large: large);
     final textStyle = context.text(
       textKind,
       color: foreground,
       weight: filled ? FontWeight.w600 : null,
     );
-
-    // Icons follow Dynamic Type like SF Symbols next to text.
-    final baseIcon = filled && !large ? _iconRegular : _iconLarge;
-    final iconSize =
-        baseIcon *
-        context.typography.sizeOf(textKind) /
-        AvoTypography.forFactor(1).sizeOf(textKind);
+    final iconSize = _iconSize(context, filled: filled, large: large);
 
     final indicator = SizedBox.square(
       dimension: iconSize,
@@ -325,18 +328,26 @@ class AppButton extends StatelessWidget {
     );
 
     Widget? leading;
-    if (icon != null) {
+    final glyph = icon;
+    if (glyph != null) {
+      Widget scoped = IconStyleScope(
+        size: iconSize,
+        color: foreground,
+        child: glyph,
+      );
+      // A glyph the screen coloured itself (white on the tint) turns
+      // `tertiaryLabel` as well.
+      if (dimmedGlass) {
+        scoped = ColorFiltered(
+          colorFilter: ColorFilter.mode(foreground, BlendMode.srcIn),
+          child: scoped,
+        );
+      }
       leading = working
           ? indicator
           : SizedBox.square(
               dimension: iconSize,
-              child: Center(
-                child: IconStyleScope(
-                  size: iconSize,
-                  color: foreground,
-                  child: icon!,
-                ),
-              ),
+              child: Center(child: scoped),
             );
     }
 
@@ -353,20 +364,11 @@ class AppButton extends StatelessWidget {
       );
     }
 
-    final EdgeInsetsGeometry padding;
-    if (filled) {
-      final vertical = large ? _verticalLarge : _verticalRegular;
-      final side = large ? _largeSidePadding : _sidePadding;
-      final iconSide = large ? _largeIconSidePadding : _iconSidePadding;
-      padding = EdgeInsetsDirectional.fromSTEB(
-        leading != null ? iconSide : side,
-        vertical,
-        side,
-        vertical,
-      );
-    } else {
-      padding = const EdgeInsets.symmetric(vertical: AvoSpacing.s);
-    }
+    final padding = _padding(
+      filled: filled,
+      large: large,
+      withIcon: leading != null,
+    );
 
     Widget box = ConstrainedBox(
       constraints: BoxConstraints(
@@ -393,7 +395,7 @@ class AppButton extends StatelessWidget {
     );
 
     if (filled) {
-      final tinted = _variant == _AppButtonVariant.primary;
+      final tinted = _variant == _AppButtonVariant.primary && !dimmedGlass;
       final radius = _radius(context, large);
       final solid = switch (_variant) {
         _AppButtonVariant.filledNeutral => Color.alphaBlend(
@@ -423,7 +425,9 @@ class AppButton extends StatelessWidget {
       }
     }
 
-    if (!enabled) box = Opacity(opacity: _disabledOpacity, child: box);
+    if (!enabled && !floating) {
+      box = Opacity(opacity: _disabledOpacity, child: box);
+    }
 
     return Semantics(
       container: true,
@@ -439,6 +443,92 @@ class AppButton extends StatelessWidget {
         enabled: !working,
         child: box,
       ),
+    );
+  }
+
+  /// Height of a button [maxWidth] wide (its width with [expand], else the
+  /// most it may take) showing [label]: what its layout makes from the same
+  /// inputs (text size, Bold Text, wrapped lines), computed, never measured.
+  /// [textOnly] for [AppButton.plain] and [AppButton.destructive]. For what
+  /// floats above a button, such as the undo toast (`AvoToastClearance`).
+  static double heightOf(
+    BuildContext context, {
+    required String label,
+    required double maxWidth,
+    AppButtonSize size = AppButtonSize.regular,
+    bool withIcon = false,
+    bool textOnly = false,
+  }) {
+    final filled = !textOnly;
+    final large = size == AppButtonSize.large;
+    final padding = _padding(
+      filled: filled,
+      large: large,
+      withIcon: withIcon,
+    ).resolve(Directionality.of(context));
+    final icon = withIcon
+        ? _iconSize(context, filled: filled, large: large)
+        : 0.0;
+    final style = context.text(
+      _textKind(filled: filled, large: large),
+      weight: filled ? FontWeight.w600 : null,
+    );
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        // Same resolution as Text: Bold Text and the text scaler.
+        style: MediaQuery.boldTextOf(context)
+            ? style.merge(const TextStyle(fontWeight: FontWeight.bold))
+            : style,
+      ),
+      textAlign: TextAlign.center,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    painter.layout(
+      maxWidth: math.max(
+        0,
+        maxWidth - padding.horizontal - (withIcon ? icon + _iconGap : 0),
+      ),
+    );
+    final row = math.max(painter.height, icon);
+    painter.dispose();
+    return math.max(
+      large ? _largeHeight : AvoSizes.hitTarget,
+      row + padding.vertical,
+    );
+  }
+
+  static AvoTextStyle _textKind({required bool filled, required bool large}) =>
+      filled && !large ? AvoTextStyle.subhead : AvoTextStyle.body;
+
+  /// Icons follow Dynamic Type like SF Symbols next to text.
+  static double _iconSize(
+    BuildContext context, {
+    required bool filled,
+    required bool large,
+  }) {
+    final kind = _textKind(filled: filled, large: large);
+    final base = filled && !large ? _iconRegular : _iconLarge;
+    return base *
+        context.typography.sizeOf(kind) /
+        AvoTypography.forFactor(1).sizeOf(kind);
+  }
+
+  static EdgeInsetsGeometry _padding({
+    required bool filled,
+    required bool large,
+    required bool withIcon,
+  }) {
+    if (!filled) return const EdgeInsets.symmetric(vertical: AvoSpacing.s);
+    final vertical = large ? _verticalLarge : _verticalRegular;
+    final side = large ? _largeSidePadding : _sidePadding;
+    final iconSide = large ? _largeIconSidePadding : _iconSidePadding;
+    return EdgeInsetsDirectional.fromSTEB(
+      withIcon ? iconSide : side,
+      vertical,
+      side,
+      vertical,
     );
   }
 

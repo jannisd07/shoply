@@ -90,6 +90,37 @@ Widget _thumb() => const ItemThumb();
 
 void main() {
   group('D2 measurements', () {
+    testWidgets('an image of zero size leaves no box and no gap: text at '
+        '54', (tester) async {
+      await _pump(
+        tester,
+        ItemRow(
+          title: 'Hafermilch',
+          thumb: const SizedBox.shrink(),
+          onToggle: (_) {},
+          onTap: () {},
+        ),
+      );
+      expect(tester.getRect(find.text('Hafermilch')).left, 54);
+      expect(tester.getRect(find.byType(ItemRow)).height, 60);
+    });
+
+    testWidgets('large row: an image of zero size leaves no gap either', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        ItemRow(
+          title: 'Hafermilch',
+          size: ItemRowSize.large,
+          thumb: const SizedBox.shrink(),
+          onToggle: (_) {},
+          onTap: () {},
+        ),
+      );
+      expect(tester.getRect(find.text('Hafermilch')).left, 16 + 36 + 14);
+    });
+
     testWidgets('regular: 60 pt, circle at 16, image at 54, text at 110', (
       tester,
     ) async {

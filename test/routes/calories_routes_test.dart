@@ -81,6 +81,25 @@ void main() {
     expect(tester.widget<CaloriesDiaryScreen>(find.byType(CaloriesDiaryScreen)).focusWater, isTrue);
   });
 
+  testWidgets('/calories/week and /calories/challenges are hidden: they open the diary', (tester) async {
+    final router = await _pump(tester);
+    for (final path in ['/calories/week', '/calories/challenges']) {
+      router.go(path);
+      await tester.pumpAndSettle();
+      expect(find.byType(CaloriesDiaryScreen), findsOneWidget, reason: path);
+      expect(router.routeInformationProvider.value.uri.path, '/calories', reason: path);
+      router.go('/recipes');
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('the hidden week route keeps the ?date= of the link', (tester) async {
+    final router = await _pump(tester);
+    router.go('/calories/week?date=2026-11-05');
+    await tester.pumpAndSettle();
+    expect(tester.widget<CaloriesDiaryScreen>(find.byType(CaloriesDiaryScreen)).initialDateKey, '2026-11-05');
+  });
+
   testWidgets('"Eintragen" in S7 closes the whole flow: back where S3 was opened', (tester) async {
     final env = await CalorieTestEnv.create();
     final router = await pumpCaloriesFlow(tester, overrides: env.overrides(), initial: '/recipes');

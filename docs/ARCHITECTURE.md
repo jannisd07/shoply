@@ -63,8 +63,36 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
 - `ListRepository.getUserLists()` holt alle Listen **in einer Abfrage** samt Artikelzahl und offenen Artikeln
   (PostgREST-Count-Embeds). Früher war das 1+1+N.
 - `ListsNotifier` hört per Realtime auf Änderungen, **entprellt mit 400 ms**.
-- `ItemsNotifier` (pro Liste) ändert den Zustand **optimistisch**: Abhaken, Bearbeiten, Löschen erscheinen sofort,
-  bei einem Fehler wird zurückgerollt und der Fehler weitergeworfen (Aufrufer zeigen dann eine Snackbar).
+- `ItemsNotifier` (pro Liste) ändert den Zustand **optimistisch**; Hinzufügen, Abhaken, Bearbeiten und Löschen
+  gehen **alle** über die `ItemWriteQueue` (`data/services/item_write_queue.dart`, `itemWriteQueueProvider`):
+  erst in SharedPreferences gespeichert (ein Schlüssel je Konto, Speichern gebündelt), dann sofort gesendet
+  (Zeitlimit 15 s, höchstens 4 gleichzeitig), Zeilen nebeneinander, je Zeile und Konto in Tipp-Reihenfolge. Ohne Netz
+  oder ohne gültige Anmeldung bleibt die Änderung stehen; Backoff 2–60 s, gesendet beim Wieder-online
+  (`ConnectivityService`), auf dem Timer und nach einem Neustart (`AvoApp` hört auf `itemWriteQueueStarterProvider`:
+  angemeldet liest die Queue die Einträge dieses Kontos und sendet sie, auch nach einem Wechsel A→B, dessen
+  Einträge im Schlüssel von A bleiben; abgemeldet vergisst sie ihren Speicherstand und schreibt nichts mehr,
+  Konzept 18 §7.2). Abgemeldet wird nichts gezeigt, gesendet oder verworfen. Jeder Server-Stand (Laden, Realtime,
+  Aktualisieren) wird mit den wartenden Änderungen darüber gezeigt; Offline-Cache und Home-Widget folgen 300 ms
+  später gebündelt. Zurückgerollt wird nur, was der Server ablehnt (nur diese Zeile; beim ersten Versuch wirft der
+  Aufruf, später meldet es `ItemsNotifier.rejectedWrites`). Neue Artikel bekommen ihre `id` auf dem Gerät
+  (`ItemRepository.insertItem`, nie zusammengeführt; 23505 für diese `id` gilt als „schon da“). Gleicher Name und
+  Einheit wie ein offener Artikel wird zu einer **Erhöhung** dieser Zeile (`ItemWriteKind.increase`): beim Senden
+  wird die aktuelle Menge gelesen und um die eigene erhöht; ist die Zeile weg oder erledigt, wird der Artikel als
+  eigene Zeile angelegt. Pushes schickt die Queue nach dem Erfolg ihres Versuchs (`onSent`), nur solange die Änderung
+  frisch ist (2 min). Gespeichert unter `item_write_queue_v1_<uid>` (geht beim bewussten Abmelden mit
+  `clearAccountBoundPreferences`). **Nicht** über die Queue (ohne Netz scheitern sie wie früher): Preise,
+  Umsortieren, Mehrfach-Hinzufügen („Milch, Eier“), „Vielleicht auch“, Zettel-Import und die Wege von Avo und
+  Rezepten über `ItemRepository.addItems`/`toggleItemChecked`. Vor solchen `addItems` gibt die Liste gehaltene
+  Löschungen gleichen Namens frei und wartet darauf (`ItemsNotifier.releaseHeldDeletes`), sonst führte der Server
+  den neuen Artikel in die gleich gelöschte Zeile zusammen. „Einkauf abschließen“ sendet vorher, was wartet
+  (`flushWrites`, höchstens 2 s, `checkout_flow.dart`); ein ausstehender Einkauf, der erneut gesendet wird, ebenso
+  (`TripHistoryController.beforeResend` → `ItemWriteQueue.flush`, höchstens 3 s).
+- **Löschen mit Widerrufen** (Liste, Artikel-Vollbild): `deleteItemLater` blendet die Zeile sofort aus und hält das
+  Löschen in der Queue, bis der Toast weg ist (`releaseDelete` über `onDismissed`, spätestens nach 1 min, auch nach
+  einem Neustart). Es trifft genau die Zeile mit der gesehenen `id` und geht nach deren früheren Schreibvorgängen
+  raus; ein nie gesendetes Hinzufügen fällt mit ihm weg. `undoDelete` bringt dieselbe Zeile (gleiche ID, alle Felder)
+  zurück, auch nach dem Verlassen der Liste. Kommt das Widerrufen zu spät, schreibt `ItemRepository.restoreItem` die
+  Zeile mit ihrer ID zurück (Rückfall: neu anlegen, ohne Push).
 - Der Realtime-Kanal einer Liste ist nur offen, solange jemand `itemsNotifierProvider(listId)` beobachtet.
   Wer den Notifier nur liest (Avo, Scanner), prüft vorher `ref.exists`.
 - Push an Mitglieder läuft im Hintergrund (`unawaited`) und blockiert keine Eingabe mehr.

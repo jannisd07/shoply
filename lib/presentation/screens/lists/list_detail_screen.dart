@@ -17,10 +17,12 @@ import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/repositories/item_batch.dart';
 import 'package:shoply/data/services/category_order_service.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
+import 'package:shoply/data/services/item_write_queue.dart';
 import 'package:shoply/data/services/native/app_badge_channel.dart';
 import 'package:shoply/data/services/notification_service.dart';
 import 'package:shoply/data/services/tip_service.dart';
 import 'package:shoply/data/services/unread_service.dart';
+import 'package:shoply/presentation/screens/lists/widgets/add_suggestion_panel.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_category_section.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_composer.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_data.dart';
@@ -32,6 +34,7 @@ import 'package:shoply/presentation/screens/lists/widgets/list_maybe_also.dart';
 import 'package:shoply/presentation/screens/onboarding/onboarding_steps.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
+import 'package:shoply/presentation/widgets/article_image.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/add_item_accessory.dart';
 import 'package:shoply/presentation/widgets/design/avo_figure.dart';
@@ -57,9 +60,6 @@ const Duration _linger = Duration(milliseconds: 600);
 const Duration _undoWindow = Duration(seconds: 4);
 const Duration _undoWindowVoiceOver = Duration(seconds: 10);
 
-/// A deleted row is removed for good this long after its toast has gone.
-const Duration _deleteGrace = Duration(milliseconds: 300);
-
 /// Space between the toolbar and the large title (D2: content starts at
 /// 106 = toolbar top 54 + 44 + 8).
 const double _titleTop = AvoSpacing.s; // D2
@@ -77,8 +77,13 @@ const String _doneExpandedKey = 'list_done_expanded_';
 /// "Erledigt" collapsed at the end; the add field above the tab bar.
 ///
 /// - Checking off shows "Abgehakt: Milch · Widerrufen"; deleting (full swipe
-///   or menu) hides the row at once and removes it for good only when the
-///   undo time is over, so "Widerrufen" brings it back unchanged.
+///   or menu) hides the row at once ([ItemsNotifier.deleteItemLater]) and
+///   removes it on the server only when its toast is gone, so "Widerrufen"
+///   brings back the very same row (same id, every field), also after
+///   leaving the list.
+/// - Without a connection checking off, adding and deleting stay as they
+///   are and are sent later; a waiting change the server refuses later
+///   shows "Hat nicht geklappt".
 /// - The add field reads "2 Milch", "500 g Mehl" and "Milch, Eier, Butter"
 ///   locally: one item goes through the items provider, several in one
 ///   batch with "Widerrufen".
@@ -113,21 +118,6 @@ class ListDetailScreen extends ConsumerStatefulWidget {
   ConsumerState<ListDetailScreen> createState() => _ListDetailScreenState();
 }
 
-/// A deletion waiting for its undo time to pass.
-class _PendingDelete {
-  _PendingDelete(this.itemId, this.notifier);
-
-  final String itemId;
-  final ItemsNotifier notifier;
-  Timer? timer;
-  bool finished = false;
-
-  void finish() {
-    finished = true;
-    timer?.cancel();
-  }
-}
-
 /// What the list shows, derived from the items once per change.
 class _ListView {
   const _ListView({
@@ -137,7 +127,7 @@ class _ListView {
     required this.openCount,
   });
 
-  /// Visible items (without rows waiting to be deleted).
+  /// Visible items.
   final List<ShoppingItemModel> items;
 
   /// Aisles of open rows (and rows just checked, still lingering).
@@ -153,7 +143,9 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   final _controller = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
-  late final _drag = ListDragController(_scroll, this);
+  // Made in initState: created lazily, an empty list would make it in
+  // dispose, where the ticker can no longer look up TickerMode.
+  late final ListDragController _drag;
   final _moreKey = GlobalKey(debugLabel: 'listMore');
   final _inlineTitle = ValueNotifier<bool>(false);
 
@@ -161,9 +153,11 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   List<CustomCategory> _customCategories = const [];
   List<String> _categoryOrder = const [];
 
-  final Set<String> _hidden = {};
   final Map<String, Timer> _lingering = {};
-  _PendingDelete? _pendingDelete;
+
+  /// Waiting changes the server refused later ([ItemsNotifier.rejectedWrites]).
+  StreamSubscription<ItemWriteRejected>? _rejections;
+  ItemsNotifier? _rejectionsOf;
   bool? _doneExpanded;
 
   // Memo of the derived view.
@@ -194,6 +188,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   @override
   void initState() {
     super.initState();
+    _drag = ListDragController(_scroll, this);
     _avo = ref.read(avoScreenContextProvider.notifier);
     applyListArrival(ref, context, listId: _listId, arrival: widget.arrival);
     _scroll.addListener(_onScroll);
@@ -253,7 +248,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     try {
       await UnreadService().markAsRead(_listId);
     } catch (e) {
-      debugPrint('⚠️ [LIST_DETAIL] Mark as read failed: $e');
+      debugPrint('⚠️ [LIST_DETAIL] Mark as read failed: ${e.runtimeType}');
     }
     await AppBadge.clear();
     await _clearThisListsNotifications();
@@ -274,7 +269,9 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
         }
       }
     } catch (e) {
-      debugPrint('⚠️ [LIST_DETAIL] Failed to clear notifications: $e');
+      debugPrint(
+        '⚠️ [LIST_DETAIL] Failed to clear notifications: ${e.runtimeType}',
+      );
     }
   }
 
@@ -290,7 +287,9 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
         _viewDirty = true;
       });
     } catch (e) {
-      debugPrint('⚠️ [LIST_DETAIL] Category order not loaded: $e');
+      debugPrint(
+        '⚠️ [LIST_DETAIL] Category order not loaded: ${e.runtimeType}',
+      );
     }
   }
 
@@ -298,11 +297,9 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   void dispose() {
     _disposed = true;
     _routeAnimation?.removeStatusListener(_onRouteStatus);
-    // A deletion still waiting for its undo time happens now.
-    // Deferred: the row's provider must not notify this element while it
-    // is being unmounted.
-    final pending = _pendingDelete;
-    if (pending != null) Future.microtask(() => _commitDelete(pending));
+    // A held delete stays with the items notifier: its toast survives the
+    // route, so "Widerrufen" keeps working after leaving the list.
+    unawaited(_rejections?.cancel());
     for (final timer in _lingering.values) {
       timer.cancel();
     }
@@ -385,7 +382,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     await Future.wait([
       _items.loadItems(),
       _actions.refreshLists(ref).catchError((Object e) {
-        debugPrint('⚠️ [LIST_DETAIL] Lists not refreshed: $e');
+        debugPrint('⚠️ [LIST_DETAIL] Lists not refreshed: ${e.runtimeType}');
       }),
     ]);
   }
@@ -399,10 +396,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
         _view != null) {
       return _view!;
     }
-    final items = [
-      for (final item in all)
-        if (!_hidden.contains(item.id)) item,
-    ];
+    final items = all;
     final inAisles = [
       for (final item in items)
         if (!item.isChecked || _lingering.containsKey(item.id)) item,
@@ -494,7 +488,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     final notifier = _items;
     unawaited(
       notifier.toggleItemChecked(item.id, checked).catchError((Object e) {
-        debugPrint('❌ [LIST_DETAIL] Check off failed: $e');
+        debugPrint('❌ [LIST_DETAIL] Check off failed: ${e.runtimeType}');
         _changeView(() => _lingering.remove(item.id)?.cancel());
         _failed();
       }),
@@ -506,46 +500,40 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     await _actions.openItem(context, listId: _listId, item: item);
   }
 
+  /// Hides the row at once; the delete goes out when the toast is gone
+  /// (time over, swiped away, replaced by the next toast), "Widerrufen"
+  /// brings the same row back. Both run on the notifier, not this screen,
+  /// so they still work after leaving the list.
   void _delete(ShoppingItemModel item) {
-    final previous = _pendingDelete;
-    if (previous != null) unawaited(_commitDelete(previous));
-    final pending = _PendingDelete(item.id, _items);
-    final window = _undoTime();
-    pending.timer = Timer(window + _deleteGrace, () => _commitDelete(pending));
-    _pendingDelete = pending;
-    _changeView(() {
-      _hidden.add(item.id);
-      _lingering.remove(item.id)?.cancel();
-    });
+    final notifier = _items;
+    _changeView(() => _lingering.remove(item.id)?.cancel());
+    final token = notifier.deleteItemLater(item.id);
+    if (token == null) return;
+    final failed = context.tr('list_detail_action_failed');
+    final root = Navigator.of(context, rootNavigator: true).context;
     AvoToast.show(
       context,
       message: context.tr('list_detail_deleted', params: {'name': item.name}),
       actionLabel: context.tr('common_undo'),
-      duration: window,
-      onAction: () => _undoDelete(pending),
+      duration: _undoTime(),
+      onAction: () => unawaited(
+        notifier.undoDelete(token).then<void>((_) {}).catchError((Object e) {
+          debugPrint('❌ [LIST_DETAIL] Undo delete failed: ${e.runtimeType}');
+          if (root.mounted) AvoToast.show(root, message: failed);
+        }),
+      ),
+      onDismissed: () => unawaited(notifier.releaseDelete(token)),
     );
   }
 
-  void _undoDelete(_PendingDelete pending) {
-    if (pending.finished) return;
-    pending.finish();
-    if (_pendingDelete == pending) _pendingDelete = null;
-    _changeView(() => _hidden.remove(pending.itemId));
-  }
-
-  Future<void> _commitDelete(_PendingDelete pending) async {
-    if (pending.finished) return;
-    pending.finish();
-    if (_pendingDelete == pending) _pendingDelete = null;
-    try {
-      await pending.notifier.deleteItem(pending.itemId);
-    } catch (e) {
-      debugPrint('❌ [LIST_DETAIL] Delete failed: $e');
-      _changeView(() => _hidden.remove(pending.itemId));
-      _failed();
-      return;
-    }
-    _changeView(() => _hidden.remove(pending.itemId));
+  /// Shows "Hat nicht geklappt" when a change that waited for the
+  /// connection is refused by the server later; the list already shows the
+  /// server's state again.
+  void _listenForRejections(ItemsNotifier notifier) {
+    if (identical(notifier, _rejectionsOf)) return;
+    unawaited(_rejections?.cancel());
+    _rejectionsOf = notifier;
+    _rejections = notifier.rejectedWrites.listen((_) => _failed());
   }
 
   void _failed() {
@@ -590,7 +578,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
         ]);
       }
     } catch (e) {
-      debugPrint('❌ [LIST_DETAIL] Add "$text" failed: $e');
+      debugPrint('❌ [LIST_DETAIL] Add failed: ${e.runtimeType}');
       if (!mounted || _disposed) return;
       // Nothing typed is lost.
       if (_controller.text.isEmpty) _controller.text = text;
@@ -602,6 +590,9 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   Future<void> _addBatch(List<NewItem> items) async {
     final repository = ref.read(itemRepositoryProvider);
     final notifier = _items;
+    // A swiped "Milch" still stands on the server until its toast is gone;
+    // the batch would merge into it and go with it.
+    await notifier.releaseHeldDeletes(names: [for (final i in items) i.name]);
     final result = await repository.addItems(_listId, items);
     unawaited(notifier.loadItems());
     if (!mounted || _disposed) return;
@@ -616,7 +607,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
         try {
           await repository.undoAddItems(result.token);
         } catch (e) {
-          debugPrint('❌ [LIST_DETAIL] Undo add failed: $e');
+          debugPrint('❌ [LIST_DETAIL] Undo add failed: ${e.runtimeType}');
           _failed();
         }
         unawaited(notifier.loadItems());
@@ -629,6 +620,8 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     final repository = ref.read(itemRepositoryProvider);
     final notifier = _items;
     try {
+      // Like [_addBatch]: a just deleted row of that name goes first.
+      await notifier.releaseHeldDeletes(names: [suggestion.name]);
       final result = await repository.addItems(_listId, [
         NewItem(
           name: suggestion.name,
@@ -649,14 +642,14 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
           try {
             await repository.undoAddItems(result.token);
           } catch (e) {
-            debugPrint('❌ [LIST_DETAIL] Undo add failed: $e');
+            debugPrint('❌ [LIST_DETAIL] Undo add failed: ${e.runtimeType}');
             _failed();
           }
           unawaited(notifier.loadItems());
         },
       );
     } catch (e) {
-      debugPrint('❌ [LIST_DETAIL] Add suggestion failed: $e');
+      debugPrint('❌ [LIST_DETAIL] Add suggestion failed: ${e.runtimeType}');
       _failed();
     }
   }
@@ -761,7 +754,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
       await _actions.renameList(ref, _listId, name);
       if (_alive) setState(() => _listName = name);
     } catch (e) {
-      debugPrint('❌ [LIST_DETAIL] Rename failed: $e');
+      debugPrint('❌ [LIST_DETAIL] Rename failed: ${e.runtimeType}');
       _failed();
     }
   }
@@ -772,7 +765,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     try {
       await _actions.importNote(context, listId: _listId, anchorKey: _moreKey);
     } catch (e) {
-      debugPrint('❌ [LIST_DETAIL] Import failed: $e');
+      debugPrint('❌ [LIST_DETAIL] Import failed: ${e.runtimeType}');
       _failed();
     }
     // The import wrote through the repository; show its rows at once.
@@ -792,7 +785,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
       await _actions.deleteList(ref, _listId);
       if (mounted && !_disposed) _actions.openAllLists(context);
     } catch (e) {
-      debugPrint('❌ [LIST_DETAIL] Delete list failed: $e');
+      debugPrint('❌ [LIST_DETAIL] Delete list failed: ${e.runtimeType}');
       _failed();
     }
   }
@@ -810,7 +803,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
       await _actions.leaveList(ref, _listId);
       if (mounted && !_disposed) _actions.openAllLists(context);
     } catch (e) {
-      debugPrint('❌ [LIST_DETAIL] Leave list failed: $e');
+      debugPrint('❌ [LIST_DETAIL] Leave list failed: ${e.runtimeType}');
       _failed();
     }
   }
@@ -836,6 +829,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   Widget build(BuildContext context) {
     final colors = context.colors;
     final itemsAsync = ref.watch(itemsNotifierProvider(_listId));
+    _listenForRejections(_items);
     final list = ref.watch(listDetailListProvider(_listId));
     final name = list?.name ?? _listName;
     final offline = ref.watch(isOfflineProvider);
@@ -854,6 +848,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     final total = view?.items.length ?? 0;
     final done = total - (view?.openCount ?? 0);
     final sum = offers && view != null ? listOpenPriceTotal(view.items) : null;
+    final totalText = sum == null ? null : formatListTotal(sum, language);
     final background = context.isAccessibilityText
         ? colors.backgroundPlain
         : colors.background;
@@ -941,13 +936,46 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
             ),
           ),
           AccessoryDock(
-            child: ListDetailComposer(
-              listId: _listId,
-              controller: _controller,
-              focusNode: _focus,
-              onSubmitted: _submit,
-              refocusAllowed: _refocusAllowed,
-              totalText: sum == null ? null : formatListTotal(sum, language),
+            // The undo toast rests 8 pt above the field, never on it (its
+            // tap guard would then swallow a tap into the field). The field
+            // grows with wrapped text, so its top follows every edit; only
+            // the clearance rebuilds, not the composer.
+            // While the empty field has focus, the start suggestions stand
+            // above it (`ListDetailComposer`): then the toast rests above
+            // them, so neither it nor its guard covers a suggestion.
+            child: Consumer(
+              builder: (context, ref, composer) {
+                final starts = startSuggestionsFor(
+                  ref,
+                  listId: _listId,
+                  defaults: defaultStartSuggestions(context),
+                ).length;
+                return ListenableBuilder(
+                  listenable: Listenable.merge([_controller, _focus]),
+                  builder: (context, _) {
+                    final text = _controller.text;
+                    return AvoToastClearance(
+                      top: (context) => _composerTop(
+                        context,
+                        text: text.isEmpty
+                            ? context.tr('list_detail_add_placeholder')
+                            : text,
+                        totalText: totalText,
+                        startRows: _focus.hasFocus && text.isEmpty ? starts : 0,
+                      ),
+                      child: composer!,
+                    );
+                  },
+                );
+              },
+              child: ListDetailComposer(
+                listId: _listId,
+                controller: _controller,
+                focusNode: _focus,
+                onSubmitted: _submit,
+                refocusAllowed: _refocusAllowed,
+                totalText: totalText,
+              ),
             ),
           ),
         ],
@@ -1016,12 +1044,16 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
       ];
     }
 
-    final doneSection = ListDoneSection(
-      items: view.done,
-      expanded: _doneOpen,
-      onExpandedChanged: _setDoneOpen,
-      withThumbs: images,
-      rowBuilder: (item) => _row(item, null),
+    final doneImages = listImagesShownFor(context, ref, view.done);
+    final doneSection = ArticleImageSlotScope(
+      reserve: doneImages,
+      child: ListDoneSection(
+        items: view.done,
+        expanded: _doneOpen,
+        onExpandedChanged: _setDoneOpen,
+        withThumbs: doneImages,
+        rowBuilder: (item) => _row(item, null),
+      ),
     );
 
     if (view.aisles.isEmpty) {
@@ -1072,6 +1104,54 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
       ),
     ];
   }
+}
+
+/// Top edge of the add field as a distance from the screen bottom, above the
+/// tab bar or the keyboard, showing [text] (entry or placeholder) with the
+/// sum in its row or below it: the undo toast rests 8 pt above it. Computed
+/// like the field's own layout. The suggestion panel above the field is not
+/// counted (it only shows while typing).
+double _composerTop(
+  BuildContext context, {
+  required String text,
+  String? totalText,
+  int startRows = 0,
+}) =>
+    AccessoryDock.bottomOffset(context) +
+    AddItemAccessory.restingHeight(
+      context,
+      width: MediaQuery.sizeOf(context).width - 2 * AvoSpacing.screen,
+      text: text,
+      trailingText: totalText,
+    ) +
+    (startRows > 0 ? _panelGap + _startPanelHeight(context, startRows) : 0);
+
+/// Gap between the add field and its suggestion panel (`AddItemAccessory`
+/// `above`: 8 pt).
+const double _panelGap = AvoSpacing.s;
+
+/// The panel never takes more than this share of the screen height
+/// (`AddSuggestionPanel`).
+const double _panelScreenShare = 0.4;
+
+/// Height of the start suggestions card with [rows] one-line rows, computed
+/// like `AddSuggestionPanel` lays it out (rows as `ListInfoActionRow`: at
+/// least 44 pt, the body line plus 11 pt above and below; hairlines; capped
+/// at five rows and 40 % of the screen), never measured.
+double _startPanelHeight(BuildContext context, int rows) {
+  final line = context.typography.lineHeightOf(AvoTextStyle.body);
+  final row = line + 2 * (AvoSpacing.m - 1) > AvoSizes.hitTarget
+      ? line + 2 * (AvoSpacing.m - 1)
+      : AvoSizes.hitTarget;
+  final natural = rows * row + (rows - 1) * AvoSizes.hairline;
+  final capRow = line + 2 * AvoSpacing.m > AvoSizes.hitTarget
+      ? line + 2 * AvoSpacing.m
+      : AvoSizes.hitTarget;
+  final screenCap = MediaQuery.sizeOf(context).height * _panelScreenShare;
+  final blockCap = kAddPanelMaxRows * capRow < screenCap
+      ? kAddPanelMaxRows * capRow
+      : screenCap;
+  return natural < blockCap ? natural : blockCap;
 }
 
 /// Room at the end of the list so the last rows clear the add field and the

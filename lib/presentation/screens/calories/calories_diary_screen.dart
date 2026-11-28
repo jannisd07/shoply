@@ -70,12 +70,15 @@ class _CaloriesDiaryScreenState extends ConsumerState<CaloriesDiaryScreen>
   /// The shown day; null follows today.
   String? _dateKey;
   final _waterKey = GlobalKey();
-  late final AnimationController _swipe = AnimationController.unbounded(vsync: this);
+  // Created in initState: a lazy `late final` would first be built in
+  // dispose (states without a swipe) and look up TickerMode on a dead context.
+  late final AnimationController _swipe;
   double _swipeWidth = 1;
 
   @override
   void initState() {
     super.initState();
+    _swipe = AnimationController.unbounded(vsync: this);
     _dateKey = widget.initialDateKey;
     _focusWaterPending = widget.focusWater;
   }
@@ -448,7 +451,6 @@ class _CaloriesDiaryScreenState extends ConsumerState<CaloriesDiaryScreen>
         dateKey: shown,
         todayKey: today,
         goalKcal: numbers.goalKcal,
-        onOpenWeek: () => context.push('${RoutePaths.calories}/week'),
       ),
       const SizedBox(height: AvoSpacing.section),
       CalorieNavRows(goalKcal: numbers.goalKcal),

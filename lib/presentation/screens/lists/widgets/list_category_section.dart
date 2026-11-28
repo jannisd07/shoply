@@ -12,6 +12,7 @@ import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_data.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_drag_controller.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
+import 'package:shoply/presentation/widgets/article_image.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
 import 'package:shoply/presentation/widgets/design/item_row.dart';
 
@@ -175,12 +176,18 @@ class ListAisleSection extends ConsumerWidget {
         child: ExcludeSemantics(child: Text('$count')),
       ),
     );
-    final rows = InsetSection(
-      separatorIndent: ItemRow.separatorIndentOf(
-        context,
-        withThumb: listImagesShown(context, ref),
+    // Decided per section: when any row can show a picture, rows without
+    // one keep the slot, so text and hairlines stay on one edge.
+    final withImages = listImagesShownFor(context, ref, group.items);
+    final rows = ArticleImageSlotScope(
+      reserve: withImages,
+      child: InsetSection(
+        separatorIndent: ItemRow.separatorIndentOf(
+          context,
+          withThumb: withImages,
+        ),
+        children: [for (final item in group.items) rowBuilder(item)],
       ),
-      children: [for (final item in group.items) rowBuilder(item)],
     );
 
     final drag = dragController;

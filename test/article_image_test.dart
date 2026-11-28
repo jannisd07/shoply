@@ -288,7 +288,7 @@ void main() {
       expect(tester.widget<AvoIcon>(find.byType(AvoIcon)).icon, AvoIcons.heart);
     });
 
-    testWidgets('without any picture it keeps a neutral square of its size', (
+    testWidgets('without any picture it renders no empty square', (
       tester,
     ) async {
       await _pump(
@@ -301,7 +301,95 @@ void main() {
       );
       expect(find.byType(Image), findsNothing);
       expect(find.byType(AvoIcon), findsNothing);
-      expect(tester.getSize(find.byType(ArticleImage)), const Size.square(52));
+      expect(_neutralSquare(tester), findsNothing);
+      expect(tester.getSize(find.byType(ArticleImage)), Size.zero);
+    });
+
+    testWidgets('without any picture but a neutralIcon it shows a calm '
+        'symbol tile of its size', (tester) async {
+      await _pump(
+        tester,
+        ArticleImage(
+          item: itemOf('Joghurt', categoryId: 'dairy'),
+          size: 88,
+          radius: 20,
+          neutralIcon: AvoIcons.bag,
+        ),
+      );
+      expect(tester.getSize(find.byType(ArticleImage)), const Size.square(88));
+      expect(tester.widget<AvoIcon>(find.byType(AvoIcon)).icon, AvoIcons.bag);
+    });
+
+    testWidgets('an illustration still shows when the category has no '
+        'symbol', (tester) async {
+      await _pump(
+        tester,
+        ArticleImage(item: itemOf('Milch', categoryId: 'dairy')),
+        overrides: [articleImageResolverProvider.overrideWithValue(resolver)],
+      );
+      expect(_assetImage('assets/illustrations/milk.webp'), findsOneWidget);
+      expect(tester.getSize(find.byType(ArticleImage)), const Size.square(44));
+    });
+
+    testWidgets('a barcode without a photo shows a calm symbol, not an '
+        'empty square', (tester) async {
+      await _pump(
+        tester,
+        ArticleImage(item: itemOf('Weidemilch', barcode: barcode)),
+        overrides: _photoOverrides(null),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      expect(tester.getSize(find.byType(ArticleImage)), const Size.square(44));
+      expect(tester.widget<AvoIcon>(find.byType(AvoIcon)).icon, AvoIcons.bag);
+    });
+
+    testWidgets('a barcode photo that is loading shows the symbol, too', (
+      tester,
+    ) async {
+      final pending = Completer<OffProductPhoto?>();
+      await _pump(
+        tester,
+        ArticleImage(item: itemOf('Weidemilch', barcode: barcode), size: 88),
+        overrides: [
+          offPhotoLookupProvider.overrideWithValue((_) => pending.future),
+          articleNetworkImageProvider.overrideWithValue(_UrlImage.new),
+        ],
+      );
+      expect(tester.getSize(find.byType(ArticleImage)), const Size.square(88));
+      expect(find.byType(AvoIcon), findsOneWidget);
+    });
+
+    testWidgets('reserveSlot keeps a symbol tile for an item without a '
+        'picture', (tester) async {
+      await _pump(
+        tester,
+        ArticleImage(item: itemOf('Joghurt'), reserveSlot: true),
+      );
+      expect(tester.getSize(find.byType(ArticleImage)), const Size.square(44));
+      expect(find.byType(AvoIcon), findsOneWidget);
+    });
+
+    testWidgets('an ArticleImageSlotScope with reserve does the same for '
+        'every image below, without it nothing is kept', (tester) async {
+      await _pump(
+        tester,
+        ArticleImageSlotScope(
+          reserve: true,
+          child: ArticleImage(item: itemOf('Joghurt')),
+        ),
+      );
+      expect(tester.getSize(find.byType(ArticleImage)), const Size.square(44));
+      await _pump(
+        tester,
+        ArticleImageSlotScope(
+          reserve: false,
+          child: ArticleImage(item: itemOf('Joghurt')),
+        ),
+      );
+      expect(tester.getSize(find.byType(ArticleImage)), Size.zero);
     });
 
     testWidgets('is decorative for VoiceOver', (tester) async {

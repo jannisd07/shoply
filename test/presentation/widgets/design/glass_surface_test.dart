@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/presentation/widgets/common/liquid_glass_container.dart';
@@ -217,6 +218,70 @@ void main() {
         expect(glass.isCircle, isFalse);
         expect(glass.cornerRadius, AvoRadii.card);
         expect(glass.tint, isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+
+    // F1 C1: the native glass is a platform view with a transparent hit
+    // test; without its own hit shape a tap beside the content went through
+    // to the list behind (the host's fallback glass hides that in tests, so
+    // the shape is checked directly).
+    testWidgets(
+      'on iOS the whole shape takes taps, also where no content lies',
+      (tester) async {
+        var behind = 0;
+        await tester.pumpWidget(
+          _harness(
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => behind++,
+                  child: const SizedBox(width: 300, height: 200),
+                ),
+                const GlassSurface(
+                  shape: GlassShape.rounded,
+                  radius: AvoRadii.card,
+                  child: SizedBox(
+                    width: 200,
+                    height: 80,
+                    child: Center(child: SizedBox.square(dimension: 20)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        final surface = tester.getRect(find.byType(GlassSurface));
+        final shapes = find.descendant(
+          of: find.byType(GlassSurface),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.decoration is ShapeDecoration &&
+                (w.decoration as ShapeDecoration).color == null,
+          ),
+        );
+        expect(shapes, findsOneWidget);
+        expect(tester.getRect(shapes), surface);
+        final shape = tester.renderObject<RenderDecoratedBox>(shapes);
+        // Beside the content, inside the rounded shape: taken.
+        expect(
+          shape.hitTest(BoxHitTestResult(), position: const Offset(30, 10)),
+          isTrue,
+        );
+        // In the corner outside the rounded shape: not taken.
+        expect(
+          shape.hitTest(BoxHitTestResult(), position: const Offset(1, 1)),
+          isFalse,
+        );
+
+        await tester.tapAt(surface.topLeft + const Offset(30, 10));
+        expect(behind, 0);
+        await tester.tapAt(surface.topLeft - const Offset(20, 20));
+        expect(behind, 1);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );

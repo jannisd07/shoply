@@ -54,6 +54,25 @@ const double _historyStart = 18; // D2: the history starts 18 under the title
 const double _roundGap = AvoSpacing.xxl; // D2: 24 between two rounds
 const double _contextChipGap = AvoSpacing.s; // D2: 8 above the composer
 
+/// Lines the composer shows before it scrolls (as in `AvoComposer`,
+/// Kap. 2.11; at most two from AX3).
+const int _composerMaxLines = 5;
+
+/// Height of the composer at rest showing [text] (the question, or the
+/// placeholder while it is empty), computed, never measured. The Avo field
+/// is the same glass capsule as the add-item field with a button at each
+/// end (camera, voice: 108 pt of buttons and insets, like
+/// `AddItemAccessory` with dictation), so its height comes from
+/// [AddItemAccessory.restingHeight].
+double _composerHeight(BuildContext context, String text) =>
+    AddItemAccessory.restingHeight(
+      context,
+      width: MediaQuery.sizeOf(context).width - 2 * AvoSpacing.screen,
+      text: text,
+      hasDictate: true,
+      maxLines: _composerMaxLines,
+    );
+
 /// Root of the Avo tab (`/avo`, Kap. 3): the large title with the one Avo
 /// figure, the conversation (or the empty chat with suggestions), the
 /// context capsule and the glass composer above the tab bar.
@@ -77,9 +96,10 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
   final _focus = FocusNode();
   final _scroll = ScrollController();
   final _collapsed = ValueNotifier<bool>(false);
-  late final AnimationController _scrollSpring = AnimationController.unbounded(
-    vsync: this,
-  )..addListener(_onSpring);
+
+  /// Created in [initState]: dispose must never be the first access (it
+  /// would create a ticker on a deactivated element).
+  late final AnimationController _scrollSpring;
 
   final _prefill = AvoInitialQuestion();
   int? _lastAsk;
@@ -110,6 +130,8 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
   @override
   void initState() {
     super.initState();
+    _scrollSpring = AnimationController.unbounded(vsync: this)
+      ..addListener(_onSpring);
     _scroll.addListener(_onScroll);
     _lifecycle;
     _handOver(widget.ask);
@@ -793,24 +815,43 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
           ),
           _TitleForVoiceOver(scroll: _scroll, collapsed: _collapsed, top: top),
           AccessoryDock(
-            child: Semantics(
-              container: true,
-              sortKey: const OrdinalSortKey(3),
-              child: AvoComposer(
-                key: _composerKey,
-                controller: _controller,
-                focusNode: _focus,
-                enabled: aiOn,
-                photoMenuItems: _photoItems(),
-                responding: chat.isWorking,
-                onStop: chat.stop,
-                onSend: (text) => _send(text, typed: true),
-                above: showChip
-                    ? AvoContextChip(
-                        name: contextName,
-                        onRemove: _removeContext,
-                      )
-                    : null,
+            // The undo toast rests 8 pt above the composer (and its chip),
+            // never on it (its tap guard would swallow a tap into the
+            // field). The field grows with the text size and wrapped text,
+            // so its top follows every edit; only the clearance rebuilds.
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _controller,
+              builder: (context, value, composer) => AvoToastClearance(
+                top: (context) =>
+                    AccessoryDock.bottomOffset(context) +
+                    _composerHeight(
+                      context,
+                      value.text.isEmpty
+                          ? context.tr('avo_input_placeholder')
+                          : value.text,
+                    ) +
+                    chipSpace,
+                child: composer!,
+              ),
+              child: Semantics(
+                container: true,
+                sortKey: const OrdinalSortKey(3),
+                child: AvoComposer(
+                  key: _composerKey,
+                  controller: _controller,
+                  focusNode: _focus,
+                  enabled: aiOn,
+                  photoMenuItems: _photoItems(),
+                  responding: chat.isWorking,
+                  onStop: chat.stop,
+                  onSend: (text) => _send(text, typed: true),
+                  above: showChip
+                      ? AvoContextChip(
+                          name: contextName,
+                          onRemove: _removeContext,
+                        )
+                      : null,
+                ),
               ),
             ),
           ),

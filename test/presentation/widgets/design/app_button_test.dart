@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/presentation/widgets/common/liquid_glass_container.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
+import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/glass_surface.dart';
 
 import '../../../layout/layout_matrix.dart';
@@ -391,6 +392,100 @@ void main() {
       await gesture.up();
     });
 
+    // F1 I4/C1: over content 40 % opacity showed the list through the
+    // capsule; floating it stays solid, untinted glass with a grey label
+    // (Konzept 00 §12.20), the same size as when it is active.
+    testWidgets('disabled floating: untinted glass, grey label, no opacity', (
+      tester,
+    ) async {
+      Widget button(VoidCallback? onPressed) => SizedBox(
+        width: 300,
+        child: AppButton.primary(
+          label: 'Einkauf abschließen',
+          icon: AvoIcon(AvoIcons.check, color: AvoColors.light.onTint),
+          onPressed: onPressed,
+          size: AppButtonSize.large,
+          expand: true,
+          floating: true,
+        ),
+      );
+      await tester.pumpWidget(_harness(button(null)));
+      expect(
+        tester.widget<GlassSurface>(find.byType(GlassSurface)).tinted,
+        isFalse,
+      );
+      expect(
+        find.descendant(
+          of: _button,
+          matching: find.byWidgetPredicate(
+            (w) => w is Opacity && w.opacity < 1,
+          ),
+        ),
+        findsNothing,
+      );
+      expect(
+        _labelColor(tester, 'Einkauf abschließen'),
+        AvoColors.light.tertiaryLabel,
+      );
+      // A glyph coloured by the screen (white on the tint) turns grey too.
+      final filter = tester.widget<ColorFiltered>(
+        find.descendant(of: _button, matching: find.byType(ColorFiltered)),
+      );
+      expect(
+        filter.colorFilter,
+        ColorFilter.mode(AvoColors.light.tertiaryLabel, BlendMode.srcIn),
+      );
+      expect(
+        tester.getSemantics(_button),
+        isSemantics(isButton: true, hasEnabledState: true, isEnabled: false),
+      );
+      final dimmed = tester.getSize(_button);
+
+      await tester.pumpWidget(_harness(button(() {})));
+      expect(
+        tester.widget<GlassSurface>(find.byType(GlassSurface)).tinted,
+        isTrue,
+      );
+      expect(find.byType(ColorFiltered), findsNothing);
+      expect(tester.getSize(_button), dimmed);
+    });
+
+    testWidgets('disabled floating: a tap anywhere on it stays on it', (
+      tester,
+    ) async {
+      var behind = 0;
+      await tester.pumpWidget(
+        _harness(
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => behind++,
+                child: const SizedBox(width: 390, height: 300),
+              ),
+              const SizedBox(
+                width: 320,
+                child: AppButton.primary(
+                  label: 'Fertig',
+                  size: AppButtonSize.large,
+                  expand: true,
+                  floating: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      final rect = tester.getRect(_button);
+      // Beside the label, inside the capsule: on the padding.
+      await tester.tapAt(Offset(rect.right - 30, rect.top + 4));
+      await tester.tapAt(Offset(rect.left + 30, rect.bottom - 4));
+      expect(behind, 0);
+      await tester.tapAt(Offset(rect.left + 30, rect.top - 20));
+      expect(behind, 1);
+    });
+
     testWidgets('working: indicator replaces the icon, width stays, no taps', (
       tester,
     ) async {
@@ -450,6 +545,50 @@ void main() {
       expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
       expect(tester.getSize(_button), idle);
     });
+  });
+
+  // F1 I4: what floats above a button (the undo toast) computes its height.
+  group('heightOf matches the layout', () {
+    for (final c in const [
+      (1.0, 300.0, 'Einkauf abschließen', AppButtonSize.large, true),
+      (1.35, 200.0, 'Einkauf abschließen', AppButtonSize.large, true),
+      (2.0, 230.0, 'Abschließen', AppButtonSize.large, true),
+      (3.1, 320.0, 'Zutaten auf die Liste', AppButtonSize.regular, false),
+      (1.0, 140.0, 'Zutaten auf die Liste', AppButtonSize.regular, true),
+    ]) {
+      final (scale, width, label, size, withIcon) = c;
+      testWidgets('x$scale, $width pt, ${size.name}: $label', (tester) async {
+        await loadLayoutFonts();
+        late double computed;
+        await tester.pumpWidget(
+          _harness(
+            SizedBox(
+              width: width,
+              child: Builder(
+                builder: (context) {
+                  computed = AppButton.heightOf(
+                    context,
+                    label: label,
+                    maxWidth: width,
+                    size: size,
+                    withIcon: withIcon,
+                  );
+                  return AppButton.primary(
+                    label: label,
+                    icon: withIcon ? const AvoIcon(AvoIcons.check) : null,
+                    size: size,
+                    expand: true,
+                    onPressed: () {},
+                  );
+                },
+              ),
+            ),
+            textScale: scale,
+          ),
+        );
+        expect(computed, closeTo(tester.getSize(_button).height, 0.5));
+      });
+    }
   });
 
   group('accessibility', () {

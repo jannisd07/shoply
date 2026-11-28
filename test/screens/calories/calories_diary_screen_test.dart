@@ -499,15 +499,26 @@ void main() {
     expect(chip.bottom, lessThan(844));
   });
 
-  testWidgets('week and links: weight, challenge day and goal as values', (tester) async {
+  testWidgets('week heading and links: only weight and goals, no challenges', (tester) async {
     final env = await CalorieTestEnv.create(server: {kToday: usualDay()});
     final visited = await pumpCalories(tester, const CaloriesDiaryScreen(), overrides: env.overrides());
     await settle(tester);
 
     await reveal(tester, find.text('Goals'));
     expect(find.text('This week'), findsOneWidget);
+    // The week heading has no target while S15 is hidden: no button.
+    final handle = tester.ensureSemantics();
+    final heading = tester.getSemantics(find.bySemanticsLabel('This week'));
+    expect(heading.flagsCollection.isButton, isFalse);
+    expect(heading.flagsCollection.isHeader, isTrue);
+    handle.dispose();
+    final before = visited.length;
+    await tester.tap(find.text('This week'));
+    await settle(tester);
+    expect(visited.length, before);
     expect(find.text('72.4 kg'), findsOneWidget);
-    expect(find.text('16:8 · day 5'), findsOneWidget);
+    expect(find.text('Challenges'), findsNothing);
+    expect(find.text('16:8 · day 5'), findsNothing);
     expect(find.text('2,000 kcal'), findsOneWidget);
 
     await tester.tap(find.text('Goals'));

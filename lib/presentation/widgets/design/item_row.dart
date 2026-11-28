@@ -232,7 +232,8 @@ class ItemRow extends StatefulWidget {
 
   /// The image, laid out at 44 pt (52 pt large, 36 pt compact) and clipped
   /// to radius 10 (12, 9: give compact rows `ItemThumb(radius: 9)`): an [ItemThumb] or Teil B's `ArticleImage`. Decorative for
-  /// VoiceOver.
+  /// VoiceOver. A child of size zero (an `ArticleImage` without a picture)
+  /// drops the box and its gap, so the text moves up to the check zone.
   final Widget? thumb;
 
   /// At the end, centred on the text (Teil B's offer pill). Below the text
@@ -473,11 +474,12 @@ class _ItemRowState extends State<ItemRow> with SingleTickerProviderStateMixin {
     final showThumb = thumb != null && !ax;
     Widget? thumbBox;
     if (showThumb) {
-      thumbBox = ExcludeSemantics(
-        child: Opacity(
-          opacity: done ? _doneThumbOpacity : 1,
-          child: SizedBox.square(
-            dimension: m.thumb,
+      thumbBox = _ThumbSlot(
+        side: m.thumb,
+        gap: m.gap,
+        child: ExcludeSemantics(
+          child: Opacity(
+            opacity: done ? _doneThumbOpacity : 1,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(m.thumbRadius),
               child: thumb,
@@ -502,7 +504,7 @@ class _ItemRowState extends State<ItemRow> with SingleTickerProviderStateMixin {
               ? CrossAxisAlignment.start
               : CrossAxisAlignment.center,
           children: [
-            if (thumbBox != null) ...[thumbBox, SizedBox(width: m.gap)],
+            ?thumbBox,
             Expanded(
               child: AdaptiveTrailing(
                 gap: m.gap,
@@ -986,4 +988,84 @@ class _RenderAdaptiveTrailing extends RenderBox
   @override
   void paint(PaintingContext context, Offset offset) =>
       defaultPaint(context, offset);
+}
+
+/// The image box of an [ItemRow]: [side] square plus the [gap] after it, or
+/// nothing at all when [child] has no size (an `ArticleImage` without a
+/// picture), so the text moves up to the check zone instead of leaving an
+/// empty box.
+class _ThumbSlot extends SingleChildRenderObjectWidget {
+  const _ThumbSlot({required this.side, required this.gap, super.child});
+
+  final double side;
+  final double gap;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderThumbSlot(side, gap);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderThumbSlot renderObject,
+  ) {
+    renderObject
+      ..side = side
+      ..gap = gap;
+  }
+}
+
+class _RenderThumbSlot extends RenderShiftedBox {
+  _RenderThumbSlot(this._side, this._gap) : super(null);
+
+  double _side;
+  set side(double value) {
+    if (value == _side) return;
+    _side = value;
+    markNeedsLayout();
+  }
+
+  double _gap;
+  set gap(double value) {
+    if (value == _gap) return;
+    _gap = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints get _loose => BoxConstraints.loose(Size.square(_side));
+  BoxConstraints get _tight => BoxConstraints.tight(Size.square(_side));
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null || child.getDryLayout(_loose).isEmpty) {
+      return constraints.constrain(Size.zero);
+    }
+    return constraints.constrain(Size(_side + _gap, _side));
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.constrain(Size.zero);
+      return;
+    }
+    child.layout(_loose, parentUsesSize: true);
+    if (child.size.isEmpty) {
+      (child.parentData! as BoxParentData).offset = Offset.zero;
+      size = constraints.constrain(Size.zero);
+      return;
+    }
+    // Same size the image always had: a tight square of [side].
+    child.layout(_tight, parentUsesSize: true);
+    (child.parentData! as BoxParentData).offset = Offset.zero;
+    size = constraints.constrain(Size(_side + _gap, _side));
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _side + _gap;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _side + _gap;
 }

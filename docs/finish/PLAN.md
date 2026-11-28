@@ -85,10 +85,10 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 
 | Simulator | iOS | Angemeldet | Belegt von |
 |---|---|---|---|
-| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | F1 (worktree-f1-liste) |
+| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | frei |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | offen (App installiert 27.11.2026) | F3 (worktree-f3-angebote-einkauf) |
 | iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | nein | F5 (f5-glas-1297f7) |
-| iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | F6 (f6-kalorien-d2c227) |
+| iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | frei |
 | Avo Vorschau (iPhone 17 Pro) `CE628BBB-C9DB-4545-9ED1-318B894D5346` | 26.5 | offen | **reserviert für den Owner**: die Hauptsitzung installiert dort nach jedem fertigen Paket den aktuellen `main`. Sitzungen benutzen ihn nicht. |
 
 ## Pakete
@@ -97,12 +97,12 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 
 | Paket | Stand | Wartet auf | Dateien (grob) |
 |---|---|---|---|
-| F1 Liste und Einkaufsmodus: Bugs und Feinschliff | in Arbeit (worktree-f1-liste, 27.11.2026 17:27) | – | `lib/presentation/screens/lists/{list_detail,shopping_mode,item_editor}_screen.dart`, `screens/lists/widgets/`, `ItemsNotifier`/`ItemRepository`, `widgets/design/avo_toast.dart`, `ios/Runner/NativeChannels/` (Haptik) |
+| F1 Liste und Einkaufsmodus: Bugs und Feinschliff | erledigt (28.11.2026, 873ccbb + 2cf551c) | – | `lib/presentation/screens/lists/{list_detail,shopping_mode,item_editor}_screen.dart`, `screens/lists/widgets/`, `ItemsNotifier`/`ItemRepository`, `widgets/design/avo_toast.dart`, `ios/Runner/NativeChannels/` (Haptik) |
 | F3 Angebote, Einkauf abschließen, Verlauf | in Arbeit (worktree-f3-angebote-einkauf, 27.11.2026 17:27) | – | `lib/presentation/screens/offers/`, `screens/history/`, B8-Dienste und -Provider |
 | F7 Release-Vorbereitung TestFlight | erledigt (27.11.2026, a64f976) | – | `pubspec.yaml` (Version), `ios/Runner/Info.plist`, `ios/PrivacyInfo.xcprivacy`, App-Name, `core/constants/legal_links.dart`, `docs/finish/OWNER.md` |
 | F2 Listen-Übersicht, Teilen, Beitreten | offen | F1 | `screens/lists/{all_lists,list_settings}_screen.dart`, Teilen-Widgets, `lib/routes/`, `ListRepository`, `web/` (AASA) |
 | F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | in Arbeit (f5-glas-1297f7, 27.11.2026 19:15) | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
-| F6 Kalorien und Wochenplan für TestFlight | in Arbeit (f6-kalorien-d2c227, 27.11.2026 19:15) | – | `screens/calories/`, Modul-Schalter |
+| F6 Kalorien und Wochenplan für TestFlight | erledigt (27.11.2026, 89d0aa4) | – | `screens/calories/`, Modul-Schalter |
 | F4 Apple-Gefühl Teil 1: Home, Listen-Tab, Profil, Onboarding | offen | F1, F2 | `screens/home/`, `screens/profile/`, `screens/onboarding/`, `screens/auth/`, `main_scaffold.dart` |
 | F8 Gesamttest wie die Mutter, Leistung, letzte Fehler | offen | F1–F7 | alles, nur Fehlerbehebung |
 | F9 Konto löschen: Edge Function `delete-account` | offen | – | neu `supabase/functions/delete-account/` (nicht deployen), `screens/profile/account/account_backend_supabase.dart`, `docs/finish/OWNER.md` |
@@ -214,6 +214,31 @@ eintragen.
 ## Ergebnis der Pakete
 
 (Neueste oben. Je Paket 3–6 Zeilen.)
+
+**F1 (28.11.2026, 873ccbb + 2cf551c):** Undo im Hinweis: Der Tipp kam erst nach Ablauf (4 s) an und traf die Zeile
+darunter; jetzt bleibt danach 0,8 s nur die „Widerrufen“-Stelle aktiv und führt die Aktion aus, und `GlassSurface`
+lässt keine Tipps mehr durch das native Glas (betrifft alle schwebenden Flächen). „Einkauf abschließen“ deckend, keine
+leeren Bild-Kästchen, Return schickt ab, Kategorie Tiefkühl, nativer Haptik-Kanal, Offline-Warteschlange
+`ItemWriteQueue` mit Löschen-halten/Widerrufen (gleiche ID). Vier Reviews (Teile, Re-Reviews, Gesamt) eingearbeitet.
+Im Simulator gesehen: Knopf, Platzhalter, Return, Kategorie, Seitenrand des Postleitzahl-Hinweises, Toast-Logs; der
+Undo-Tipp selbst ließ sich unter Last (Swap voll, Eingaben 5–10 s verzögert) im Simulator nicht in 4 s auslösen, nur
+per Widget-Test belegt: **F8 prüft ihn am Gerät/Simulator ohne Last.** Offen/neu: F3/F5/F6 sollen schwebende Leisten
+unten (z. B. Rezept-Detail) in `AvoToastClearance` legen, sonst liegt der Hinweis darauf; F5: Avo-Karte zeigt bei
+wartenden Artikeln „hinzugefügt“; F4: Abmelde-Dialog soll `ItemWriteQueue.pendingCount` zeigen (K18); F4/F5:
+deaktivierte `GlassIconButton` noch mit 40 % Deckkraft; F8: ~15 weitere States legen AnimationController erst lazy an;
+F10/Owner: Insert mit App-`id` und Trigger auf `updated_at` (OWNER.md §1). An F3: `checkout_flow.dart` und
+`trip_history_provider.dart` warten jetzt vor dem Speichern bzw. erneuten Senden auf die Warteschlange (`flushWrites`).
+
+**F6 (27.11.2026, 89d0aa4):** `bash tool/design_check.sh` ist auf allen 313 Dateien grün. Gewicht (S16) und „Was kann
+ich essen?“ (S21) sind klein in D2 neu gebaut (inline eintragen, Wischen zum Löschen mit Rückgängig, Health-Löschung
+wird beim Rückgängig zurückgenommen; Rezept öffnet über dem Home-Tab). Woche (S15) und Challenges (S19) sind gelöscht,
+`/calories/week` und `/calories/challenges` leiten aufs Tagebuch, Challenges-Zeile und Wochen-Tap sind weg. Neu:
+`weight`/`goals`/`ideas` stehen hinter `ModuleGate` (vorher bei Modul aus per Link offen). Wochenplan geprüft: bleibt
+bei `released: false` überall aus, auch bei gespeichertem `meal_plan: true` (Test). Tagebuch-Fix wie bei F3: ein
+`late final` AnimationController wurde erst in `dispose` angelegt („deactivated widget's ancestor“); dasselbe Muster
+ist ein Kandidat für die roten Rezepte-Tests (F5). Kalorien-, Routen-, Modul- und Übersetzungstests: 1476 grün; ganze
+Suite und Simulator-Screenshot offen (Last über 200, nur 8,4 GB frei; für F8). Offen in OPEN-ISSUES §5: S15/S19 neu in D2, Restpunkte
+von S16/S21, Avo-Tool-Text zu Challenges.
 
 **F7 (27.11.2026, a64f976):** Version 1.2.0+32. Berechtigungstexte gegen den Code geprüft, Deutsch in `Info.plist`,
 Englisch über `InfoPlist.strings`; Health fragt nur noch Schreibrechte an (Lesen hatte keine Funktion); Privacy

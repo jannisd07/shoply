@@ -34,7 +34,7 @@ class ItemRepository {
           .single();
       return response['name'] as String?;
     } catch (e) {
-      debugPrint('⚠️ [ITEM_REPO] Failed to get list name: $e');
+      debugPrint('⚠️ [ITEM_REPO] Failed to get list name: ${e.runtimeType}');
       return null;
     }
   }
@@ -93,7 +93,7 @@ class ItemRepository {
     double? priceOldValue,
     bool autoParse = true,
   }) async {
-    debugPrint('🔵 [ITEM_REPO] addItem "$name" → list $listId');
+    debugPrint('🔵 [ITEM_REPO] addItem → list $listId');
 
     final userId = _supabase.currentUser?.id;
     if (userId == null) {
@@ -122,11 +122,11 @@ class ItemRepository {
           parsedUnit = null;
         }
 
-        debugPrint(
-          '✅ [ITEM_REPO] Parsed "$name" → name="$parsedName", qty=$parsedQuantity, unit=$parsedUnit',
-        );
+        debugPrint('✅ [ITEM_REPO] Parsed the amount and unit');
       } catch (e) {
-        debugPrint('⚠️ [ITEM_REPO] Auto-parse failed, using original: $e');
+        debugPrint(
+          '⚠️ [ITEM_REPO] Auto-parse failed, using original: ${e.runtimeType}',
+        );
       }
     }
 
@@ -148,9 +148,7 @@ class ItemRepository {
         final existingItem = sameUnit.first;
         final newQuantity = existingItem.quantity + parsedQuantity;
 
-        debugPrint(
-          '🔄 [ITEM_REPO] Merging into "${existingItem.name}": ${existingItem.quantity} + $parsedQuantity = $newQuantity',
-        );
+        debugPrint('🔄 [ITEM_REPO] Merging into an open item of the same name');
 
         final updatedResponse = await _supabase
             .from('shopping_items')
@@ -224,9 +222,102 @@ class ItemRepository {
       // to avoid duplicates when other addItem() callers exist.
       return model;
     } catch (e) {
-      debugPrint('❌ [ITEM_REPO] Database insert failed for "$parsedName": $e');
+      debugPrint('❌ [ITEM_REPO] Database insert failed: ${e.runtimeType}');
       rethrow;
     }
+  }
+
+  /// Inserts one item as a row of its own, with the row id [id] made on the
+  /// device (the write queue's adds): never merged into an existing item,
+  /// so later writes of the queue reach exactly this row, and a repeated
+  /// insert of the same [id] fails with 23505 instead of adding a second
+  /// row or doubling an amount. [id] null lets the server pick one.
+  ///
+  /// Like [addItem] it parses amount and unit out of the text when none
+  /// were given and [autoParse] is set, categorizes locally at once when
+  /// [category] is null and refines it in the background. Sends no push.
+  /// Throws an [AuthException] when nobody is signed in.
+  Future<ShoppingItemModel> insertItem({
+    String? id,
+    required String listId,
+    required String name,
+    double quantity = 1.0,
+    String? unit,
+    String? category,
+    String? notes,
+    bool isDietWarning = false,
+    String? barcode,
+    double? price,
+    String? priceCurrency,
+    String? priceRetailer,
+    String? priceUnit,
+    double? priceOldValue,
+    bool autoParse = true,
+  }) async {
+    final userId = _supabase.currentUser?.id;
+    if (userId == null) throw const AuthException('User not authenticated');
+
+    var parsedName = name;
+    var parsedQuantity = quantity;
+    var parsedUnit = unit;
+    if (autoParse &&
+        quantity == 1.0 &&
+        unit == null &&
+        _containsDigit.hasMatch(name)) {
+      try {
+        final parsed = await _categories.parseIngredient(name);
+        parsedName = parsed['name'] as String? ?? name;
+        parsedQuantity = (parsed['amount'] as num?)?.toDouble() ?? 1.0;
+        parsedUnit = parsed['unit'] as String?;
+        if (parsedUnit == 'pcs' || parsedUnit == 'pc') parsedUnit = null;
+      } catch (e) {
+        debugPrint('⚠️ [ITEM_REPO] Auto-parse failed: ${e.runtimeType}');
+      }
+    }
+
+    final finalCategory = category ?? _categories.categorizeLocal(parsedName);
+    final response = await _supabase
+        .from('shopping_items')
+        .insert({
+          'id': ?id,
+          'list_id': listId,
+          'name': parsedName,
+          'quantity': parsedQuantity,
+          'unit': parsedUnit,
+          'category': finalCategory,
+          'category_id': finalCategory,
+          'language': LanguageDetectionService.detectLanguage(parsedName),
+          'notes': notes,
+          'is_diet_warning': isDietWarning,
+          'barcode': barcode,
+          'added_by': userId,
+          if (price != null)
+            ..._priceFields(
+              price,
+              priceCurrency,
+              priceRetailer,
+              priceUnit,
+              priceOldValue,
+            ),
+        })
+        .select()
+        .single();
+    await _touchList(listId);
+    final model = ShoppingItemModel.fromJson(response);
+    if (category == null) {
+      unawaited(_refineInBackground(model.id, parsedName, finalCategory));
+    }
+    return model;
+  }
+
+  /// The row [id], or null when it does not exist (or is not visible).
+  Future<ShoppingItemModel?> getItem(String id) async {
+    final row = await _supabase
+        .from('shopping_items')
+        .select()
+        .eq('id', id)
+        .maybeSingle();
+    return row == null ? null : ShoppingItemModel.fromJson(row);
   }
 
   /// Puts several items on [listId] at once, in one insert plus one update
@@ -474,7 +565,7 @@ class ItemRepository {
           .update({'category': category, 'category_id': category})
           .eq('id', itemId);
     } catch (e) {
-      debugPrint('⚠️ [ITEM_REPO] Background category failed for "$name": $e');
+      debugPrint('⚠️ [ITEM_REPO] Background category failed: ${e.runtimeType}');
     }
   }
 
@@ -567,6 +658,28 @@ class ItemRepository {
     );
   }
 
+  /// Puts a deleted row back with its own id and every column it had
+  /// (name, amount, unit, category, note, position, checked state, price,
+  /// `created_at`, `added_by`): "Widerrufen" after the delete already
+  /// reached the server. Sends no push. Throws when the server refuses it
+  /// (for example a policy that does not allow the id or `added_by`); the
+  /// caller then adds the item as a new row instead.
+  Future<ShoppingItemModel> restoreItem(ShoppingItemModel item) async {
+    final row = {
+      ...item.toJson(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    // Only sent when the row had it: the column is not in every schema.
+    if (row['sort_order'] == null) row.remove('sort_order');
+    final response = await _supabase
+        .from('shopping_items')
+        .insert(row)
+        .select()
+        .single();
+    await _touchList(item.listId);
+    return ShoppingItemModel.fromJson(response);
+  }
+
   /// Deletes the items [ids] of [listId] in one call, touches the list once
   /// and sends no push per item (A-V23: the checked items after a trip;
   /// the trip push says enough). Ids of other lists are never touched.
@@ -606,7 +719,7 @@ class ItemRepository {
           .update({'updated_at': DateTime.now().toUtc().toIso8601String()})
           .eq('id', listId);
     } catch (e) {
-      debugPrint('⚠️ [ITEM_REPO] Failed to touch list: $e');
+      debugPrint('⚠️ [ITEM_REPO] Failed to touch list: ${e.runtimeType}');
     }
   }
 
@@ -641,6 +754,21 @@ class ItemRepository {
         '🔵 [ITEM_REPO] Realtime subscription closed for list $listId',
       );
     }
+  }
+
+  /// Notify the other list members that [item] was checked off or opened
+  /// again (a check-off sent by the write queue). Fire-and-forget.
+  void sendItemToggledNotification(ShoppingItemModel item) {
+    final action = item.isChecked ? 'checked off' : 'unchecked';
+    _notifyListMembers(
+      listId: item.listId,
+      body: (actor) => '$actor $action "${item.name}"',
+      data: {
+        'type': 'item_toggled',
+        'listId': item.listId,
+        'isChecked': item.isChecked,
+      },
+    );
   }
 
   /// Notify the other list members that an item was added. Fire-and-forget.
@@ -692,7 +820,9 @@ class ItemRepository {
           data: data,
         );
       } catch (e) {
-        debugPrint('❌ [ITEM_REPO] Failed to notify list members: $e');
+        debugPrint(
+          '❌ [ITEM_REPO] Failed to notify list members: ${e.runtimeType}',
+        );
       }
     }());
   }

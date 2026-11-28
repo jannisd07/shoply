@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import 'package:shoply/core/design/design.dart';
@@ -20,10 +22,9 @@ const double _footnoteAtLarge = 13; // footnote size at the default category
 const double _clockAx = 22;
 
 /// The finish capsule with only its check mark (from AX3 on): D2 height,
-/// glyph a little larger than the label icon, dimmed like `AppButton`.
+/// glyph a little larger than the label icon.
 const double _finishHeight = 54; // D2
 const double _finishIcon = 26;
-const double _disabledOpacity = 0.4; // Konzept 00 §12.20
 
 /// Space between the "+" circle and the finish capsule.
 const double _barGap = AvoSpacing.m;
@@ -139,9 +140,11 @@ class ScreenOnChip extends StatelessWidget {
 
 /// The floating bottom of the shopping mode: a glass "+" to add an item and
 /// the tinted capsule "Einkauf abschließen" (D2, 54 pt). [onFinish] null
-/// dims the capsule (nothing checked yet). From AX1 on the capsule says
-/// "Abschließen", from AX3 on it shows only the check mark; VoiceOver keeps
-/// the full label.
+/// shows the capsule dimmed (nothing checked yet): `AppButton`'s disabled
+/// state, untinted glass with a `tertiaryLabel` label, never translucent,
+/// and its whole shape takes taps so none reach the row behind. From AX1 on
+/// the capsule says "Abschließen", from AX3 on it shows only the check
+/// mark; VoiceOver keeps the full label.
 ///
 /// [twin] draws the same layout without glass for the spacer at the end of
 /// the scroll view.
@@ -167,6 +170,43 @@ class ShoppingBottomBar extends StatelessWidget {
   static double bottomOffset(BuildContext context) =>
       ShellInsets.tabBarBottom(context) + _barAboveTabBarBottom;
 
+  /// Distance of the bar's top edge from the screen bottom, computed from
+  /// the same inputs as its layout (never measured): where the undo toast
+  /// rests 8 pt above (Konzept 11 §5.2 item 10).
+  static double topOffset(BuildContext context) =>
+      bottomOffset(context) + height(context);
+
+  /// Height of the bar at the current width and text size: the finish
+  /// capsule ([AppButton.heightOf], with a wrapped label), from AX3 on the
+  /// 54 pt mark; never lower than the "+" circle.
+  static double height(BuildContext context) {
+    final typography = context.typography;
+    if (typography.category.index >= ContentSizeCategory.ax3.index) {
+      return math.max(_finishHeight, AvoSizes.toolbarButton);
+    }
+    final capsule =
+        MediaQuery.sizeOf(context).width -
+        2 * AvoSpacing.screen -
+        AvoSizes.toolbarButton -
+        _barGap;
+    return math.max(
+      AvoSizes.toolbarButton,
+      AppButton.heightOf(
+        context,
+        label: _label(context),
+        maxWidth: capsule,
+        size: AppButtonSize.large,
+        withIcon: true,
+      ),
+    );
+  }
+
+  /// "Einkauf abschließen", from AX1 on "Abschließen".
+  static String _label(BuildContext context) =>
+      context.typography.category.isAccessibility
+      ? context.tr('list_shop_finish_short')
+      : context.tr('list_shop_finish');
+
   @override
   Widget build(BuildContext context) {
     final full = context.tr('list_shop_finish');
@@ -177,9 +217,9 @@ class ShoppingBottomBar extends StatelessWidget {
     } else {
       final short = category.isAccessibility;
       final button = AppButton.primary(
-        label: short ? context.tr('list_shop_finish_short') : full,
-        // AvoIcon does not read the IconTheme: colour it like the label.
-        icon: AvoIcon(AvoIcons.check, color: context.colors.onTint),
+        label: _label(context),
+        // Coloured by the button: white on the tint, grey while dimmed.
+        icon: const AvoIcon(AvoIcons.check),
         onPressed: onFinish,
         size: AppButtonSize.large,
         expand: true,
@@ -215,9 +255,11 @@ class ShoppingBottomBar extends StatelessWidget {
   }
 }
 
-/// The tinted 54 pt capsule with only the check mark, from AX3 on (Konzept
-/// 11 §5.2, E-08): the label would wrap into a tall block over the list.
-/// VoiceOver reads [label].
+/// The 54 pt capsule with only the check mark, from AX3 on (Konzept 11
+/// §5.2, E-08): the label would wrap into a tall block over the list.
+/// VoiceOver reads [label]. Without [onPressed] it is dimmed like
+/// `AppButton`: untinted glass with a `tertiaryLabel` mark, no opacity; its
+/// [PressableScale] takes taps on the whole shape either way.
 class _FinishIconCapsule extends StatelessWidget {
   const _FinishIconCapsule({
     required this.label,
@@ -239,20 +281,19 @@ class _FinishIconCapsule extends StatelessWidget {
         child: AvoIcon(
           AvoIcons.check,
           size: _finishIcon,
-          color: context.colors.onTint,
+          color: enabled ? context.colors.onTint : context.colors.tertiaryLabel,
         ),
       ),
     );
     final radius = AvoRadii.capsule(_finishHeight);
-    Widget surface = twin
-        ? ContentGlass(radius: radius, tinted: true, child: face)
+    final surface = twin
+        ? ContentGlass(radius: radius, tinted: enabled, child: face)
         : GlassSurface(
             shape: GlassShape.rounded,
             radius: radius,
-            tinted: true,
+            tinted: enabled,
             child: face,
           );
-    if (!enabled) surface = Opacity(opacity: _disabledOpacity, child: surface);
     return Semantics(
       container: true,
       button: true,

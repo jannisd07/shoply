@@ -598,6 +598,7 @@ Future<GoRouter> pumpCaloriesFlow(
         ],
       ),
       ...caloriesRootRoutes,
+      GoRoute(path: '/recipe/:id', builder: (_, s) => Text('Rezept ${s.pathParameters['id']}')),
       GoRoute(path: '/pro', builder: (_, __) => const Text('Pro')),
     ],
   );

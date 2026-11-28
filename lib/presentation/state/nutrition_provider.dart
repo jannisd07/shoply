@@ -546,6 +546,13 @@ class CalorieDiary {
 
   void _enqueue(CalorieBackend b, QueuedWrite w) => unawaited(b.queue.enqueue(w));
 
+  /// Queues [w] and waits (at most a few seconds) for the first flush, so a
+  /// screen that reloads right after sees the write; offline it stays queued.
+  Future<void> _flushed(CalorieBackend b, QueuedWrite w) => b.queue
+      .enqueue(w)
+      .timeout(const Duration(seconds: 3), onTimeout: () {})
+      .catchError((Object e) => debugPrint('⚠️ [CALORIES] Write stays queued: $e'));
+
   // Food
 
   Future<FoodLogEntry> addFood(FoodLogEntry entry) async {
@@ -785,7 +792,9 @@ class CalorieDiary {
   Future<void> logWeight(double kg, {required DateTime date, String? note}) async {
     final b = await _backend();
     final key = calorieDayKey(date);
-    _enqueue(b, QueuedWrite.upsert(
+    // A pending Health delete for this day (undo after a delete) is off.
+    await _health?.cancelDelete(HealthSyncIds.weight(key));
+    await _flushed(b, QueuedWrite.upsert(
       kind: CalorieWriteKinds.weight,
       entityId: key,
       dateKey: key,
@@ -803,7 +812,7 @@ class CalorieDiary {
   Future<void> deleteWeight(DateTime date) async {
     final b = await _backend();
     final key = calorieDayKey(date);
-    _enqueue(b, QueuedWrite.delete(kind: CalorieWriteKinds.weight, entityId: key, dateKey: key));
+    await _flushed(b, QueuedWrite.delete(kind: CalorieWriteKinds.weight, entityId: key, dateKey: key));
     unawaited(_health?.scheduleDelete(HealthSyncIds.weight(key)));
   }
 
@@ -948,7 +957,7 @@ final calorieGoalStateProvider = Provider.autoDispose<CalorieGoalState>((ref) {
   );
 });
 
-// ── Old screens still in use (week, weight; until their slices) ───────
+// ── Old look-back and weight data (Avo tools, weight screen) ───────
 
 /// The assembled weekly look-back, or null while no goal is configured.
 /// Fetches its inputs in one go, so one change invalidates one provider.

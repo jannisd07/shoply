@@ -180,12 +180,13 @@ Widget _itemRow(
   AvoCardScope s,
   ShoppingItemModel item, {
   VoidCallback? onOpen,
+  bool reserveImage = false,
 }) {
   final canCheck = item.id.isNotEmpty && !item.id.startsWith('pending-');
   return ItemRow(
     title: item.name,
     subtitle: itemSubtitle(context, item),
-    thumb: ArticleImage(item: item),
+    thumb: ArticleImage(item: item, reserveSlot: reserveImage),
     checked: s.chat.isChecked(item),
     onToggle: canCheck ? (v) => s.chat.setChecked(item, v) : null,
     onTap: onOpen,
@@ -251,10 +252,19 @@ class AvoListItemsSection extends ConsumerWidget {
         store,
       ),
       leading: const AvoSymbolTile(icon: AvoIcon(AvoIcons.cart)),
-      detailIndent: ItemRow.separatorIndentOf(context),
+      detailIndent: ItemRow.separatorIndentOf(
+        context,
+        withThumb: articleImagesInRows(context, ref, open),
+      ),
       details: [
         for (final item in open)
-          _itemRow(context, scope, item, onOpen: openList),
+          _itemRow(
+            context,
+            scope,
+            item,
+            onOpen: openList,
+            reserveImage: articleImagesInRows(context, ref, open),
+          ),
       ],
       onOpen: openList,
       seeAllLabel: context.tr('avo_see_all_in', params: {'list': name}),
@@ -339,12 +349,21 @@ class AvoListChangeSection extends ConsumerWidget {
           c.kind == AvoListChangeKind.checked ? AvoIcons.check : AvoIcons.cart,
         ),
       ),
-      detailIndent: ItemRow.separatorIndentOf(context),
+      detailIndent: ItemRow.separatorIndentOf(
+        context,
+        withThumb: articleImagesInRows(context, ref, c.items),
+      ),
       details: state == AvoSectionState.undone
           ? const []
           : [
               for (final i in c.items)
-                _itemRow(context, scope, i, onOpen: openList),
+                _itemRow(
+                  context,
+                  scope,
+                  i,
+                  onOpen: openList,
+                  reserveImage: articleImagesInRows(context, ref, c.items),
+                ),
             ],
       onOpen: openList,
       seeAllLabel: context.tr('avo_see_all_in', params: {'list': c.listName}),
