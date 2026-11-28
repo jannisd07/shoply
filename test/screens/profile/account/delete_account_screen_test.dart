@@ -202,6 +202,34 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
+    testWidgets('reauth required: confirm text, next tap confirms again', (
+      tester,
+    ) async {
+      final world = AccountTestWorld();
+      await pumpAccount(tester, const DeleteAccountScreen(), world);
+      await _tapDelete(tester);
+      world.deletion.nextError = const AccountReauthRequired();
+      await tester.tap(_inAlert('Delete'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Confirming didn’t work. Nothing was deleted.'),
+        findsOneWidget,
+      );
+      expect(world.session.calls, isEmpty);
+
+      await tester.ensureVisible(find.text('Try again'));
+      await tester.pump();
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      // The old proof is gone: the Apple sheet opens again.
+      expect(
+        world.deletion.calls.where((c) => c == 'confirm:apple'),
+        hasLength(2),
+      );
+      await tester.tap(_inAlert('Cancel'));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('an old proof asks again', (tester) async {
       final world = AccountTestWorld();
       await pumpAccount(tester, const DeleteAccountScreen(), world);

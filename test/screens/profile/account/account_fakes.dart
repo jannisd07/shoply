@@ -89,6 +89,7 @@ class FakeAccountDeletion with _Recorder implements AccountDeletionService {
       appleAuthorizationCode: method == SignInMethod.apple
           ? 'apple-code'
           : null,
+      appleIdentityToken: method == SignInMethod.apple ? 'apple-token' : null,
     );
   }
 
