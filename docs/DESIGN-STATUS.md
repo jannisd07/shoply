@@ -27,8 +27,13 @@ Mockups: Design-Leinwand "Shoply Redesign", Seite "D2 · Glas" (Home, Liste, Rez
 Vollbild, Komponenten-Blatt mit Tokens). Die Komponenten-Seite ist die Vorlage für die Flutter-Umsetzung.
 
 - **Tab-Leiste:** eine Glas-Kapsel mit 5 Tabs: Home · Listen · Avo · Rezepte (Besteck-Icon wie bisher) · Profil.
-  Aktiver Tab: gefülltes grünes Icon auf sanftem grünem Schein, sonst Linien-Icons. Kein separater Avo-Button,
-  kein Profil-Avatar in der Kopfzeile.
+  Kein separater Avo-Button, kein Profil-Avatar in der Kopfzeile.
+  - **iOS 26 und neuer** (seit 13.12.2026, G1): die echte System-Tab-Bar (`NativeTabBar`, ein `UITabBar`). Glas,
+    Auswahl-Linse, Maße, Large Content Viewer und Bedienungshilfen kommen vom System. SF Symbols (`house`, `cart`,
+    `sparkles`, `fork.knife`, `person.crop.circle`; gewählt `.fill`, wo es das gibt), Auswahl in `colors.tint`, Hell/Dunkel nach
+    App-Thema. Kein Minimieren beim Scrollen, keine eigene Haptik beim Tab-Wechsel.
+  - **Android und iOS < 26:** die D2-Kapsel `AppTabBar`. Aktiver Tab: gefülltes grünes Icon auf sanftem grünem
+    Schein, sonst Linien-Icons.
 - **Home** ("Für dich"): Avo oben, "Dein November" (Ausgaben, Gespart, Einkäufe), Ausgaben im Monatsvergleich,
   Sparziel, **Kalorien heute** (Ring + Makros, "Mahlzeit hinzufügen" als Vollbild), Für-dich-Kacheln,
   Top-Listen, letzte Einkäufe, Rezeptempfehlung.

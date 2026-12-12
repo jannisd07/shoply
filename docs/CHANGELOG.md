@@ -2,6 +2,19 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-12-13: Echte iOS-26-Tab-Bar (Nacht-Paket G1)
+
+- Ab iOS 26 zeigt die Shell die System-Tab-Bar statt der in Flutter gezeichneten `AppTabBar`: ein `UITabBar` als
+  Platform View `shoply/tab_bar` (`ios/Runner/NativeTabBar.swift`, Dart `NativeTabBar`). Glas, Auswahl-Linse (auch beim
+  Ziehen über die Tabs), SF Symbols, Large Content Viewer, VoiceOver und Bedienungshilfen kommen von UIKit. Android und
+  iOS < 26 behalten `AppTabBar`; `StatefulShellRoute` und Routen bleiben.
+- `ShellInsets` nimmt UIKits Messung (`TabBarGeometry`) statt der D2-Konstanten: Kapsel 21 pt über dem Rand, 62 pt hoch,
+  21 pt seitlich (iPhone 17 Pro, iOS 26.0). Neu: `ShellInsets.tabBarHeight`, `tabBarTop`, `tabBarSide`.
+- Erneuter Tipp auf den aktiven Tab: zurück zur Wurzel, an der Wurzel nach oben scrollen. Bei offener Tastatur ist die
+  Leiste weg, Vollbild-Routen decken sie ab wie bisher.
+- Bewusst nicht: Minimieren beim Scrollen, runder Avo-Knopf (beides nur mit `UITabBarController`), eigene Haptik.
+  Gründe in `docs/superpowers/specs/2026-12-13-native-tab-bar.md`.
+
 ## 2026-12-13: G8 Server-Rechte für Listen und Profile (nicht angewendet)
 
 - Zwei Migrationen für die Sicherheitslücken aus dem F7-Scan: Stufe 1 (`20261213000000_g8_server_rights.sql`, bricht

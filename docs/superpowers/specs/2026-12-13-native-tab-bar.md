@@ -111,7 +111,20 @@ Leiste), keine pro Listenzeile. Messung auf Gerät mit `flutter run --profile` s
 
 ## Kanal `shoply/tab_bar`
 
-_(siehe `ios/Runner/NativeTabBar.swift`, Kopfkommentar; wird nach dem Spike vervollständigt)_
+Platform View `shoply/tab_bar` (Fabrik in `AppDelegate.swift`, Gesten-Politik „eager“), je View ein Kanal
+`shoply/tab_bar/<id>`, `StandardMessageCodec`. Quelle der Wahrheit ist der Kopfkommentar in
+`ios/Runner/NativeTabBar.swift`.
+
+| Richtung | Methode | Inhalt |
+|---|---|---|
+| Dart → nativ | `creationParams`, `update` | `items` (Liste aus `title`, `symbol`, `selectedSymbol`, `accessibilityId`), `selectedIndex`, `tint` (ARGB), `style` (`light`/`dark`). Nur Änderungen werden geschickt. |
+| Dart → nativ | `select` | Index, setzt die Auswahl ohne Tipp |
+| Dart → nativ | `metrics` | gibt die Maße unten zurück |
+| nativ → Dart | `didSelect` | Index, auch für den schon gewählten Tab |
+| nativ → Dart | `metrics` | `height` (ganze View inkl. 14 pt Luft), `width`, `barHeight`, `platterLeft/Top/Right/Bottom` (ruhende Kapsel), `safeBottom` – nur wenn sich Breite, Höhe, Safe Area oder Textgröße ändern |
+
+Dart: `NativeTabBar` (`lib/presentation/widgets/design/native_tab_bar.dart`) gibt der View die gemeldete Höhe und
+lässt Treffer außerhalb der Kapsel an Flutter durch. `MainScaffold` legt die Maße als `TabBarGeometry` über die Tabs.
 
 ## Prüfung
 

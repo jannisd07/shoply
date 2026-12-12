@@ -38,15 +38,31 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
 
 ## Navigation
 
-- GoRouter mit `StatefulShellRoute` für die Tabs (Home, Rezepte, Profil). Avo-Chat (`/avo`) und Listen-Detail
-  (`/lists/:listId`) liegen **außerhalb** der Shell, also ohne Navbar. Dorthin immer mit `context.push`, nicht `go`.
+- GoRouter mit `StatefulShellRoute` für die fünf Tabs (Home, Listen, Avo, Rezepte, Profil; `AppBranch`), jeder Tab
+  behält seinen Zustand. Routen auf dem Root-Navigator (`rootNavigatorKey`: Einkaufsmodus, Editoren, Paywall …) öffnen
+  als Vollbild über der Tab-Leiste. Unterseiten immer mit `context.push` öffnen, nicht `go`.
+- Tab-Leiste (`MainScaffold`): Ab iOS 26 die echte System-Tab-Bar, ein eigenständiger `UITabBar` als Platform View
+  `shoply/tab_bar` (`ios/Runner/NativeTabBar.swift`, in `AppDelegate.swift` registriert, Gesten „eager“; Dart:
+  `widgets/design/native_tab_bar.dart`). UIKit zeichnet Glas-Kapsel, Auswahl-Linse (folgt auch dem Finger beim Ziehen),
+  SF Symbols, Large Content Viewer, VoiceOver, Dark Mode, Kontrast und reduzierte Transparenz. Flutter gibt Tabs,
+  Auswahl, Tönung (`context.colors.tint`) und Hell/Dunkel aus dem App-Thema vor. Kanal pro View `shoply/tab_bar/<id>`:
+  `update`, `select`, `metrics` hin, `didSelect`, `metrics` zurück. Die View liegt randlos ganz unten, mit 14 pt Luft
+  über der Kapsel für die angehobene Linse; Treffer außerhalb der Kapsel gehen an Flutter. Android und iOS < 26 zeigen
+  weiter die D2-Kapsel `AppTabBar` (Weiche `MainScaffold.useSystemTabBar`).
+- Erneuter Tipp auf den aktiven Tab: auf einer Unterseite zurück zur Wurzel, an der Wurzel nach oben scrollen
+  (`scrollTabToTop`). Bei offener Tastatur ist die Leiste unsichtbar (`Offstage`). Kein Minimieren beim Scrollen und
+  kein runder Avo-Knopf, beides gibt es nur im `UITabBarController` (Gründe in
+  `docs/superpowers/specs/2026-12-13-native-tab-bar.md`, „Entscheidungen der Nacht“).
 - Die Paywall `/pro` ist eine `ZoomPage` (`widgets/design/zoom_page.dart`): Sie wächst aus dem Element, das sie
   geöffnet hat, und schrumpft dorthin zurück (Zurück-Wischen 1:1, Reduce Motion: Überblendung). Öffnen über
   `ProGate.run`/`ProGate.openPaywall(origin:)`; ein schlichtes `context.push` wächst aus dem letzten Tipp
   (`ZoomOrigin`, in `app.dart` gestartet).
 - Der Redirect macht keine Netzwerkabfrage mehr. Das Onboarding-Flag wird gecacht, sobald es `true` ist.
-- Screens, die *innerhalb* der Shell gepusht werden, müssen unten `MainScaffold.getNavbarClearance(context) + 16`
-  Abstand lassen.
+- Abstand zur Tab-Leiste nur über `ShellInsets` (`core/design/avo_metrics.dart`): `bottom` (enthält schon 16 pt),
+  `aboveTabBar`, `tabBarBottom`, `tabBarHeight`, `tabBarTop`, `tabBarSide`. Mit System-Bar liest es UIKits Messung aus
+  `TabBarGeometry`, das die Shell über die Tabs legt (iPhone 17 Pro, iOS 26.0: Kapsel 21 pt über dem Rand, 62 pt hoch,
+  21 pt seitlich; D2 war 20/64/12). Außerhalb der Shell (Root-Navigator-Routen, Root-Overlay, `AvoToastHost`) gelten
+  die D2-Werte. Ältere Screens nutzen das von der Shell erhöhte `MediaQuery.padding.bottom`.
 - Rezept-Listen geben das angetippte `Recipe` als GoRouter-`extra` mit. Die Detailseite zeigt es sofort und lädt
   im Hintergrund nach.
 - Deep Links (`shoply://`, Universal Links) kommen nur über `uriLinkStream` (app_links 6 liefert auch den

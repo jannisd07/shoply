@@ -208,10 +208,10 @@ lib/
 
 ### Key Architectural Patterns
 
-- **Navigation**: GoRouter with `StatefulShellRoute` wrapping 3 tabs (Home, Recipes, Profile) via `MainScaffold`. Avo chat (`/avo`) and list detail (`/lists/:listId`) are full-screen routes outside the shell — open them with `context.push`, never `go`. The redirect checks session + onboarding without any network call.
+- **Navigation**: GoRouter with `StatefulShellRoute` wrapping 5 tabs (Home, Lists, Avo, Recipes, Profile; `AppBranch`) via `MainScaffold`. Routes on the root navigator (`rootNavigatorKey`) open full screen above the tab bar. Open sub-pages with `context.push`, never `go`. The redirect checks session + onboarding without any network call.
 - **State**: Riverpod providers in `presentation/state/`. `FutureProvider` for one-time fetches, `StreamProvider` for realtime (Supabase streams), `Provider` for singletons.
 - **Services**: Singleton pattern (`ServiceName.instance`) or a Riverpod provider. There is no service locator. `main()` initializes Supabase before `runApp`, everything else concurrently in the background.
-- **iOS 26 Styling**: Uses `adaptive_platform_ui` package for Liquid Glass effects. Custom `MainScaffold` implements floating glass pill navbar with spring physics animations.
+- **iOS 26 Styling**: On iOS 26+ `MainScaffold` shows the real system tab bar (`NativeTabBar`, a `UITabBar` platform view; `MainScaffold.useSystemTabBar`); Android and iOS < 26 fall back to the D2 `AppTabBar`. Floating glass elsewhere uses the native Liquid Glass views (`GlassSurface`).
 - **AI (Claude)**: every AI call goes through the Supabase Edge Function `ai` (`supabase/functions/ai`): JWT check, quota per person, task and day (`ai_consume_quota_b`, limits in `app_flags.ai_limits`, Pro via `is_premium_user`), kill switch `app_flags.ai_enabled`. The Anthropic key is only the Supabase secret `ANTHROPIC_API_KEY`, never in the app. Models: `claude-haiku-5-5` for `categorize`, `recommend`, `nutrition_estimate`; `claude-sonnet-5-5` for `avo_chat`, `meal_photo`, `list_import`. The app calls it only through `ClaudeService` (`run` for JSON tasks, `streamAvo` for Avo's SSE stream).
 - **Categorization**: `AiCategorizationService.categorizeLocal` (synchronous: learned mappings, cached Claude answers, `categories.dart` keywords) at once, `refineCategory`/`categorizeBatch` in the background via Claude. Adding an item never waits for AI. Language-agnostic category IDs (e.g., `'dairy'`) displayed in current locale.
 - **Avo AI Chat**: `AvoAssistantService` streams the task `avo_chat` (system prompt and tools live server-side in `supabase/functions/_shared/avo_system.ts` / `avo_tools.ts`); the app runs the tools with the person's session, keeps the history append-only (`AvoConversation`) and can only propose deletions (`propose_delete` → confirm card with one-time token). Root of the Avo tab `/avo`.
@@ -255,6 +255,7 @@ URL scheme: `shoply://` + Universal Links. Routes handled by `DeepLinkService`. 
 - **ShoppingListWidget**: iOS home screen widget (Small/Medium/Large) in `ios/ShoppingListWidget/` (Xcode target `ShoppingListWidgetExtension`). Requires App Group `group.com.shoply.app` shared with main app — code-signed via `ios/ShoppingListWidgetExtension.entitlements`. Its version comes from `ios/Flutter/Widget.xcconfig` (FLUTTER_BUILD_NAME/NUMBER), so it always matches the app.
 - **Siri Shortcuts / App Intents**: `ios/Runner/AppIntents.swift` (compiled into the `Runner` target as of 2026-07 — it previously existed on disk but was never added to the Xcode project, so it silently had zero effect). Defines `AddItemToListIntent`/`CreateListIntent`/the recipe-browsing intents plus `ShoplyAppShortcuts` (the Siri phrases). Intents hand off to Flutter via `shoply://add-item`, `shoply://create-list`, `shoply://recipes/...` deep links handled in `DeepLinkService`/`app.dart` — the old App-Group `UserDefaults` pending-queue never worked (it lived in a different `UserDefaults` suite with different key names than the now-deleted `SiriService.dart` read) and has been fully removed, along with `SiriService.dart` itself and `home_screen.dart`'s dead `_checkSiriPendingItems()` (see `FEATURE_IMPLEMENTATION_STATUS.md` Feature 3). The legacy `VoiceAssistantPlugin.swift` and its Dart channel were deleted (never built; would collide with `AppIntents.swift`'s `CreateListIntent`).
 - **LiquidGlassViewFactory**: Native iOS 26 Liquid Glass rendering (`ios/Runner/LiquidGlassViewFactory.swift`).
+- **NativeTabBar**: The system tab bar on iOS 26+ (`ios/Runner/NativeTabBar.swift`, platform view `shoply/tab_bar`, registered in `AppDelegate.swift`; Dart side `lib/presentation/widgets/design/native_tab_bar.dart`). UIKit draws glass, selection lens, SF Symbols and accessibility; per-view channel `shoply/tab_bar/<id>` (`update`/`select`/`metrics`, back `didSelect`/`metrics`). Its measured capsule feeds `ShellInsets` via `TabBarGeometry`.
 
 ## Environment Setup
 
@@ -312,15 +313,17 @@ gone; functions and flows per area are in `docs/redesign/konzept/`, whose visual
 
 - **Tokens:** one import, `package:shoply/core/design/design.dart`. Colours `context.colors.*` (light, dark and two
   high-contrast variants, all text ≥ 4.5:1), type `context.text(AvoTextStyle.body)` (iOS styles, Dynamic Type up to
-  AX5), `AvoSpacing`, `AvoRadii`, `AvoSizes`, `ShellInsets` (where tab bar and accessory sit; never measure them),
+  AX5), `AvoSpacing`, `AvoRadii`, `AvoSizes`, `ShellInsets` (where tab bar and accessory sit; on iOS 26+ from UIKit's
+  measurement, never measure them yourself),
   `AvoMotion` (springs from response and damping, `context.reduceMotion`), `AvoHaptics` (the only way to trigger
   haptics). On iOS `AppTheme` is ignored (CupertinoApp), so widgets read these tokens, never the theme.
 - **Components:** `lib/presentation/widgets/design/`, one file each with a test: glass (`GlassSurface` only on the
   floating layer, `ContentGlass` on photos inside content), `AppButton`, `GlassToolbar`/`GlassIconButton`,
   `InsetSection` and rows, `CheckCircle`, `ValueStepper`, `AppSegmentedControl`, chips, progress, search, states
   (`EmptyState`, `SkeletonSection`, `StatusRow`, `AvoToast`), dialogs (`showAvoConfirm`, `showModuleOffAlert`),
-  `ProBadge`/`ProGate.run`, `AvoFigure`, `AvoIcons`, `AppTabBar`, and from S2b list, recipe, menu, editor and input
-  pieces. Screens are built from these; Teil B uses the same set.
+  `ProBadge`/`ProGate.run`, `AvoFigure`, `AvoIcons`, `AppTabBar` (fallback for Android and iOS < 26; iOS 26+ uses
+  `NativeTabBar`), and from S2b list, recipe, menu, editor and input pieces. Screens are built from these; Teil B uses
+  the same set.
 - **Rules:** no hex values, font sizes or durations in screens (a D2 one-off inside a component is a private constant
   marked `// D2`). Text never sits in a fixed height, only minimum heights; at AX sizes rows wrap or stack. Touch
   targets ≥ 44 pt. Reduce Transparency and Increase Contrast turn glass opaque; Reduce Motion turns movement into
