@@ -10,6 +10,10 @@ erst TestFlight, dann App Store. Fokus zuerst auf dem ganzen Einkaufsteil (Liste
 Einkauf abschließen, Verlauf). Alles soll sich wie eine native iOS-26-App mit Liquid Glass anfühlen und überall flüssig
 sein, egal wo man hintippt.
 
+**Nachtschicht 13.12.2026:** Auftrag, Regeln und Pakete G1–G12 stehen in
+[`NACHT-2026-12-13.md`](NACHT-2026-12-13.md); sie gehen dieser Datei vor (Budget bis 97/98 %, zwei Familien A und B).
+F4 → G5, F8 → G11, F10 → G8, F11 → G2/G4/G9. Die Regeln und die Simulator-Tabelle unten gelten weiter.
+
 **Budget:** Es wird gearbeitet, bis das Wochenlimit („Weekly · all models“ in `mcp__ccd_session_mgmt__get_usage`)
 90 % erreicht. Stand beim Start: 53 % (27.11.2026, Reset 29.11.2026 14:59 Uhr).
 
@@ -103,11 +107,11 @@ Reihenfolge = Priorität. Welle 1: F1, F3, F7. Welle 2: F2, F5, F6. Welle 3: F4,
 | F2 Listen-Übersicht, Teilen, Beitreten | erledigt (28.11.2026, 4982f03) | F1 | `screens/lists/{all_lists,list_settings}_screen.dart`, Teilen-Widgets, `lib/routes/`, `ListRepository`, `web/` (AASA) |
 | F5 Apple-Gefühl Teil 2: Avo-Tab, Rezepte, Paywall | erledigt (28.11.2026, 6602187…fa131c9) | – | `screens/avo/`, `screens/recipes/`, `screens/subscription/` |
 | F6 Kalorien und Wochenplan für TestFlight | erledigt (27.11.2026, 89d0aa4) | – | `screens/calories/`, Modul-Schalter |
-| F4 Apple-Gefühl Teil 1: Home, Listen-Tab, Profil, Onboarding | offen | F1, F2 | `screens/home/`, `screens/profile/`, `screens/onboarding/`, `screens/auth/`, `main_scaffold.dart` |
-| F8 Gesamttest wie die Mutter, Leistung, letzte Fehler | offen | F1–F7 | alles, nur Fehlerbehebung |
+| F4 Apple-Gefühl Teil 1: Home, Listen-Tab, Profil, Onboarding | → G5/G1/G3 (Nacht 13.12.) | F1, F2 | `screens/home/`, `screens/profile/`, `screens/onboarding/`, `screens/auth/`, `main_scaffold.dart` |
+| F8 Gesamttest wie die Mutter, Leistung, letzte Fehler | → G11/G10 (Nacht 13.12.) | F1–F7 | alles, nur Fehlerbehebung |
 | F9 Konto löschen: Edge Function `delete-account` | erledigt (28.11.2026, 16b9b99…32afedc; Deploy: OWNER.md §8) | – | neu `supabase/functions/delete-account/` (nicht deployen), `screens/profile/account/account_backend_supabase.dart`, `docs/finish/OWNER.md` |
-| F10 Server-Rechte: Listen und Profile (RLS) | offen | F2; `pg_policies` vom Owner (OWNER.md §1) | neue Migration in `supabase/migrations/` (nicht anwenden), `ListRepository.joinListWithCode`/`getListMembers`, `recipe_service.dart` (Autoren), `push_notification_service.dart`, `list_activity_service.dart`, `web/list.html` |
-| F11 Reste aus F3 (Bausteine, kleine Funde) | offen | – | `widgets/design/{swipe_actions,row_actions,glass_toolbar}.dart`, `avo_icons.dart`, `items_provider.dart`, `screens/history/open_balances_screen.dart`, `translations/avo.dart` |
+| F10 Server-Rechte: Listen und Profile (RLS) | → G8 (Nacht 13.12.) | F2; `pg_policies` vom Owner (OWNER.md §1) | neue Migration in `supabase/migrations/` (nicht anwenden), `ListRepository.joinListWithCode`/`getListMembers`, `recipe_service.dart` (Autoren), `push_notification_service.dart`, `list_activity_service.dart`, `web/list.html` |
+| F11 Reste aus F3 (Bausteine, kleine Funde) | → G2/G4/G9 (Nacht 13.12.) | – | `widgets/design/{swipe_actions,row_actions,glass_toolbar}.dart`, `avo_icons.dart`, `items_provider.dart`, `screens/history/open_balances_screen.dart`, `translations/avo.dart` |
 
 ### F1 Liste und Einkaufsmodus
 
