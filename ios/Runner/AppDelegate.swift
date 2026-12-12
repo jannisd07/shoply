@@ -41,7 +41,20 @@ import WidgetKit
     } else {
       print("❌ [LiquidGlass] Could not obtain plugin registrar")
     }
-    
+
+    // The real system tab bar (G1). Eager: a touch reaches the UITabBar at
+    // once, so the selection lens follows a finger dragged across the tabs.
+    if let tabBarRegistrar = registrar(forPlugin: "NativeTabBar") {
+      tabBarRegistrar.register(
+        NativeTabBarFactory(messenger: tabBarRegistrar.messenger()),
+        withId: "shoply/tab_bar",
+        gestureRecognizersBlockingPolicy:
+          FlutterPlatformViewGestureRecognizersBlockingPolicyEager
+      )
+    } else {
+      print("❌ [TabBar] Could not obtain plugin registrar")
+    }
+
     // Setup widget method channel
     setupWidgetChannel()
     
