@@ -67,7 +67,8 @@ void main() {
   });
 
   // G9: screens get every visible text through tr(); a literal word in a
-  // Text or label is English (or German) for everybody.
+  // Text or label is English (or German) for everybody. `lib/data` too
+  // (pushes, widget texts and names it hands to screens).
   test('no literal words in visible texts of screens and widgets', () {
     final visible = RegExp(
       r"""\b(Text|semanticsLabel|semanticLabel|tooltip|hintText|placeholder|"""
@@ -77,16 +78,7 @@ void main() {
     // Units and names that read the same in both languages.
     const allowed = {'cm', 'kg', 'g', 'ml', 'kcal', 'Avo', 'Pro'};
     final found = <String>[];
-    final files = [
-      for (final dir in ['lib/presentation', 'lib/routes'])
-        ...Directory(dir)
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((f) => f.path.endsWith('.dart'))
-            // The component gallery is a debug-only route with sample texts.
-            .where((f) => !f.path.contains('/gallery/')),
-    ];
-    for (final file in files) {
+    for (final file in _appFiles()) {
       final lines = file.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
         final line = lines[i];
@@ -99,7 +91,53 @@ void main() {
     }
     expect(found, isEmpty, reason: 'Use context.tr(...)');
   });
+
+  // G9 fix round: a fallback like `name ?? 'Shopping List'` or
+  // `?? 'Someone'` showed English in the German app (home-screen widget,
+  // list changes). Codes and ids (`?? 'other'`, `?? 'EUR'`, `?? '/home'`)
+  // are fine: only texts with a space or a capitalised word count.
+  test('no literal words as ?? fallbacks', () {
+    final fallback = RegExp(r"""\?\?\s*'([^'$]*[A-Za-zÄÖÜäöüß]{2,}[^'$]*)'""");
+    final prose = RegExp(r'\s|[A-ZÄÖÜ][a-zäöüß]');
+    // Never shown to anybody, each with its reason.
+    const notVisible = {
+      'Avo': 'a name, the same in both languages',
+      'not found by UIKit': 'debug log (native_tab_bar.dart)',
+      'positive moment': 'debug log (app_review_service.dart)',
+      'Purchase failed':
+          'error stream; the paywall shows its own translated alert',
+      'not set': 'Avo tool answer for the model (avo_tools_health.dart)',
+      'last used list': 'Avo tool answer for the model (avo_settings_bridge)',
+      'not removed': 'error inside an Avo tool (avo_tools_settings.dart)',
+    };
+    final found = <String>[];
+    for (final file in _appFiles()) {
+      final lines = file.readAsLinesSync();
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        if (line.trimLeft().startsWith('//')) continue;
+        for (final m in fallback.allMatches(line)) {
+          final text = m.group(1)!;
+          if (!prose.hasMatch(text) || notVisible.containsKey(text)) continue;
+          found.add('${file.path}:${i + 1} $text');
+        }
+      }
+    }
+    expect(found, isEmpty, reason: 'Use AppTranslations.get or context.tr');
+  });
 }
+
+/// The app's Dart files that can produce visible text: screens, widgets,
+/// routes and `lib/data`. The component gallery is a debug-only route with
+/// sample texts.
+List<File> _appFiles() => [
+  for (final dir in ['lib/presentation', 'lib/routes', 'lib/data'])
+    ...Directory(dir)
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'))
+        .where((f) => !f.path.contains('/gallery/')),
+];
 
 bool _sameSet(Set<String> a, Set<String> b) =>
     a.length == b.length && a.containsAll(b);

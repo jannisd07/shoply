@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:shoply/core/localization/app_translations.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/repositories/item_batch.dart';
 import 'package:shoply/data/repositories/realtime_echo_filter.dart';
@@ -9,6 +10,8 @@ import 'package:shoply/data/services/ai_categorization_service.dart';
 import 'package:shoply/data/services/language_detection_service.dart';
 import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
+import 'package:shoply/data/services/trip_money_format.dart'
+    show pushLanguageCode;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 export 'package:shoply/data/repositories/item_batch.dart';
@@ -654,10 +657,10 @@ class ItemRepository {
       'checked_at': isChecked ? DateTime.now().toIso8601String() : null,
     }, rememberEcho: false);
 
-    final action = isChecked ? 'checked off' : 'unchecked';
     _notifyListMembers(
       listId: updatedItem.listId,
-      body: (actor) => '$actor $action "${updatedItem.name}"',
+      textKey: isChecked ? 'notif_item_checked' : 'notif_item_unchecked',
+      itemName: updatedItem.name,
       data: {
         'type': 'item_toggled',
         'listId': updatedItem.listId,
@@ -686,7 +689,8 @@ class ItemRepository {
 
     _notifyListMembers(
       listId: listId,
-      body: (actor) => '$actor removed "$itemName"',
+      textKey: 'notif_item_removed',
+      itemName: itemName,
       data: {'type': 'item_deleted', 'listId': listId},
     );
   }
@@ -817,10 +821,10 @@ class ItemRepository {
   /// Notify the other list members that [item] was checked off or opened
   /// again (a check-off sent by the write queue). Fire-and-forget.
   void sendItemToggledNotification(ShoppingItemModel item) {
-    final action = item.isChecked ? 'checked off' : 'unchecked';
     _notifyListMembers(
       listId: item.listId,
-      body: (actor) => '$actor $action "${item.name}"',
+      textKey: item.isChecked ? 'notif_item_checked' : 'notif_item_unchecked',
+      itemName: item.name,
       data: {
         'type': 'item_toggled',
         'listId': item.listId,
@@ -836,17 +840,41 @@ class ItemRepository {
   }) {
     _notifyListMembers(
       listId: listId,
-      body: (actor) => '$actor added "$itemName"',
+      textKey: 'notif_item_added',
+      itemName: itemName,
       data: {'type': 'list_update', 'listId': listId},
     );
   }
 
-  /// Push "[actor] did X" to every member of [listId] except the current
-  /// user, titled with the list name. Runs in the background and never
-  /// throws: a failed notification must not fail or delay the item write.
+  /// Text of an item push ("Kim hat „Milch“ abgehakt"): [textKey] with
+  /// `{name}` and `{item}`, in [language] (the sender's app language, like
+  /// the other pushes from this device). A name that is empty or an e-mail
+  /// address becomes "Jemand"/"Someone".
+  @visibleForTesting
+  static String itemPushBody({
+    required String language,
+    required String textKey,
+    required String? actorName,
+    required String itemName,
+  }) => AppTranslations.get(
+    textKey,
+    language,
+    params: {
+      'name':
+          PushNotificationService.personNameForPush(actorName) ??
+          AppTranslations.get('notif_someone', language),
+      'item': itemName,
+    },
+  );
+
+  /// Push "[actor] did X" ([textKey], see [itemPushBody]) to every member of
+  /// [listId] except the current user, titled with the list name. Runs in
+  /// the background and never throws: a failed notification must not fail
+  /// or delay the item write.
   void _notifyListMembers({
     required String listId,
-    required String Function(String actorName) body,
+    required String textKey,
+    required String itemName,
     required Map<String, dynamic> data,
   }) {
     if (!(Platform.isIOS || Platform.isAndroid)) return;
@@ -868,13 +896,17 @@ class ItemRepository {
               .maybeSingle(),
         ]);
         final listName = results[0]!['name'] as String;
-        final actorName = results[1]?['display_name'] as String? ?? 'Someone';
 
         await PushNotificationService.instance.sendToListMembers(
           listId: listId,
           excludeUserId: userId,
           title: listName,
-          body: body(actorName),
+          body: itemPushBody(
+            language: pushLanguageCode(),
+            textKey: textKey,
+            actorName: results[1]?['display_name'] as String?,
+            itemName: itemName,
+          ),
           data: data,
         );
       } catch (e) {

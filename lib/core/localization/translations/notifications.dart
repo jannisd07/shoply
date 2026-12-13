@@ -19,6 +19,11 @@ const Map<String, String> notificationsEn = {
   'notif_member_joined_body': '{name} joined "{list}"',
   'notif_rating_title': 'New rating',
   'notif_rating_body': '{name} rated "{recipe}" {stars} ({rating}/5)',
+  // Item pushes to the other list members (ItemRepository).
+  'notif_item_added': '{name} added "{item}"',
+  'notif_item_checked': '{name} checked off "{item}"',
+  'notif_item_unchecked': '{name} unchecked "{item}"',
+  'notif_item_removed': '{name} removed "{item}"',
   'restock_notification_title': '🥑 Time to restock?',
   'restock_notification_body_one':
       '{item} is probably running low – you buy it about every {days} days.',
@@ -56,6 +61,10 @@ const Map<String, String> notificationsDe = {
   'notif_member_joined_body': '{name} ist „{list}“ beigetreten',
   'notif_rating_title': 'Neue Bewertung',
   'notif_rating_body': '{name} hat „{recipe}“ bewertet: {stars} ({rating}/5)',
+  'notif_item_added': '{name} hat „{item}“ hinzugefügt',
+  'notif_item_checked': '{name} hat „{item}“ abgehakt',
+  'notif_item_unchecked': '{name} hat den Haken bei „{item}“ entfernt',
+  'notif_item_removed': '{name} hat „{item}“ gelöscht',
   'restock_notification_title': '🥑 Zeit nachzukaufen?',
   'restock_notification_body_one':
       '{item} ist wahrscheinlich fast aufgebraucht – du kaufst es etwa alle {days} Tage.',

@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
+import 'package:shoply/core/localization/app_localizations.dart';
+import 'package:shoply/core/localization/app_translations.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/repositories/item_repository.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
@@ -520,7 +522,12 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       _listName ??= await _repository.getListName(listId);
       await WidgetService.updateShoppingListWidget(
         listId: listId,
-        listName: _listName ?? 'Shopping List',
+        listName:
+            _listName ??
+            AppTranslations.get(
+              'list_fallback_title',
+              AppLocalizations.currentLanguageCode,
+            ),
         items: [
           for (final item in items)
             WidgetItem(

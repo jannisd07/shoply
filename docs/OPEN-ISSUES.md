@@ -172,11 +172,9 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   einen gespeicherten Namen mit `@` als „Unbekannt“. In der Tabelle stehen die alten Zeilen aber weiter, und `recipes`
   ist für alle lesbar. Bereinigen per Migration (SQL-Editor, Owner):
   `update public.recipes set author_name = '' where author_name like '%@%';`
-- **Push-Texte auf Englisch (G9):** „{name} checked off/added "…"“ an Listenmitglieder (`item_repository.dart`, auch
-  über Avo) ist fest englisch, Ersatzname „Someone“. Über `AppTranslations` in der App-Sprache des Absenders
-  (`pushLanguageCode()`) wie Kostenteilung, Beitritt und Bewertung, besser auf dem Server je Empfänger (wie die
-  Bewertungs-Push seit G8). Ebenso englisch: der Listenname des Home-Widgets ohne Namen (`items_provider.dart`
-  „Shopping List“). Der Übersetzungstest prüft nur Screens und Bausteine, nicht `lib/data`.
+- **Pushes in der Sprache der Empfängerin:** Alle Pushes von diesem Gerät (Artikel hinzugefügt/abgehakt/gelöscht seit
+  der G9-Fixrunde, Kostenteilung, Beitritt) gehen in der App-Sprache des Absenders (`pushLanguageCode()`). Richtig
+  wäre die Sprache der Empfängerin; das geht nur auf dem Server je Empfänger (wie die Bewertungs-Push seit G8).
 - **Siri-Rezeptsuche mit „&“ (G9-Review):** `ios/Runner/AppIntents.swift` kodiert die Suche mit
   `.urlQueryAllowed`, das `&`, `+` und `=` nicht kodiert; „Pasta & Salat“ kommt als „Pasta “ an. Fix in Swift mit einem
   Zeichensatz ohne diese Zeichen (danach Simulator-Build).

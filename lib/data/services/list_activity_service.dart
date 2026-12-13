@@ -1,9 +1,7 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/data/models/list_activity.dart';
-import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
 
 /// Tracks list activities (item added, category reordered, ...).
@@ -22,7 +20,9 @@ class ListActivityService {
   String? _cachedNameUserId;
   String? _cachedUserName;
 
-  /// The current user's display name, fetched once per signed-in user.
+  /// The current user's display name, fetched once per signed-in user;
+  /// empty when unknown (the list's "Zuletzt geändert" then shows a
+  /// translated "Jemand"/"Someone").
   Future<String> _currentUserName(String userId) async {
     if (_cachedNameUserId == userId && _cachedUserName != null) {
       return _cachedUserName!;
@@ -38,12 +38,12 @@ class ListActivityService {
         _cachedNameUserId = userId;
         _cachedUserName = name;
       }
-      return name ?? 'Someone';
+      return name ?? '';
     } catch (e) {
       debugPrint(
         '⚠️ [LIST_ACTIVITY] Failed to get user name: ${e.runtimeType}',
       );
-      return 'Someone';
+      return '';
     }
   }
 
@@ -55,7 +55,7 @@ class ListActivityService {
   }) async {
     final user = SupabaseService.instance.currentUser;
     final userId = user?.id ?? 'unknown';
-    final userName = user != null ? await _currentUserName(user.id) : 'Someone';
+    final userName = user != null ? await _currentUserName(user.id) : '';
 
     final activity = ListActivity(
       id: '${DateTime.now().millisecondsSinceEpoch}_${type.name}',
@@ -132,60 +132,5 @@ class ListActivityService {
     }
 
     await prefs.setString(key, jsonEncode(activities));
-  }
-
-  /// Send push notification for category changes to list members
-  Future<void> notifyCategoryChange({
-    required String listId,
-    required String listName,
-    required ListActivityType type,
-    String? categoryName,
-  }) async {
-    if (!Platform.isIOS && !Platform.isAndroid) return;
-
-    try {
-      final userId = SupabaseService.instance.currentUser?.id;
-      if (userId == null) return;
-
-      final userName = await _currentUserName(userId);
-
-      // Build notification message
-      String title = listName;
-      String body;
-
-      switch (type) {
-        case ListActivityType.categoryAdded:
-          body = '$userName added category "$categoryName"';
-          break;
-        case ListActivityType.categoryRemoved:
-          body = '$userName removed category "$categoryName"';
-          break;
-        case ListActivityType.categoryReordered:
-          body = '$userName reordered categories';
-          break;
-        default:
-          return; // Only handle category-related notifications
-      }
-
-      // The members and their tokens are the push function's business; the app
-      // only says whom to notify (and never reads other people's tokens).
-      await PushNotificationService.instance.sendToListMembers(
-        listId: listId,
-        excludeUserId: userId,
-        title: title,
-        body: body,
-        data: {
-          'type': 'list_activity',
-          'listId': listId,
-          'listName': listName,
-          'activityType': type.name,
-        },
-      );
-    } catch (e) {
-      debugPrint(
-        '❌ [LIST_ACTIVITY] Failed to send category notifications: '
-        '${e.runtimeType}',
-      );
-    }
   }
 }
