@@ -26,7 +26,7 @@ SignInMethod signInMethodFromMetadata(Map<String, dynamic>? appMetadata) {
 
 /// The sign-in method an account really has: [signInMethodFromMetadata],
 /// unless [identityProviders] (the `provider` of each linked identity; null
-/// when unknown) no longer contain it. `app_metadata.provider` keeps the way
+/// or empty when unknown) no longer contain it. `app_metadata.provider` keeps the way
 /// the account was created even after that identity is gone, and confirming
 /// with it can never work: the server checks Apple against the linked Apple
 /// identity, and Google would sign in another account. Such an account
@@ -38,10 +38,9 @@ SignInMethod signInMethodOf({
   String? email,
 }) {
   final created = signInMethodFromMetadata(appMetadata);
-  if (identityProviders == null || created == SignInMethod.email) {
-    return created;
-  }
-  final linked = identityProviders.toSet();
+  final linked = identityProviders?.toSet() ?? const <String>{};
+  // Every real account has at least one identity: none means unknown.
+  if (linked.isEmpty || created == SignInMethod.email) return created;
   if (linked.contains(created.name)) return created;
   for (final method in const [SignInMethod.apple, SignInMethod.google]) {
     if (linked.contains(method.name)) return method;

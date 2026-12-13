@@ -69,6 +69,22 @@ void main() {
     expect(controller.state.failed, {'s1'});
   });
 
+  test('newest refused first, then the older saved: the row shows what the '
+      'server holds', () async {
+    await settle();
+    final first = controller.setPaid('s1', true);
+    final second = controller.setPaid('s1', false);
+    backend.gates[1].complete(false);
+    expect(await second, isFalse);
+    expect(paid(), isFalse);
+    backend.gates[0].complete(true);
+    expect(await first, isTrue);
+    expect(paid(), isTrue);
+    // "Nicht gespeichert" stays: the newest choice (open) was not saved.
+    expect(controller.state.failed, {'s1'});
+    expect(backend.calls, [true, false]);
+  });
+
   test('both refused: back to the state before the first tap', () async {
     await settle();
     final first = controller.setPaid('s1', true);

@@ -376,6 +376,20 @@ void main() {
       expect(server.inserts, isEmpty);
     });
 
+    test(
+      'the owner without a member row: joined false, nothing inserted',
+      () async {
+        server.members.removeWhere((m) => m['user_id'] == 'owner');
+
+        final joined = await repo(
+          userId: 'owner',
+        ).joinListWithCodeResult('AB3X9K');
+
+        expect(joined?.joined, isFalse);
+        expect(server.inserts, isEmpty);
+      },
+    );
+
     test('a new member: joined true', () async {
       server.members.removeWhere((m) => m['user_id'] == 'kid');
 

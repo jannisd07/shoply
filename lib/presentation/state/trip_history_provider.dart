@@ -1119,6 +1119,9 @@ class OpenSharesController extends StateNotifier<OpenSharesState> {
   /// before the first tap), where a refused newest save goes back to.
   final Map<String, OpenShare> _confirmed = {};
 
+  /// Saves per share still waiting for the server.
+  final Map<String, int> _pending = {};
+
   /// Reads the shares again. Never throws.
   Future<void> refresh() async {
     final uid = userId;
@@ -1144,7 +1147,9 @@ class OpenSharesController extends StateNotifier<OpenSharesState> {
   /// older one ("Bezahlt", then "Widerrufen") changes nothing, so nobody
   /// has to send the newest choice again (that sent the other person a
   /// second push, F11). A refused newest save goes back to the last state
-  /// the server confirmed.
+  /// the server confirmed (answers count in the order they arrive). When an
+  /// older save succeeds after the newest was refused, the row follows it
+  /// once no save of the share is waiting any more.
   Future<bool> setPaid(String splitId, bool isPaid) async {
     final turn = (_paidTurn[splitId] ?? 0) + 1;
     _paidTurn[splitId] = turn;
@@ -1160,7 +1165,10 @@ class OpenSharesController extends StateNotifier<OpenSharesState> {
       ],
       failed: {...state.failed}..remove(splitId),
     );
+    _pending[splitId] = (_pending[splitId] ?? 0) + 1;
     final saved = await _service.setPaid(splitId, isPaid);
+    final waiting = (_pending[splitId] ?? 1) - 1;
+    _pending[splitId] = waiting;
     if (saved != null) {
       final row = _confirmed[splitId];
       if (row != null) {
@@ -1171,23 +1179,36 @@ class OpenSharesController extends StateNotifier<OpenSharesState> {
       }
     }
     if (!mounted) return saved != null;
-    if (_paidTurn[splitId] != turn) return saved != null;
+    if (_paidTurn[splitId] != turn) {
+      // Superseded. Only when the newest was refused and nothing waits any
+      // more does the row show what the server now holds (this save).
+      if (saved != null && waiting == 0 && state.failed.contains(splitId)) {
+        _showConfirmed(splitId);
+      }
+      return saved != null;
+    }
     if (saved == null) {
-      final confirmed = _confirmed[splitId];
-      state = state.copyWith(
-        shares: [
-          for (final s in state.shares)
-            s.splitId == splitId && confirmed != null
-                ? s.copyWith(isPaid: confirmed.isPaid, paidAt: confirmed.paidAt)
-                : s,
-        ],
-        failed: {...state.failed, splitId},
-      );
+      _showConfirmed(splitId);
+      state = state.copyWith(failed: {...state.failed, splitId});
       return false;
     }
     final uid = userId;
     if (uid != null) unawaited(_cache?.writeShares(uid, state.shares));
     return true;
+  }
+
+  /// Puts the last confirmed paid state of [splitId] on its row.
+  void _showConfirmed(String splitId) {
+    final confirmed = _confirmed[splitId];
+    if (confirmed == null) return;
+    state = state.copyWith(
+      shares: [
+        for (final s in state.shares)
+          s.splitId == splitId
+              ? s.copyWith(isPaid: confirmed.isPaid, paidAt: confirmed.paidAt)
+              : s,
+      ],
+    );
   }
 }
 

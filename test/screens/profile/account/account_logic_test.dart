@@ -120,14 +120,23 @@ void main() {
       expect(
         signInMethodOf(
           appMetadata: {'provider': 'google'},
-          identityProviders: const [],
+          identityProviders: ['email'],
           email: 'a@b.de',
         ),
         SignInMethod.email,
       );
+      // No identities in the session means unknown: stays.
+      expect(
+        signInMethodOf(
+          appMetadata: apple,
+          identityProviders: const [],
+          email: 'a@b.de',
+        ),
+        SignInMethod.apple,
+      );
       // Nothing better known: stays.
       expect(
-        signInMethodOf(appMetadata: apple, identityProviders: const []),
+        signInMethodOf(appMetadata: apple, identityProviders: ['phone']),
         SignInMethod.apple,
       );
       // Email accounts stay email, even with Apple linked later.

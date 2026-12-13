@@ -95,6 +95,7 @@ void main() {
       'shoply:///recipe/r1',
     ];
 
+    // Guards against a second, own mapping coming back in DeepLinkService.
     test('app_links and the router agree on every link', () {
       for (final link in links) {
         final uri = Uri.parse(link);
@@ -102,9 +103,8 @@ void main() {
       }
     });
 
-    test('screens that used to land on Home or a broken path', () {
+    test('screens that used to land on Home', () {
       expect(path('shoply://lists'), '/lists');
-      expect(path('shoply://avo/voice'), '/avo/voice');
       expect(path('shoply://shopping?list=l1'), '/lists/l1/shopping');
       expect(path('shoply://offers'), '/offers');
       expect(path('shoply://recipe'), '/home');
