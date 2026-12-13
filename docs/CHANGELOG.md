@@ -2,6 +2,19 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-12-13: Funktions-Reste (Nacht-Paket G9)
+
+- CI-Test der Offline-Warteschlange wieder grün (Test-Uhr statt echter Uhr).
+- „Liste beitreten“ per Link: wer schon Mitglied ist, sieht kein „beigetreten“ mehr, auch wenn die eigenen Listen noch
+  laden (`ListRepository.joinListWithCodeResult` meldet, ob der Aufruf jemanden hinzugefügt hat).
+- `shoply://`-Links werden nur noch an einer Stelle übersetzt (`mapCustomSchemeLink`); `DeepLinkService` und Router
+  landen gleich (`shoply://lists` öffnet den Listen-Tab statt Home, Rezeptsuche mit „&“ bleibt ganz).
+- Konto löschen bestätigt mit einer wirklich verknüpften Identität (Apple, Google, sonst E-Mail-Code) statt immer mit
+  der, mit der das Konto angelegt wurde.
+- „Offene Beträge“: „Bezahlt“ und „Widerrufen“ kurz hintereinander schicken der anderen Person keine zweite Push mehr.
+- Kein festes Englisch mehr als Listentitel; Pushes in der App-Sprache; alte `AppLocalizations`-Getter entfernt;
+  Übersetzungstest prüft beide Sprachen, Platzhalter und feste Wörter in Screens.
+
 ## 2026-12-13: Echte iOS-26-Tab-Bar (Nacht-Paket G1)
 
 - Ab iOS 26 zeigt die Shell die System-Tab-Bar statt der in Flutter gezeichneten `AppTabBar`: ein `UITabBar` als

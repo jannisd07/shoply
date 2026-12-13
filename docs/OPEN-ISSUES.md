@@ -120,6 +120,12 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   neu im Xcode-Projekt) ist nur gegen das iOS-SDK typgeprüft, nicht gebaut. Beim nächsten Build bitte: Foto aufnehmen
   (Blitz, Auslöser, „Aus Fotos“), Fotoauswahl aus „Essen eintragen“, Barcode scannen bis zur Menge, VoiceOver auf der
   Kamera.
+- **`integration_test.framework` im Release-Bundle (F7, G9 geprüft): bleibt, bis Flutter es kann.** Ohne Swift
+  Package Manager installiert der Podhelper jedes Plugin für alle Konfigurationen. Der Pod lässt sich zwar per
+  Podfile auf Debug/Profile beschränken, aber Flutter 3.44 nimmt Dev-Abhängigkeiten auf iOS nicht aus
+  `GeneratedPluginRegistrant.m` heraus (`injectPlugins`: „iOS and macOS doesn't yet support filtering out dev
+  dependencies“); der Release-Build bricht dann mit „Module 'integration_test' not found“ ab (am 13.12. so gebaut).
+  Harmlos, etwa 100 KB. Wieder ansehen, wenn Flutter Dev-Abhängigkeiten auch auf iOS filtert.
 - **System-Tab-Bar (G1) auf dem Gerät prüfen** (iOS 26+). Im Simulator nicht prüfbar waren: Hell (Profil → Darstellung),
   der Großtext-Viewer (bei AX-Textgröße lange auf einen Tab drücken: Symbol und Titel groß), VoiceOver („Listen, Tab,
   2 von 5“), Reduce Transparency und die Kosten pro Frame (`flutter run --profile`, DevTools: Raster-Thread beim
@@ -158,8 +164,19 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   display_name ?? user.email`, und 8 von 50 Konten haben die E-Mail als `display_name`. Rezepte sind öffentlich lesbar,
   die E-Mail steht dort also für alle, auch wenn `get_public_profiles` sie ausblendet. Nie eine E-Mail als Autorname
   speichern und alte Zeilen bereinigen (Migration `update recipes set author_name = '' where author_name like '%@%'`).
-- **Push-Texte auf Englisch (G8):** „New List Member!“ (Beitritt) und „New Rating!“ (Bewertung) sind fest englisch;
-  über `AppTranslations` in der Sprache des Absenders wie die Kostenteilungs-Pushes.
+- **Push-Texte auf Englisch (G8, G9):** „New List Member!“ (Beitritt, `list_repository.dart`), „New Rating!“
+  (Bewertung, `recipe_service.dart`) und „{name} checked off/added "…"“ an Listenmitglieder
+  (`item_repository.dart`, auch über Avo) sind fest englisch, Ersatzname „Someone“. Über `AppTranslations` in der
+  App-Sprache des Absenders (`pushLanguageCode()`) wie die Kostenteilungs-Pushes, besser auf dem Server je Empfänger.
+  Ebenso englisch: der Rezept-Teilen-Text in `RecipeService` („Check out this recipe“, Bibliothek und Kochmodus; die
+  Detailseite ist übersetzt), Autor „Unknown“/„Anonymous“, der Listenname des Home-Widgets ohne Namen
+  (`items_provider.dart` „Shopping List“). Der Übersetzungstest prüft nur Screens und Bausteine, nicht `lib/data`.
+- **Siri-Rezeptsuche mit „&“ (G9-Review):** `ios/Runner/AppIntents.swift` kodiert die Suche mit
+  `.urlQueryAllowed`, das `&`, `+` und `=` nicht kodiert; „Pasta & Salat“ kommt als „Pasta “ an. Fix in Swift mit einem
+  Zeichensatz ohne diese Zeichen (danach Simulator-Build).
+- **Tiefere `shoply://`-Pfade ohne Route:** `mapCustomSchemeLink` behält bei Teil-B-Bereichen den Pfad
+  (`shoply://avo/voice` → `/avo/voice`), für den es keine Route gibt (Fehlerseite). Heute erzeugt niemand solche Links;
+  wer einen einführt, legt die Route an oder mappt auf die Wurzel.
 - **Bewertungs-Push nur einmal (G8):** Die Push-Function erlaubt die Push an eine Rezept-Autorin nur bis 10 Minuten
   nach der ersten Bewertung (`recipe_ratings.created_at`). Wer seine Bewertung löscht und neu anlegt, bekommt eine
   weitere. Ganz schließen: Tabelle „Bewertungs-Push gesendet“ (Rezept, Person) per kleiner Migration, die Function
@@ -175,6 +192,5 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   CategoryDetector) zu einem zusammenführen. Ändert das gespeicherte Format, deshalb eigenes Projekt.
 - `key: ValueKey('$themeMode-$languageCode')` in `app.dart` entfernen, wenn ein Test auf dem Gerät zeigt, dass
   Hell/Dunkel und DE/EN trotzdem live wechseln (dann bleibt der Tab-Zustand erhalten).
-- 19 alte `AppLocalizations`-Getter in `list_detail_screen.dart`/`home_screen.dart` auf `context.tr` umstellen.
 - Auf einem echten Gerät testen: Kochmodus-Timer-Benachrichtigung, Rezept-Push-Tap (Zurück über Tabs hinweg),
   Startzeit, Listen-Zähler auf Home.
