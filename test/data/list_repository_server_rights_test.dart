@@ -248,6 +248,14 @@ void main() {
       expect(server.requests, hasLength(1));
     });
 
+    test('the result says whether this call added the person', () async {
+      expect((await repo().joinListWithCodeResult('AB3X9K'))?.joined, isTrue);
+      server.joinAnswer = {'list': list, 'joined': false};
+      final again = await repo().joinListWithCodeResult('AB3X9K');
+      expect(again?.list.id, 'l1');
+      expect(again?.joined, isFalse);
+    });
+
     test('writes nothing itself: no select, no insert', () async {
       await repo().joinListWithCode('AB3X9K');
 
@@ -361,10 +369,17 @@ void main() {
     });
 
     test('already a member: the list, no second insert', () async {
-      final joined = await repo().joinListWithCode('AB3X9K');
+      final joined = await repo().joinListWithCodeResult('AB3X9K');
 
-      expect(joined?.id, 'l1');
+      expect(joined?.list.id, 'l1');
+      expect(joined?.joined, isFalse);
       expect(server.inserts, isEmpty);
+    });
+
+    test('a new member: joined true', () async {
+      server.members.removeWhere((m) => m['user_id'] == 'kid');
+
+      expect((await repo().joinListWithCodeResult('AB3X9K'))?.joined, isTrue);
     });
 
     test('is remembered: the second join makes no RPC request', () async {

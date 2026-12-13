@@ -173,9 +173,12 @@ class _JoinLinkScreenState extends ConsumerState<JoinLinkScreen> {
         return (id: l.id, name: l.name);
       }
     }
-    final list = await ref.read(listActionsProvider).joinWithCode(code);
-    _alreadyMember = false;
-    return list == null ? null : (id: list.id, name: list.name);
+    // The server says whether this added the person: the own lists may not
+    // be loaded yet (cold start from the link), so the check above can miss.
+    final result = await ref.read(listActionsProvider).joinWithCodeResult(code);
+    if (result == null) return null;
+    _alreadyMember = !result.joined;
+    return (id: result.list.id, name: result.list.name);
   }
 
   void _open(JoinedList list) {

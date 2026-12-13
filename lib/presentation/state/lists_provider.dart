@@ -197,10 +197,15 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
 
   /// Joins by code and reloads the lists, so the new one shows at once.
   /// Null (and no reload) when the code is invalid or matches no list.
-  Future<ShoppingListModel?> joinListWithCode(String shareCode) async {
-    final list = await _repository.joinListWithCode(shareCode);
-    if (list != null) await loadLists();
-    return list;
+  Future<ShoppingListModel?> joinListWithCode(String shareCode) async =>
+      (await joinListWithCodeResult(shareCode))?.list;
+
+  /// [joinListWithCode] plus whether the person was added
+  /// ([ListRepository.joinListWithCodeResult]).
+  Future<ListJoin?> joinListWithCodeResult(String shareCode) async {
+    final result = await _repository.joinListWithCodeResult(shareCode);
+    if (result != null) await loadLists();
+    return result;
   }
 
   /// [joinListWithCode] for a share link.

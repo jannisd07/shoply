@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/repositories/item_batch.dart';
+import 'package:shoply/data/repositories/list_repository.dart';
 import 'package:shoply/presentation/screens/lists/widgets/all_lists_data.dart';
 import 'package:shoply/presentation/screens/lists/widgets/share_members.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
@@ -67,6 +68,11 @@ class ListActions {
   /// null when it is no valid code or no list has it. The lists reload.
   Future<ShoppingListModel?> joinWithCode(String code) =>
       _lists.joinListWithCode(code);
+
+  /// [joinWithCode] plus whether the person was added (false: already on
+  /// the list), for the join link screen.
+  Future<ListJoin?> joinWithCodeResult(String code) =>
+      _lists.joinListWithCodeResult(code);
 
   /// Puts a quick re-add item on [listId]; returns the undo token.
   Future<String> addItem(String listId, QuickAddSuggestion suggestion) async {

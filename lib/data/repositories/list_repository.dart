@@ -11,6 +11,10 @@ import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+/// A joined list and whether the join added the person (false: they were
+/// already on it or own it).
+typedef ListJoin = ({ShoppingListModel list, bool joined});
+
 class ListRepository {
   static final ListRepository instance = ListRepository();
   final SupabaseService _supabase;
@@ -199,7 +203,14 @@ class ListRepository {
   /// is missing and the old select + insert is used, remembered until the
   /// next start (docs/superpowers/specs/2026-12-13-server-rechte.md,
   /// decisions 3 and 6).
-  Future<ShoppingListModel?> joinListWithCode(String shareCode) async {
+  Future<ShoppingListModel?> joinListWithCode(String shareCode) async =>
+      (await joinListWithCodeResult(shareCode))?.list;
+
+  /// [joinListWithCode] plus whether this call added the person: `joined`
+  /// is false when they already were on the list (or own it). The join
+  /// screen opens such a list without the "joined" welcome, also before the
+  /// own lists are loaded.
+  Future<ListJoin?> joinListWithCodeResult(String shareCode) async {
     final userId = _supabase.currentUser?.id;
     if (userId == null) throw Exception('User not authenticated');
 
@@ -226,21 +237,22 @@ class ListRepository {
 
   /// The list of a `join_list_with_code` [answer] (null: no list has the
   /// code); tells the owner when this call added [userId] as a member.
-  Future<ShoppingListModel?> _joinedByRpc(dynamic answer, String userId) async {
+  Future<ListJoin?> _joinedByRpc(dynamic answer, String userId) async {
     if (answer == null) return null;
     if (answer is! Map || answer['list'] is! Map) {
       // No silent success on a shape we do not know.
       throw StateError('join_list_with_code answered an unexpected shape');
     }
     final row = Map<String, dynamic>.from(answer['list'] as Map);
-    if (answer['joined'] == true) await _notifyOwnerOfNewMember(row, userId);
-    return ShoppingListModel.fromJson(row);
+    final joined = answer['joined'] == true;
+    if (joined) await _notifyOwnerOfNewMember(row, userId);
+    return (list: ShoppingListModel.fromJson(row), joined: joined);
   }
 
   /// The way before the G8 migration: read the list by its code, check the
   /// membership, insert the `member` row. Goes together with the open read
   /// rule once every device has the RPC path.
-  Future<ShoppingListModel?> _joinListWithCodeLegacy(
+  Future<ListJoin?> _joinListWithCodeLegacy(
     String code,
     String userId,
   ) async {
@@ -263,9 +275,9 @@ class ListRepository {
         .eq('user_id', userId)
         .maybeSingle();
 
-    if (existingMember != null) {
-      // User already a member, just return the list
-      return ShoppingListModel.fromJson(listResponse);
+    if (existingMember != null || listResponse['owner_id'] == userId) {
+      // Already on the list (or its owner): nothing to join, like the RPC.
+      return (list: ShoppingListModel.fromJson(listResponse), joined: false);
     }
 
     // Add user as member
@@ -277,7 +289,7 @@ class ListRepository {
 
     await _notifyOwnerOfNewMember(listResponse, userId);
 
-    return ShoppingListModel.fromJson(listResponse);
+    return (list: ShoppingListModel.fromJson(listResponse), joined: true);
   }
 
   /// 🔔 Push to the owner of [list] that [userId] has just joined. Never

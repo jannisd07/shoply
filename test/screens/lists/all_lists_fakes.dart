@@ -1,5 +1,6 @@
 // Test doubles for the A5 overview, share and list info tests.
 import 'package:shoply/data/models/shopping_list_model.dart';
+import 'package:shoply/data/repositories/list_repository.dart';
 import 'package:shoply/presentation/screens/lists/widgets/all_lists_data.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_info_actions.dart';
 
@@ -73,6 +74,15 @@ class FakeListActions implements ListActions {
     joined.add(code);
     if (joinFails) throw Exception('offline');
     return joinResult;
+  }
+
+  /// What [joinWithCodeResult] says about the join (false: already on it).
+  bool joinAdded = true;
+
+  @override
+  Future<ListJoin?> joinWithCodeResult(String code) async {
+    final list = await joinWithCode(code);
+    return list == null ? null : (list: list, joined: joinAdded);
   }
 
   @override
