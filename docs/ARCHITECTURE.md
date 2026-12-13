@@ -53,7 +53,9 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   Kapsel (nativ `platterFallback`, Dart `NativeTabBarMetrics.isFallback`). Entsteht die View nicht binnen 4 s oder
   antwortet ihr Kanal nicht, zeigt `MainScaffold` für die Sitzung die `AppTabBar`; `TabBarGeometry` bleibt im Baum.
   Flutters Touch-Verzögerung (`FlutterDelayingGestureRecognizer`) ist für die Bar abgeschaltet, sonst verliert iOS 27
-  kurze Tipps; dafür meldet Dart `interactive: false`, solange eine Route oder ein Dialog über der Shell liegt.
+  kurze Tipps. Liegt Flutter-Inhalt über der Kapsel (Route, Dialog, Overlay wie der Erfolgs-Moment; Dart prüft das nach
+  jedem Frame mit Flutters Hit-Test), meldet Dart `covered`, und nativ entscheidet wieder Flutter über jede Berührung.
+  Eine nicht gezeichnete Bar (offstage unter einer deckenden Route oder der Tastatur) gilt als frei.
 - Erneuter Tipp auf den aktiven Tab: auf einer Unterseite zurück zur Wurzel, an der Wurzel nach oben scrollen
   (`scrollTabToTop`). Bei offener Tastatur ist die Leiste unsichtbar (`Offstage`). Kein Minimieren beim Scrollen und
   kein runder Avo-Knopf, beides gibt es nur im `UITabBarController` (Gründe in

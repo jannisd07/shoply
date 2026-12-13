@@ -224,9 +224,9 @@ bekanntes Flutter-Problem genau dafür gibt es nicht; verwandt sind flutter/flut
 **Entscheidung.** `PinnedTabBar.didMoveToWindow` schaltet den Verzögerer der eigenen View ab (Klassenname endet auf
 `DelayingGestureRecognizer`, nur der nächste Vorfahr). Grund: Dart nimmt jede Berührung auf der Kapsel ohnehin an
 (`EagerGestureRecognizer`), der Verzögerer bringt hier nur die Wartezeit. Damit Flutter-Inhalt über der Bar keine
-Tipps an die Bar verliert, schickt Dart `interactive: false`, solange die Route der Bar nicht oben liegt
-(`ModalRoute.isCurrent`: Vollbild-Routen, Dialoge); nativ setzt das `isUserInteractionEnabled` und blendet die Bar
-für VoiceOver aus. Kein Rückfall auf `AppTabBar` für iOS 27 nötig.
+Tipps an die Bar verliert, schickte Dart `interactive: false`, solange die Route der Bar nicht oben lag
+(`ModalRoute.isCurrent`); nativ setzte das `isUserInteractionEnabled` und blendete die Bar für VoiceOver aus. Seit der
+vierten Runde (unten) ersetzt durch `covered`. Kein Rückfall auf `AppTabBar` für iOS 27 nötig.
 
 **Ergebnis mit der Lösung:**
 
@@ -245,10 +245,75 @@ Ziehen am Rand ändern den Tab nicht, keine Linse; der erste Tipp nach dem Start
 
 Risiko: Der Griff hängt am privaten Klassennamen; fehlt er, bleibt alles wie vorher (im Debug ein Hinweis
 `⚠️ [TabBar] Flutter's delaying recognizer not found`). Flutter-Inhalt über der Bar ohne eigene Route (etwa ein Overlay
-direkt auf der Kapsel) teilt Tipps mit der Bar, weil Flutters `rejectGesture` ohne Verzögerer nichts mehr bewirkt.
-Heute betrifft das zwei seltene Fälle: den Rückgängig-Toast, der beim Einblenden rund 300 ms über die Kapsel steigt
-(ein Tipp auf „Widerrufen“ genau dann wechselt auch den Tab), und Textauswahl-Griffe/-Menü mit Hardware-Tastatur
-(die Bar bleibt dann sichtbar). Steht unter „Offen“.
+direkt auf der Kapsel) teilte Tipps mit der Bar, weil Flutters `rejectGesture` ohne Verzögerer nichts mehr bewirkt
+(Erfolgs-Moment, Rückgängig-Toast beim Einblenden, Textauswahl mit Hardware-Tastatur). Gelöst in der vierten Runde.
+
+### Vierte Runde: „bedeckt“ statt „interaktiv“ (Funde aus dem Gesamttest G11)
+
+**Funde.** (1) Auf 26.0 ging ein Tipp auf „Profil“ direkt nach dem Schließen des Kochmodus (✕) einmal verloren, der
+zweite kam an. (2) `showSuccessMoment` ist ein Vollbild-Overlay ohne Route: Ein Tipp auf die Kapsel schloss es und
+wechselte zugleich den Tab. Dasselbe galt für den Rückgängig-Toast, solange er über die Kapsel steigt.
+
+**Diagnose zu (1).** Die Vermutung „`interactive` bleibt bis zum Ende der Zurück-Animation aus“ trifft nicht zu: Ein
+Widget-Test mit dem alten Code zeigt `interactive: true` schon im ersten Frame des Pops (die verlassende Route und ihre
+Barriere ignorieren ab da Berührungen). Verloren gehen konnte ein Tipp nur, bevor das `update` nativ ankam (ein Frame
+plus Kanal, unter der Last der Nacht länger) oder bevor der Kochmodus wirklich schloss (`_close` speichert erst). In
+dieser Zeit war die Bar mit `isUserInteractionEnabled = false` taub.
+
+Im Simulator 26.0 (Last über 100) ließ sich der zweite Weg nachstellen: ✕ und gleich danach „Profile“. Der Tab
+wechselte nicht, und das Rezept zeigte danach „Weiter: Schritt 1“. `_close` wartete auf `_save()`, bevor es die Route
+schloss. Bis dahin lag der Kochmodus noch vollständig über der Bar, und sein „Weiter“-Knopf sitzt genau dort, wo
+„Profile“ ist (x 349 statt 336). Der Tipp ging also nicht verloren, sondern blätterte im Kochmodus weiter. `covered`
+war noch `true`, Flutter gab den Tipp richtigerweise dem Inhalt. Behoben im Kochmodus: `_close` und `_finish` schließen
+die Route sofort und speichern dahinter. `_save` liest den Zustand vor seinem ersten `await`. Test: Die Route ist
+schon beim Loslassen des Fingers nicht mehr aktuell, vor jedem `await`.
+
+**Lösung (ein Mechanismus für beide Funde).**
+- Nach jedem Frame fragt Dart Flutters eigenen Hit-Test an mehreren Punkten der Kapsel, ob eine Berührung dort bis
+  zur Bar käme (`_RenderHitRegion.covered`). Die Punkte liegen an der Oberkante, in der Mitte und an der Unterkante
+  (je 2 pt innen), jeweils an beiden Enden und unter jedem Tab. Kommt eine Berührung an einem Punkt nicht an, meldet
+  Dart `covered: true`.
+  - Das erfasst Routen, Dialoge und jedes Overlay ohne Route, ohne dass sich jedes einzeln melden muss. Eine
+    durchlässige Ebene (translucent, `IgnorePointer`) zählt nicht. `ModalRoute.isCurrent` entfällt.
+  - Kosten: 3 × (n + 2) Hit-Tests pro Frame, bei 5 Tabs also 21. Die Umrechnung in globale Koordinaten passiert
+    einmal pro Durchlauf. Der Test läuft nur, wenn ohnehin ein Frame läuft (Post-Frame-Callback, plant keinen
+    eigenen).
+- Eine Bar, die nicht gezeichnet wird, gilt als frei. Das betrifft die Bar offstage unter einer deckenden Route
+  (erkannt an `TickerMode`, das Overlay schaltet dort die Ticker aus) und unter der Tastatur (erkannt daran, dass ein
+  Vorfahr per `paintsChild` nicht zeichnet). UIKit hat die View dann aus dem Fenster genommen. Kommt sie zurück, weil
+  der Kochmodus schließt oder die Tastatur geht, muss sie auf dem direkten Weg kommen. Sonst landet der erste schnelle
+  Tipp auf iOS 27 wieder beim Verzögerer.
+- Ein gescheitertes `update` geht nach dem nächsten Frame erneut raus, nicht erst beim nächsten Build.
+- Nativ macht `covered` die Bar nicht mehr taub, sondern schaltet Flutters Verzögerer wieder ein
+  (`PinnedTabBar.flutterDecides`): Flutter entscheidet jede Berührung wie vor der dritten Runde. Was Flutter dem
+  Inhalt gibt, erreicht die Bar nie; was Flutter der Bar gibt, kommt an, auch in der Lücke bis zum nächsten `update`.
+  VoiceOver überspringt die Bar, solange sie bedeckt ist.
+- Tests:
+  - Vollbild-Route wie der Kochmodus: bedeckt, solange sie hereingleitet; frei (nicht gezeichnet), sobald sie steht;
+    im ersten Frame des Pops weiterhin frei.
+  - Dialog, echter Erfolgs-Moment.
+  - Toast über dem unteren Teil der Kapsel, Toast nur über ihrer Oberkante, Ebene nur über dem rechten Ende.
+  - Bleiben frei: Toast darüber, Ebene nur im Linsen-Freiraum, durchlässige Ebene, `IgnorePointer`-Ebene.
+  - Bar offstage unter der Tastatur bei offenem Dialog: frei, beim Zurückkommen wieder bedeckt.
+- Review (Agent, „nichts Kritisches“): Übernommen sind die Punkte an Rändern und Enden, „nicht gezeichnet = frei“, die
+  einmalige Umrechnung, die Wiederholung nach einem gescheiterten Update und die Tests, die die Kapsel von der ganzen
+  Bar unterscheiden. Offen siehe unten.
+
+**Gemessen (Simulator 26.0, 13.12. 10:58–11:29, Last 360–390).**
+
+| Fall | Ergebnis |
+|---|---|
+| „…“-Menü über der Bar, Tipp auf die Stelle von „Recipes“ (erster `covered`-Build) | `covered: true`, Menü schließt, kein Tabwechsel; danach `covered: false`, der nächste Tipp wechselt |
+| Alter Kochmodus: ✕, nach ≈ 0,8 s „Profile“ | kein Tabwechsel, Rezept danach bei „Weiter: Schritt 1“ (Tipp ging an „Weiter“) |
+| Neuer Build: erster Tipp nach dem Start („Recipes“) | kommt an |
+| Neuer Build: ✕, dann „Profile“ nach 0,5 / 0,25 / 0,25 s (plus Werkzeuglatenz) | 3/3 „Profile“ offen, Rezept danach bei „Kochen“ (kein Schritt gespeichert) |
+| Neuer Build: ✕ und „Profile“ direkt hintereinander (nur Werkzeuglatenz) | 0/2 Tabwechsel, Rezept bei „Kochen“: Der Tipp ging weder in den Kochmodus noch an UIKit (siehe „Offen“) |
+| Erfolgs-Moment | im Simulator nicht ausgelöst (er gehört zu einem echten Einkauf); belegt durch den Widget-Test mit dem echten Erfolgs-Moment |
+| iOS 27.0 | nicht geprüft, der Simulator gehörte G4 |
+
+Tests: Kochmodus +93, betroffene Dateien (Tab-Bar, Erfolgs-Moment, Rückgängig-Toast, Shell, `ShellInsets`, App) +208,
+`test/layout` +3686, alle grün. `dart analyze` ohne Fehler und Warnungen, `tool/design_check.sh` ohne Funde,
+`flutter build ios --simulator --debug` grün.
 
 ## Nacharbeit nach der Abnahme (13.12.2026)
 
@@ -274,8 +339,22 @@ Abnahme durch Dirigent A: `2026-12-13-native-tab-bar-abnahme.md`, „Freigabe mi
 
 ## Offen (aus Review und Abnahme, bewusst nicht in G1)
 
-- **Overlays ohne Route über der Kapsel** (Rückgängig-Toast beim Einblenden, Textauswahl mit Hardware-Tastatur):
-  Toast erst über der Kapsel beginnen lassen oder `interactive` um „bedeckt“ erweitern (siehe „Dritte Runde“).
+- **Ein Frame Verzug beim Bedecken:** Erscheint ein Overlay, gilt bis zum nächsten `update` (ein Frame plus Kanal)
+  noch der schnelle Weg. Dasselbe gilt, wenn die Bar unter einem offenen Dialog zurückkommt (die Tastatur geht). Ein
+  Tipp genau dann ginge an Overlay und Bar; praktisch nicht zu treffen.
+- **Tipp vor dem ersten Bild nach dem Zurückkommen:** Wird die Bar wieder gezeichnet (der Kochmodus schließt), hängt
+  die Engine die View erst mit dem nächsten dargestellten Bild ins Fenster. Ein Tipp davor trifft die `FlutterView`;
+  Flutter ordnet ihn der Bar zu, die ihn nie bekommt. Er geht verloren, aber nicht in die schließende Route. Auf dem
+  Gerät sind das ein, zwei Bilder, im Simulator bei Last 360 einige hundert ms (✕ und „Profile“ direkt
+  hintereinander: 0/2). Die Erklärung ist nicht instrumentiert, aber die einzige, die zu beiden Beobachtungen passt
+  (kein Tabwechsel, kein gespeicherter Schritt). Ein Ersatzweg in Dart (Tab aus der x-Position wählen, wenn UIKit
+  nichts meldet) könnte doppelt auslösen und ist bewusst nicht gebaut.
+- **Verzögerer mitten in einer Berührung umschalten** (`covered` wechselt, während der Finger liegt): Aus dem
+  Engine-Code nicht belegbar, wie UIKit das behandelt. Schlimmstenfalls geht ein Tipp verloren oder kommt einer zu
+  viel; die Bar hängt nicht. Am Gerät prüfen.
+- **VoiceOver bei Bedeckung:** Auch eine teilweise Bedeckung (ein Toast im Einflug) blendet alle Tabs aus. Der
+  Erfolgs-Moment blendet sie für seine 10 s aus. Das Umschalten geschieht nach dem Semantik-Update des Frames und ohne
+  `layoutChanged`. Wie beim alten `interactive`, keine Verschlechterung (G6).
 - **Flutter 3.47 oder neuer:** auf `UiKitView(gestureBlockingPolicy: UiKitViewGestureBlockingPolicy.doNotBlockGesture)`
   umstellen und den Griff auf den Verzögerer in `PinnedTabBar.didMoveToWindow` entfernen (siehe „Dritte Runde“).
 - **Großtext-Viewer:** Die eigene `UILargeContentViewerInteraction` hat keinen Delegate. Auf dem Gerät prüfen, ob

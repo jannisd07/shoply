@@ -117,8 +117,11 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
 - Nacharbeit nach der Abnahme: unplausible Kapsel → ganze Bar als Trefferfläche; View oder Kanal tot → `AppTabBar`;
   gescheiterte Updates und verworfene Tipps werden neu abgeglichen. Auf iOS 27.0 ging der erste kurze Tipp
   nach dem Start verloren, weil Flutters Touch-Verzögerung die Bar bis zur Antwort aus Dart festhielt. Die Verzögerung
-  ist jetzt für die Bar aus; solange eine Route oder ein Dialog darüber liegt, nimmt die Bar keine Tipps (27.0: 18 von
-  18, 26.0: 8 von 8).
+  ist jetzt für die Bar aus (27.0: 18 von 18, 26.0: 8 von 8). Liegt Flutter-Inhalt über der Kapsel (Route, Dialog,
+  Erfolgs-Moment, Toast), entscheidet wieder Flutter über jede Berührung: Ein Tipp auf den Erfolgs-Moment wechselt
+  keinen Tab mehr, und direkt nach dem Schließen einer Vollbild-Route ist die Bar nie taub (Funde aus G11). Der
+  Kochmodus schließt jetzt mit dem Tipp auf ✕ und speichert dahinter; vorher blieb er bis zum Speichern offen, und ein
+  schneller Tipp auf „Profil“ blätterte in ihm weiter.
 
 ## 2026-12-13: G8 Server-Rechte für Listen und Profile (nicht angewendet)
 
