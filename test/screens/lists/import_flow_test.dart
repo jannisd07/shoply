@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shoply/core/localization/app_translations.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/repositories/item_repository.dart';
@@ -15,6 +16,7 @@ import 'package:shoply/presentation/screens/lists/item_editor_screen.dart';
 import 'package:shoply/presentation/screens/lists/widgets/attachment_sheet.dart';
 import 'package:shoply/presentation/screens/lists/widgets/import_review_sheet.dart';
 import 'package:shoply/presentation/screens/lists/widgets/import_status_capsule.dart';
+import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
 
@@ -36,6 +38,9 @@ class _FakePort extends ListImportPort {
   String? clipboard;
   final reads = <Future<ListImportResult> Function(CancelToken token)>[];
   final sources = <ListImportSource>[];
+
+  /// The picture of every read, in order.
+  final readPicks = <ImportPick>[];
   var readCount = 0;
   var settingsOpened = false;
 
@@ -51,8 +56,10 @@ class _FakePort extends ListImportPort {
   Future<String?> readClipboard() async => clipboard;
 
   @override
-  Future<ListImportResult> read(ImportPick pick, CancelToken cancelToken) =>
-      reads[readCount++](cancelToken);
+  Future<ListImportResult> read(ImportPick pick, CancelToken cancelToken) {
+    readPicks.add(pick);
+    return reads[readCount++](cancelToken);
+  }
 
   @override
   Future<void> openSettings() async => settingsOpened = true;
@@ -93,6 +100,9 @@ class _FakeItems extends ItemsNotifier {
 
 final _anchor = GlobalKey();
 
+/// The signed-in account; a test may switch or sign out.
+final _account = StateProvider<String?>((ref) => 'account-a');
+
 Future<void> _frames(WidgetTester tester, [int count = 8]) async {
   for (var i = 0; i < count; i++) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -118,6 +128,7 @@ Future<List<ListImportResult?>> _pump(
       overrides: [
         listImportPortProvider.overrideWithValue(port),
         isOfflineProvider.overrideWithValue(offline),
+        authUserIdProvider.overrideWith((ref) => ref.watch(_account)),
         ...extra,
       ],
       child: layoutHarness(
@@ -234,7 +245,10 @@ void main() {
       ..add((_) async => _result(['Milch']));
     final results = await _pump(tester, port);
     await _choose(tester, 'Choose file');
-    expect(find.text('That didn\'t work.'), findsOneWidget);
+    expect(
+      find.text('Your list wasn\'t read. Check your connection.'),
+      findsOneWidget,
+    );
     expect(
       tester.widget<StatusRow>(find.byType(StatusRow)).kind,
       StatusKind.failed,
@@ -243,6 +257,7 @@ void main() {
     await _frames(tester);
     expect(port.readCount, 2);
     expect(port.sources, [ListImportSource.files]);
+    expect(port.readPicks, [same(_pick), same(_pick)]);
     expect(results.single?.items.single.name, 'Milch');
   });
 
@@ -254,13 +269,240 @@ void main() {
     final results = await _pump(tester, port);
     await _choose(tester, 'Choose photo');
     expect(
-      find.text('Too many in a row. Try again in a minute.'),
+      find.text('Avo is busy right now. Try again in a moment.'),
       findsOneWidget,
     );
     await tester.pump(const Duration(seconds: 6));
     await _frames(tester, 2);
     expect(find.byType(ImportStatusView), findsNothing);
     expect(results, [null]);
+  });
+
+  // G7: every way Avo can fail while reading a note (tonight the server has
+  // no key, so every read ends in provider_error).
+  group('when Avo cannot read the note', () {
+    testWidgets('provider_error: says so, "Try again" reads the same '
+        'picture', (tester) async {
+      final port = _FakePort(picked: _pick);
+      port.reads
+        ..add((_) async => throw const ListImportException('provider_error'))
+        ..add((_) async => _result(['Brot']));
+      final results = await _pump(tester, port);
+      await _choose(tester, 'Take photo');
+      final status = tester.widget<StatusRow>(find.byType(StatusRow));
+      expect(status.text, 'Your list couldn\'t be read right now.');
+      expect(status.kind, StatusKind.failed);
+      await tester.tap(find.text('Try again'));
+      await _frames(tester);
+      expect(port.sources, [ListImportSource.camera], reason: 'no new photo');
+      expect(port.readPicks, [same(_pick), same(_pick)]);
+      expect(results.single?.items.single.name, 'Brot');
+    });
+
+    testWidgets('timeout: says so, "Try again" reads the same picture', (
+      tester,
+    ) async {
+      final port = _FakePort(picked: _pick);
+      port.reads
+        ..add((_) async => throw const ListImportException('timeout'))
+        ..add((_) async => _result(['Eier']));
+      final results = await _pump(tester, port);
+      await _choose(tester, 'Choose photo');
+      expect(find.text('Reading took too long.'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
+      await _frames(tester);
+      expect(port.readPicks, [same(_pick), same(_pick)]);
+      expect(results.single?.items.single.name, 'Eier');
+    });
+
+    testWidgets('the picture stays: after the message is gone the menu '
+        'reads it again, without picking', (tester) async {
+      final port = _FakePort(picked: _pick);
+      port.reads
+        ..add((_) async => throw const ListImportException('provider_error'))
+        ..add((_) async => _result(['Milch']));
+      final results = await _pump(tester, port);
+      await _choose(tester, 'Choose photo');
+      await tester.pump(const Duration(seconds: 6));
+      await _frames(tester, 2);
+      expect(find.byType(ImportStatusView), findsNothing);
+      expect(results, [null]);
+
+      await tester.tap(find.text('import'));
+      await _frames(tester);
+      await _choose(tester, 'Read last note again');
+      expect(port.sources, [ListImportSource.photos], reason: 'no new pick');
+      expect(port.readPicks, [same(_pick), same(_pick)]);
+      expect(results.last?.items.single.name, 'Milch');
+
+      // Read, so it is not offered again.
+      await tester.tap(find.text('import'));
+      await _frames(tester);
+      expect(find.text('Read last note again'), findsNothing);
+      expect(find.text('Take photo'), findsOneWidget);
+    });
+
+    testWidgets('quota_exceeded: back tomorrow, no retry, the picture is '
+        'not kept', (tester) async {
+      final port = _FakePort(picked: _pick);
+      port.reads.add(
+        (_) async => throw const ListImportException(
+          'quota_exceeded',
+          serverCode: 'quota_exceeded',
+          retryAfterS: 5400,
+        ),
+      );
+      final results = await _pump(tester, port);
+      await _choose(tester, 'Choose photo');
+      // The same sentence as a list photo in Avo (same task, same limit).
+      expect(
+        find.text(AppTranslations.get('avo_photo_limit_list', 'en')),
+        findsOneWidget,
+      );
+      expect(find.text('Try again'), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+      await _frames(tester, 2);
+      expect(find.byType(ImportStatusView), findsNothing);
+      expect(results, [null]);
+
+      await tester.tap(find.text('import'));
+      await _frames(tester);
+      expect(find.text('Read last note again'), findsNothing);
+    });
+
+    testWidgets('ai_disabled: not available, type instead, no retry', (
+      tester,
+    ) async {
+      final port = _FakePort(picked: _pick);
+      port.reads.add(
+        (_) async => throw const ListImportException('ai_disabled'),
+      );
+      final results = await _pump(tester, port);
+      await _choose(tester, 'Choose photo');
+      expect(
+        find.text(
+          'Reading lists isn\'t available right now. Type your items instead.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Try again'), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+      await _frames(tester, 2);
+      expect(results, [null]);
+      expect(port.readCount, 1);
+
+      await tester.tap(find.text('import'));
+      await _frames(tester);
+      expect(find.text('Read last note again'), findsNothing);
+    });
+
+    testWidgets('rate_limited: "Try again" only after the wait', (
+      tester,
+    ) async {
+      final port = _FakePort(picked: _pick);
+      port.reads
+        ..add(
+          (_) async =>
+              throw const ListImportException('rate_limited', retryAfterS: 3),
+        )
+        ..add((_) async => _result(['Käse']));
+      final results = await _pump(tester, port);
+      await _choose(tester, 'Choose photo');
+      expect(
+        find.text('Avo is busy right now. Try again in a moment.'),
+        findsOneWidget,
+      );
+      expect(find.text('Try again'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 3));
+      await _frames(tester, 2);
+      expect(find.text('Try again'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
+      await _frames(tester);
+      expect(port.readPicks, [same(_pick), same(_pick)]);
+      expect(results.single?.items.single.name, 'Käse');
+    });
+
+    testWidgets('rate_limited with a long wait: the menu keeps the picture '
+        'but waits too', (tester) async {
+      final port = _FakePort(picked: _pick);
+      port.reads.add(
+        (_) async =>
+            throw const ListImportException('rate_limited', retryAfterS: 600),
+      );
+      final results = await _pump(tester, port);
+      await _choose(tester, 'Choose photo');
+      expect(find.text('Try again'), findsNothing);
+      await tester.pump(const Duration(seconds: 6));
+      await _frames(tester, 2);
+      expect(results, [null]);
+
+      await tester.tap(find.text('import'));
+      await _frames(tester);
+      expect(find.text('Read last note again'), findsOneWidget);
+      expect(find.text('Available again in a moment'), findsOneWidget);
+      await tester.tap(find.text('Read last note again'));
+      await _frames(tester);
+      expect(port.readCount, 1, reason: 'not before the wait is over');
+    });
+
+    // The kept note belongs to the account that took it (review I1).
+    for (final (label, next) in [
+      ('another account', 'account-b' as String?),
+      ('signed out', null),
+    ]) {
+      testWidgets('$label: the kept note is dropped at once and not offered', (
+        tester,
+      ) async {
+        final port = _FakePort(picked: _pick);
+        port.reads.add(
+          (_) async => throw const ListImportException('provider_error'),
+        );
+        final results = await _pump(tester, port);
+        await _choose(tester, 'Choose photo');
+        await tester.pump(const Duration(seconds: 6));
+        await _frames(tester, 2);
+        expect(results, [null]);
+        final container = ProviderScope.containerOf(
+          tester.element(find.text('import')),
+        );
+        final memory = container.read(listImportRetryProvider);
+        expect(memory.holdsPicture, isTrue);
+
+        container.read(_account.notifier).state = next;
+        await _frames(tester, 2);
+        expect(memory.holdsPicture, isFalse, reason: 'the bytes are gone');
+
+        await tester.tap(find.text('import'));
+        await _frames(tester);
+        expect(find.text('Take photo'), findsOneWidget);
+        expect(find.text('Read last note again'), findsNothing);
+      });
+    }
+
+    testWidgets('after 15 minutes the kept note is gone, menu open or not', (
+      tester,
+    ) async {
+      final port = _FakePort(picked: _pick);
+      port.reads.add(
+        (_) async => throw const ListImportException('network_error'),
+      );
+      await _pump(tester, port);
+      await _choose(tester, 'Choose photo');
+      final memory = ProviderScope.containerOf(
+        tester.element(find.text('import')),
+      ).read(listImportRetryProvider);
+      expect(memory.holdsPicture, isTrue);
+
+      await tester.pump(ImportRetryMemory.keepFor);
+      await _frames(tester, 2);
+      expect(memory.holdsPicture, isFalse);
+
+      await tester.tap(find.text('import'));
+      await _frames(tester);
+      expect(find.text('Take photo'), findsOneWidget);
+      expect(find.text('Read last note again'), findsNothing);
+    });
   });
 
   testWidgets('camera off: link to Settings', (tester) async {

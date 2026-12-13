@@ -78,22 +78,40 @@ class ListImportException implements Exception {
   /// One of [codes].
   final String code;
 
-  /// The `ai` code behind [code] when it came from the server (so
-  /// `quota_exceeded` stays apart from `rate_limited`); null otherwise.
+  /// The `ai` code behind [code] when it came from the server; null
+  /// otherwise.
   final String? serverCode;
 
-  const ListImportException(this.code, {this.serverCode});
+  /// Seconds the server asked to wait before trying again (`rate_limited`,
+  /// `quota_exceeded`), if it said.
+  final int? retryAfterS;
+
+  const ListImportException(this.code, {this.serverCode, this.retryAfterS});
 
   /// Every code [ListImportService.importFromBytes] throws.
+  ///
+  /// `quota_exceeded` (today's limit, back tomorrow) and `rate_limited`
+  /// (busy, again in a moment) stay apart, as do `ai_disabled` (switched
+  /// off, no retry) and `provider_error` (try again).
   static const Set<String> codes = {
     'no_items_found',
     'unreadable_image',
+    'quota_exceeded',
     'rate_limited',
+    'ai_disabled',
     'provider_error',
     'timeout',
     'network_error',
     'not_signed_in',
     'cancelled',
+  };
+
+  /// Codes where the same picture may work when read again later.
+  static const Set<String> retryable = {
+    'rate_limited',
+    'provider_error',
+    'timeout',
+    'network_error',
   };
 
   @override
@@ -173,18 +191,41 @@ class ListImportService {
   }
 
   /// Full pipeline. [isPdf] switches on the PDF page-render path.
-  /// [cancelToken] stops the import: between stages, and while Avo reads
-  /// the note the call ends right away with `cancelled`.
+  /// [cancelToken] stops the import: at any stage the call ends right away
+  /// with `cancelled` (a render or compression still running is dropped,
+  /// and no request goes out after it).
   /// Throws only [ListImportException] with one of its [ListImportException.codes].
   Future<ListImportResult> importFromBytes(
     Uint8List raw, {
     required bool isPdf,
     required CancelToken cancelToken,
+  }) {
+    if (cancelToken.isCancelled) {
+      return Future.error(const ListImportException('cancelled'));
+    }
+    return Future.any([
+      _import(raw, isPdf: isPdf, cancelToken: cancelToken),
+      cancelToken.whenCancel.then<ListImportResult>(
+        (_) => throw const ListImportException('cancelled'),
+      ),
+    ]);
+  }
+
+  Future<ListImportResult> _import(
+    Uint8List raw, {
+    required bool isPdf,
+    required CancelToken cancelToken,
   }) async {
-    _throwIfCancelled(cancelToken);
     final imageBytes = isPdf ? await _pdfFirstPageToImage(raw) : raw;
     _throwIfCancelled(cancelToken);
-    final jpeg = await compute(_compressForClaude, imageBytes);
+    Uint8List? jpeg;
+    try {
+      jpeg = await compute(_compressForClaude, imageBytes);
+    } catch (e) {
+      // Out of memory or a failed isolate: as unreadable as a broken file.
+      debugPrint('⚠️ [LIST_IMPORT] Compressing failed: ${e.runtimeType}');
+      jpeg = null;
+    }
     if (jpeg == null) {
       debugPrint('⚠️ [LIST_IMPORT] Photo is no readable image');
       throw const ListImportException('unreadable_image');
@@ -193,18 +234,17 @@ class ListImportService {
 
     final Map<String, dynamic> body;
     try {
-      body = await Future.any([
-        _claude().run(
-          'list_import',
-          {'image_b64': base64Encode(jpeg), 'media_type': 'image/jpeg'},
-          timeout: timeout,
-        ),
-        cancelToken.whenCancel.then<Map<String, dynamic>>(
-          (_) => throw const ListImportException('cancelled'),
-        ),
-      ]);
+      body = await _claude().run(
+        'list_import',
+        {'image_b64': base64Encode(jpeg), 'media_type': 'image/jpeg'},
+        timeout: timeout,
+      );
     } on ClaudeException catch (e) {
-      throw ListImportException(_codeFor(e.code), serverCode: e.code);
+      throw ListImportException(
+        _codeFor(e.code),
+        serverCode: e.code,
+        retryAfterS: e.retryAfterS,
+      );
     }
 
     final result = ListImportResult.fromJson(body);
@@ -213,11 +253,14 @@ class ListImportService {
     return result;
   }
 
-  /// `ai` error codes in the 8 codes the import screen knows.
+  /// `ai` error codes in the [ListImportException.codes] the import screen
+  /// knows.
   static String _codeFor(String claudeCode) => switch (claudeCode) {
         'no_items_found' || 'no_food_detected' => 'no_items_found',
         'unreadable_image' || 'refused' => 'unreadable_image',
-        'rate_limited' || 'quota_exceeded' => 'rate_limited',
+        'quota_exceeded' => 'quota_exceeded',
+        'rate_limited' => 'rate_limited',
+        'ai_disabled' => 'ai_disabled',
         'timeout' => 'timeout',
         'network_error' => 'network_error',
         'not_signed_in' || 'unauthorized' => 'not_signed_in',

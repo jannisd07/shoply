@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:file_picker/file_picker.dart';
@@ -15,6 +16,7 @@ import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/data/services/list_import_service.dart';
 import 'package:shoply/presentation/screens/lists/widgets/import_review_sheet.dart';
 import 'package:shoply/presentation/screens/lists/widgets/import_status_capsule.dart';
+import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
@@ -133,12 +135,93 @@ final listImportPortProvider = Provider<ListImportPort>(
   (ref) => const ListImportPort(),
 );
 
+/// The picture of the last import that failed for a reason that may pass
+/// (no connection, Avo busy, too slow or not reachable). The menu then
+/// offers "Letzten Zettel erneut lesen", so a failure never means taking the
+/// photo again. Kept in memory only, for the account that took it and at
+/// most [keepFor]: then the bytes are dropped, even if the menu never opens
+/// again.
+class ImportRetryMemory {
+  /// How long a failed picture is offered again.
+  static const Duration keepFor = Duration(minutes: 15);
+
+  ImportPick? _pick;
+  String? _owner;
+  DateTime? _failedAt;
+  DateTime? _readyAt;
+  Timer? _expiry;
+
+  /// Whether a picture is held right now.
+  bool get holdsPicture => _pick != null;
+
+  /// The kept picture of [owner] (the signed-in account, null when signed
+  /// out); null when there is none, it is too old or another account kept
+  /// it. A picture that is not offered is dropped.
+  ImportPick? pickAt(DateTime now, {String? owner}) {
+    final at = _failedAt;
+    if (_pick == null ||
+        at == null ||
+        owner != _owner ||
+        now.difference(at) > keepFor) {
+      clear();
+      return null;
+    }
+    return _pick;
+  }
+
+  /// Whether reading it again is allowed yet (after `retry_after_s`).
+  bool readyAt(DateTime now) {
+    final ready = _readyAt;
+    return ready == null || !now.isBefore(ready);
+  }
+
+  /// Keeps [pick] of [owner] after a failure at [now]; [retryAfterS] delays
+  /// the retry. The bytes go after [keepFor].
+  void keep(ImportPick pick, DateTime now, {String? owner, int? retryAfterS}) {
+    _expiry?.cancel();
+    _pick = pick;
+    _owner = owner;
+    _failedAt = now;
+    _readyAt = retryAfterS == null || retryAfterS <= 0
+        ? null
+        : now.add(Duration(seconds: retryAfterS));
+    _expiry = Timer(keepFor, clear);
+  }
+
+  /// Forgets the picture (read, cancelled, too old, another account, or the
+  /// picture is the problem).
+  void clear() {
+    _expiry?.cancel();
+    _expiry = null;
+    _pick = null;
+    _owner = null;
+    _failedAt = null;
+    _readyAt = null;
+  }
+}
+
+/// The [ImportRetryMemory] of the signed-in account: signing out or in with
+/// another account starts an empty one and drops the old picture at once.
+final listImportRetryProvider = Provider<ImportRetryMemory>((ref) {
+  try {
+    ref.watch(authUserIdProvider);
+  } catch (_) {
+    // No sign-in in this scope (isolated widget): the account check in
+    // [ImportRetryMemory.pickAt] still applies.
+  }
+  final memory = ImportRetryMemory();
+  ref.onDispose(memory.clear);
+  return memory;
+});
+
 /// "Zettel importieren" (Konzept 11 §3): a pull-down menu from
 /// [plusButtonKey] with "Foto aufnehmen", "Foto wählen", "Datei wählen" and
 /// "Text einfügen"; while Avo reads the note a glass status capsule floats
 /// where the add field is ("Zettel wird gelesen …", "Abbrechen"), the list
 /// stays usable. Problems stay in the capsule with an action ("Anderes
-/// Bild", "Erneut versuchen") for a few seconds.
+/// Bild", "Erneut versuchen") for a few seconds; a picture that failed for
+/// a reason that may pass stays in the menu as "Letzten Zettel erneut lesen"
+/// ([ImportRetryMemory]).
 ///
 /// Resolves with what was recognized, or null when the person cancelled or
 /// gave up. No bottom sheet. The signature of the old sheet is kept; review
@@ -165,6 +248,9 @@ Future<void> openListImport(
 }
 
 enum _Next { menu, retry, done }
+
+/// What a menu row starts: picking from a source or reading a kept picture.
+typedef _Step = Future<(ListImportResult?, _Next)> Function();
 
 /// One import run: menu, picking, reading and its capsule.
 class _ImportRun {
@@ -193,17 +279,29 @@ class _ImportRun {
 
   bool get _offline => _container?.read(isOfflineProvider) ?? false;
 
+  /// Null without a [ProviderScope]: nothing is kept then.
+  ImportRetryMemory? get _memory => _container?.read(listImportRetryProvider);
+
+  /// The signed-in account; null when signed out or unknown in this scope.
+  String? get _account {
+    try {
+      return _container?.read(authUserIdProvider);
+    } catch (_) {
+      return null;
+    }
+  }
+
   String _t(String key, [Map<String, String>? params]) =>
       AppTranslations.get(key, lang, params: params);
 
   Future<ListImportResult?> run() async {
     try {
-      var source = await _choose();
-      while (source != null) {
-        final (result, next) = await _from(source);
+      var step = await _choose();
+      while (step != null) {
+        final (result, next) = await step();
         if (result != null) return result;
         if (next != _Next.menu) return null;
-        source = await _choose();
+        step = await _choose();
       }
       return null;
     } finally {
@@ -212,7 +310,7 @@ class _ImportRun {
   }
 
   /// The menu; null when it was closed without a choice.
-  Future<ListImportSource?> _choose() async {
+  Future<_Step?> _choose() async {
     final anchor = anchorKey.currentContext;
     final menuContext = anchor != null && anchor.mounted
         ? anchor
@@ -220,7 +318,11 @@ class _ImportRun {
     if (menuContext == null) return null;
     final offline = _offline;
     final needsConnection = offline ? _t('common_needs_connection') : null;
-    ListImportSource? chosen;
+    final now = DateTime.now();
+    final memory = _memory;
+    final kept = memory?.pickAt(now, owner: _account);
+    final keptReady = memory?.readyAt(now) ?? true;
+    _Step? chosen;
     AvoMenuItem picture(
       ListImportSource source,
       String key,
@@ -230,13 +332,25 @@ class _ImportRun {
       icon: icon,
       subtitle: needsConnection,
       enabled: !offline,
-      onSelected: () => chosen = source,
+      onSelected: () => chosen = () => _from(source),
     );
     await showAvoMenu(
       menuContext,
       anchorKey: anchor != null ? anchorKey : null,
       semanticLabel: _t('list_item_import_menu'),
       items: [
+        if (kept != null) ...[
+          AvoMenuItem(
+            label: _t('list_item_import_read_again'),
+            icon: AvoIcons.docTextViewfinder,
+            subtitle:
+                needsConnection ??
+                (keptReady ? null : _t('list_item_import_read_again_wait')),
+            enabled: !offline && keptReady,
+            onSelected: () => chosen = () => _read(kept),
+          ),
+          const AvoMenuDivider(),
+        ],
         picture(
           ListImportSource.camera,
           'list_item_import_take_photo',
@@ -256,7 +370,7 @@ class _ImportRun {
         AvoMenuItem(
           label: _t('list_item_import_paste_text'),
           icon: _ImportIcons.paste,
-          onSelected: () => chosen = ListImportSource.paste,
+          onSelected: () => chosen = () => _from(ListImportSource.paste),
         ),
       ],
     );
@@ -279,7 +393,7 @@ class _ImportRun {
       return (null, next);
     } catch (e) {
       // Any picker failure ends in a state with an action, never a hang.
-      debugPrint('❌ [LIST_IMPORT] Picking failed: $e');
+      debugPrint('❌ [LIST_IMPORT] Picking failed: ${e.runtimeType}');
       final next = await _problem(
         StatusKind.sectionError,
         _t('list_item_import_unreadable'),
@@ -349,26 +463,29 @@ class _ImportRun {
       });
       try {
         final result = await _port.read(pick, token);
-        if (token.isCancelled) {
-          _capsule.hide();
-          return (null, _Next.done);
-        }
+        _memory?.clear();
         _capsule.hide();
+        if (token.isCancelled) return (null, _Next.done);
         return (result, _Next.done);
       } on ListImportException catch (e) {
         if (e.code == 'cancelled' || token.isCancelled) {
+          _memory?.clear();
           _capsule.hide();
           return (null, _Next.done);
         }
-        final next = await _failure(e.code);
+        final next = await _failure(e, pick);
         if (next != _Next.retry) return (null, next);
       } catch (e) {
-        debugPrint('❌ [LIST_IMPORT] Reading failed: $e');
+        debugPrint('❌ [LIST_IMPORT] Reading failed: ${e.runtimeType}');
         if (token.isCancelled) {
+          _memory?.clear();
           _capsule.hide();
           return (null, _Next.done);
         }
-        final next = await _failure('provider_error');
+        final next = await _failure(
+          const ListImportException('provider_error'),
+          pick,
+        );
         if (next != _Next.retry) return (null, next);
       } finally {
         slow.cancel();
@@ -376,10 +493,29 @@ class _ImportRun {
     }
   }
 
-  /// The capsule for a failed reading (Konzept 11 §3.2).
-  Future<_Next> _failure(String code) {
+  /// The capsule for a failed reading of [pick] (Konzept 11 §3.2). A
+  /// failure that may pass keeps [pick] for the menu; "Erneut versuchen"
+  /// reads it again right here.
+  Future<_Next> _failure(ListImportException e, ImportPick pick) {
     unawaited(AvoHaptics.error());
-    return switch (code) {
+    final retryable = ListImportException.retryable.contains(e.code);
+    if (retryable) {
+      _memory?.keep(
+        pick,
+        DateTime.now(),
+        owner: _account,
+        retryAfterS: e.retryAfterS,
+      );
+    } else {
+      _memory?.clear();
+    }
+    Future<_Next> retry(String key) => _problem(
+      StatusKind.failed,
+      _t(key),
+      actionLabel: _t('common_try_again'),
+      next: _Next.retry,
+    );
+    return switch (e.code) {
       'no_items_found' => _problem(
         StatusKind.sectionError,
         _t('list_item_import_no_items'),
@@ -392,52 +528,93 @@ class _ImportRun {
         actionLabel: _t('list_item_import_other_picture'),
         next: _Next.menu,
       ),
-      'rate_limited' => _problem(
+      // Today's limit: back tomorrow, no retry (the same task as a list
+      // photo in Avo, so the same sentence).
+      'quota_exceeded' => _problem(
         StatusKind.sectionError,
-        _t('list_item_import_rate_limited'),
+        _t('avo_photo_limit_list'),
+      ),
+      // Switched off: no retry, typing works as always.
+      'ai_disabled' => _problem(
+        StatusKind.sectionError,
+        _t('list_item_import_unavailable'),
       ),
       'not_signed_in' => _problem(
         StatusKind.sectionError,
         _t('list_item_import_signed_out'),
       ),
-      _ => _problem(
-        StatusKind.failed,
-        _t('list_item_import_failed'),
-        actionLabel: _t('common_try_again'),
-        next: _Next.retry,
-      ),
+      // "Erneut versuchen" only once the wait is over; a longer wait leaves
+      // the retry to the menu ("Letzten Zettel erneut lesen").
+      'rate_limited' => _rateLimited(e.retryAfterS),
+      'network_error' => retry('list_item_import_no_connection'),
+      'timeout' => retry('list_item_import_timeout'),
+      _ => retry('list_item_import_failed'),
     };
+  }
+
+  Future<_Next> _rateLimited(int? retryAfterS) {
+    final wait = Duration(seconds: math.max(0, retryAfterS ?? 0));
+    if (wait > _messageFor) {
+      return _problem(
+        StatusKind.sectionError,
+        _t('list_item_import_rate_limited'),
+      );
+    }
+    return _problem(
+      StatusKind.sectionError,
+      _t('list_item_import_rate_limited'),
+      actionLabel: _t('common_try_again'),
+      next: _Next.retry,
+      actionAfter: wait,
+    );
   }
 
   /// Shows a problem for [_messageFor]; resolves with [next] when its action
   /// is tapped, otherwise with [_Next.done] once it is gone. [onAction]
-  /// runs instead of [next] for actions outside the import.
+  /// runs instead of [next] for actions outside the import. With
+  /// [actionAfter] the action only appears after that wait (a rate limit),
+  /// and the problem stays [_messageFor] from then on.
   Future<_Next> _problem(
     StatusKind kind,
     String text, {
     String? actionLabel,
     VoidCallback? onAction,
     _Next next = _Next.done,
+    Duration actionAfter = Duration.zero,
   }) async {
     final done = Completer<_Next>();
-    final timer = Timer(_messageFor, () {
-      if (!done.isCompleted) done.complete(_Next.done);
-    });
-    _capsule.show(
-      ImportStatus.message(
-        kind: kind,
-        text: text,
-        actionLabel: actionLabel,
-        onAction: actionLabel == null
-            ? null
-            : () {
-                onAction?.call();
-                if (!done.isCompleted) done.complete(next);
-              },
-      ),
+    void finish(_Next value) {
+      if (!done.isCompleted) done.complete(value);
+    }
+
+    ImportStatus status({required bool withAction}) => ImportStatus.message(
+      kind: kind,
+      text: text,
+      actionLabel: withAction ? actionLabel : null,
+      onAction: withAction && actionLabel != null
+          ? () {
+              onAction?.call();
+              finish(next);
+            }
+          : null,
     );
+
+    final later = actionLabel != null && actionAfter > Duration.zero;
+    Timer? gone;
+    Timer? ready;
+    _capsule.show(status(withAction: !later));
+    if (later) {
+      ready = Timer(actionAfter, () {
+        if (done.isCompleted) return;
+        _capsule.show(status(withAction: true));
+        gone = Timer(_messageFor, () => finish(_Next.done));
+      });
+    } else {
+      gone = Timer(_messageFor, () => finish(_Next.done));
+    }
     final result = await done.future;
-    timer.cancel();
+    ready?.cancel();
+    gone?.cancel();
     _capsule.hide();
     return result;
   }

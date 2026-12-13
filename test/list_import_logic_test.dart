@@ -3,13 +3,17 @@
 // What matters: the photo goes to the `ai` task `list_import` (no storage
 // upload any more), the answer arrives as the same ExtractedListItem rows
 // the review screen edits, now with the category id, and every failure
-// arrives as one of the 8 codes attachment_sheet.dart maps to its texts.
+// arrives as one of the codes attachment_sheet.dart maps to its texts
+// (G7: today's limit and a switched-off Avo stay apart from "busy" and
+// "didn't work", and the server's wait comes along).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 
 import 'package:shoply/data/services/claude_service.dart';
@@ -35,6 +39,38 @@ class _FakeClaude extends ClaudeService {
   }
 }
 
+/// The real client against a fake edge function; every deadline is cut to
+/// 50 ms so a request that never answers fails fast.
+class _HttpClaude extends ClaudeService {
+  _HttpClaude(http.Client client)
+    : super(
+        httpClientFactory: () => client,
+        accessToken: () async => 'user-jwt',
+        locale: () => 'de',
+        endpoint: Uri.parse('https://project.test/functions/v1/ai'),
+        anonKey: 'anon-key',
+      );
+
+  @override
+  Future<Map<String, dynamic>> run(
+    String task,
+    Map<String, dynamic> input, {
+    required Duration timeout,
+  }) => super.run(task, input, timeout: const Duration(milliseconds: 50));
+}
+
+/// The edge function's error answer `{code, message, retry_after_s?}`.
+MockClient _fails(int status, String code, {int? retryAfterS}) =>
+    MockClient((_) async => http.Response(
+          jsonEncode({
+            'code': code,
+            'message': 'Das hat nicht geklappt.',
+            'retry_after_s': ?retryAfterS,
+          }),
+          status,
+          headers: {'content-type': 'application/json'},
+        ));
+
 Uint8List _jpeg({int width = 8, int height = 8}) =>
     Uint8List.fromList(img.encodeJpg(img.Image(width: width, height: height)));
 
@@ -50,7 +86,9 @@ Map<String, dynamic> _answer() => {
 const _allCodes = {
   'no_items_found',
   'unreadable_image',
+  'quota_exceeded',
   'rate_limited',
+  'ai_disabled',
   'provider_error',
   'timeout',
   'network_error',
@@ -159,8 +197,18 @@ void main() {
       expect(e.toString(), contains('rate_limited'));
     });
 
-    test('there are exactly the 8 codes the import screen maps', () {
+    test('there are exactly the codes the import screen maps', () {
       expect(ListImportException.codes, _allCodes);
+    });
+
+    test('only passing failures keep the picture for "Erneut versuchen"', () {
+      expect(ListImportException.retryable, {
+        'rate_limited',
+        'provider_error',
+        'timeout',
+        'network_error',
+      });
+      expect(_allCodes.containsAll(ListImportException.retryable), isTrue);
     });
   });
 
@@ -264,13 +312,13 @@ void main() {
       'no_food_detected': 'no_items_found',
       'unreadable_image': 'unreadable_image',
       'refused': 'unreadable_image',
-      'quota_exceeded': 'rate_limited',
+      'quota_exceeded': 'quota_exceeded',
       'rate_limited': 'rate_limited',
       'timeout': 'timeout',
       'network_error': 'network_error',
       'not_signed_in': 'not_signed_in',
       'unauthorized': 'not_signed_in',
-      'ai_disabled': 'provider_error',
+      'ai_disabled': 'ai_disabled',
       'bad_request': 'provider_error',
       'provider_error': 'provider_error',
       'something_new': 'provider_error',
@@ -289,5 +337,96 @@ void main() {
         expect(_allCodes, contains(expected));
       });
     }
+
+    test('the server\'s wait comes along (rate limit, daily limit)', () async {
+      for (final (code, wait) in const [
+        ('rate_limited', 20),
+        ('quota_exceeded', 5400),
+      ]) {
+        final claude = _FakeClaude(
+          () async => throw ClaudeException(code, retryAfterS: wait),
+        );
+        final service = ListImportService(claude: () => claude);
+
+        await expectLater(
+          service.importFromBytes(_jpeg(), isPdf: false, cancelToken: CancelToken()),
+          throwsA(isA<ListImportException>()
+              .having((e) => e.code, 'code', code)
+              .having((e) => e.retryAfterS, 'retryAfterS', wait)),
+        );
+      }
+    });
+  });
+
+  // G7: the real ClaudeService against the edge function's answers, so the
+  // code the import screen gets is the one the server meant.
+  group('importFromBytes through ClaudeService', () {
+    Future<void> expectCode(
+      http.Client client,
+      String code, {
+      int? retryAfterS,
+    }) async {
+      final service = ListImportService(claude: () => _HttpClaude(client));
+      await expectLater(
+        service.importFromBytes(_jpeg(), isPdf: false, cancelToken: CancelToken()),
+        throwsA(isA<ListImportException>()
+            .having((e) => e.code, 'code', code)
+            .having((e) => e.retryAfterS, 'retryAfterS', retryAfterS)),
+      );
+    }
+
+    test('502 provider_error (no key on the server) -> provider_error', () async {
+      await expectCode(_fails(502, 'provider_error'), 'provider_error');
+    });
+
+    test('429 quota_exceeded -> quota_exceeded with the wait until midnight', () async {
+      await expectCode(
+        _fails(429, 'quota_exceeded', retryAfterS: 5400),
+        'quota_exceeded',
+        retryAfterS: 5400,
+      );
+    });
+
+    test('429 rate_limited -> rate_limited with the wait', () async {
+      await expectCode(
+        _fails(429, 'rate_limited', retryAfterS: 20),
+        'rate_limited',
+        retryAfterS: 20,
+      );
+    });
+
+    test('503 ai_disabled -> ai_disabled', () async {
+      await expectCode(_fails(503, 'ai_disabled'), 'ai_disabled');
+    });
+
+    test('401 unauthorized -> not_signed_in', () async {
+      await expectCode(_fails(401, 'unauthorized'), 'not_signed_in');
+    });
+
+    test('no connection -> network_error', () async {
+      await expectCode(
+        MockClient((_) async => throw http.ClientException('offline')),
+        'network_error',
+      );
+    });
+
+    test('a server that never answers -> timeout, never a hang', () async {
+      await expectCode(
+        MockClient((_) => Completer<http.Response>().future),
+        'timeout',
+      );
+    });
+
+    test('a 200 without items -> no_items_found', () async {
+      await expectCode(
+        MockClient((_) async => http.Response(
+              jsonEncode({
+                'result': {'items': <Object>[], 'unparsed_lines': <String>[]},
+              }),
+              200,
+            )),
+        'no_items_found',
+      );
+    });
   });
 }
