@@ -105,6 +105,11 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       (a) etwas klemmt: `supabase functions deploy send-push-notification --project-ref rtwzzerhgieyxsijemsd
       --no-verify-jwt --workdir ~/g8-sicherung`. (Kennt deine CLI `--use-api` nicht, ohne den Schalter; dann braucht
       sie Docker.)
+- [ ] **Vorher: Tests der Push-Function** (auf dem Mac der Nacht war kein Deno installiert; die 92 grünen Tests aus
+      G12-B sind von der Abnahme nicht nachgeprüft). Nur bei „ok … 0 failed“ weiter mit (a):
+      ```bash
+      (cd supabase/functions/send-push-notification && npx --yes deno test --config deno.json --allow-env --allow-net=127.0.0.1 .)
+      ```
 - [ ] **(a) Push-Function deployen** (Pushes per User-ID, prüft „selbst oder gemeinsame Liste“, baut die
       Bewertungs-Push selbst, löscht tote Tokens selbst; alte Builds mit `{token}` gehen weiter):
       ```bash
