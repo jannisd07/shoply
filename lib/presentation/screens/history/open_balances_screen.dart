@@ -54,11 +54,8 @@ class OpenBalancesScreen extends ConsumerStatefulWidget {
 class _OpenBalancesScreenState extends ConsumerState<OpenBalancesScreen> {
   bool? _doneOpen;
 
-  /// Counts the taps per share, so only the newest save decides its row.
+  /// Counts the taps per share, so only the newest save decides the toast.
   final Map<String, int> _paidTurn = {};
-
-  /// The newest choice per share and its save.
-  final Map<String, ({bool paid, Future<bool> saving})> _latest = {};
 
   Future<void> _refresh() => ref.read(openSharesProvider.notifier).refresh();
 
@@ -74,7 +71,6 @@ class _OpenBalancesScreenState extends ConsumerState<OpenBalancesScreen> {
     final turn = (_paidTurn[id] ?? 0) + 1;
     _paidTurn[id] = turn;
     final saving = notifier.setPaid(id, paid);
-    _latest[id] = (paid: paid, saving: saving);
     if (toast) {
       final message = !paid
           ? context.tr('hist_split_reopened_toast', params: {'name': name})
@@ -96,21 +92,10 @@ class _OpenBalancesScreenState extends ConsumerState<OpenBalancesScreen> {
     }
     final ok = await saving;
     if (!mounted) return;
-    if (_paidTurn[id] != turn) {
-      // A newer tap on this share (its "Widerrufen") decides the row. A
-      // late refusal of this older save put back an old state and marked
-      // the row: once the newest choice is saved, send it again, so the
-      // row shows it without "Nicht gespeichert".
-      final latest = _latest[id];
-      if (!ok && latest != null) {
-        unawaited(
-          latest.saving.then((saved) {
-            if (saved && mounted) unawaited(notifier.setPaid(id, latest.paid));
-          }),
-        );
-      }
-      return;
-    }
+    // A newer tap on this share (its "Widerrufen") decides the row; the
+    // controller ignores a late refusal of this older save, so nothing is
+    // sent again (that was a second push to the other person).
+    if (_paidTurn[id] != turn) return;
     if (ok) return;
     unawaited(AvoHaptics.error());
     AvoToast.show(context, message: context.tr('hist_row_not_saved'));

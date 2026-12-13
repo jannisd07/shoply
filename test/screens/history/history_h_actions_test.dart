@@ -340,8 +340,9 @@ void main() {
     // Now the first save is refused.
     world.racing.firstGate.complete();
     await tester.pumpAndSettle();
-    // The newest choice (open) is sent again, so the row is not marked.
-    expect(world.racing.calls, [true, false, false]);
+    // The newest choice (open) stands without being sent again: a second
+    // save would push the other person a second time.
+    expect(world.racing.calls, [true, false]);
     expect(find.text('Nicht gespeichert.'), findsNothing);
     expect(find.text('Erledigt (1)'), findsNothing);
     expect(find.text('Bezahlt'), findsWidgets);

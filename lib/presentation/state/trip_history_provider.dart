@@ -1112,6 +1112,13 @@ class OpenSharesController extends StateNotifier<OpenSharesState> {
   final TripHistoryCache? _cache;
   final String? userId;
 
+  /// Counts the saves per share: only the newest one decides its row.
+  final Map<String, int> _paidTurn = {};
+
+  /// The last paid state the server confirmed per share (or the state
+  /// before the first tap), where a refused newest save goes back to.
+  final Map<String, OpenShare> _confirmed = {};
+
   /// Reads the shares again. Never throws.
   Future<void> refresh() async {
     final uid = userId;
@@ -1119,6 +1126,9 @@ class OpenSharesController extends StateNotifier<OpenSharesState> {
     try {
       final shares = await _service.getOpenShares();
       if (!mounted) return;
+      for (final s in shares) {
+        if (_confirmed.containsKey(s.splitId)) _confirmed[s.splitId] = s;
+      }
       state = state.copyWith(shares: shares, synced: true, clearError: true);
       unawaited(_cache?.writeShares(uid, shares));
     } catch (e) {
@@ -1129,8 +1139,18 @@ class OpenSharesController extends StateNotifier<OpenSharesState> {
 
   /// "Bezahlt" / "Wieder offen": at once, back with "Nicht gespeichert"
   /// when the server refuses. True when saved.
+  ///
+  /// Only the newest save of a share decides its row: a late refusal of an
+  /// older one ("Bezahlt", then "Widerrufen") changes nothing, so nobody
+  /// has to send the newest choice again (that sent the other person a
+  /// second push, F11). A refused newest save goes back to the last state
+  /// the server confirmed.
   Future<bool> setPaid(String splitId, bool isPaid) async {
-    final before = state.shares;
+    final turn = (_paidTurn[splitId] ?? 0) + 1;
+    _paidTurn[splitId] = turn;
+    for (final s in state.shares) {
+      if (s.splitId == splitId) _confirmed.putIfAbsent(splitId, () => s);
+    }
     state = state.copyWith(
       shares: [
         for (final s in state.shares)
@@ -1141,10 +1161,26 @@ class OpenSharesController extends StateNotifier<OpenSharesState> {
       failed: {...state.failed}..remove(splitId),
     );
     final saved = await _service.setPaid(splitId, isPaid);
+    if (saved != null) {
+      final row = _confirmed[splitId];
+      if (row != null) {
+        _confirmed[splitId] = row.copyWith(
+          isPaid: saved.isPaid,
+          paidAt: saved.paidAt,
+        );
+      }
+    }
     if (!mounted) return saved != null;
+    if (_paidTurn[splitId] != turn) return saved != null;
     if (saved == null) {
+      final confirmed = _confirmed[splitId];
       state = state.copyWith(
-        shares: before,
+        shares: [
+          for (final s in state.shares)
+            s.splitId == splitId && confirmed != null
+                ? s.copyWith(isPaid: confirmed.isPaid, paidAt: confirmed.paidAt)
+                : s,
+        ],
         failed: {...state.failed, splitId},
       );
       return false;
