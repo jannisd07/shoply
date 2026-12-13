@@ -6,10 +6,13 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 
 ## 1. Dringend: Dinge, die gerade kaputt sind
 
-- **Sicherheitslücken in den Tabellenrechten (F7-Scan, 27.11.2026).** Jedes Konto kann alle geteilten Listen samt
-  Code lesen und sich per direktem Insert in `list_members` (auch als `owner`) eintragen; `users` ist für fremde Konten
-  mit allen Spalten lesbar (E-Mail, Allergien, Alter, Größe, FCM-Token). Belege und Abfrage der heutigen Regeln in
-  `docs/finish/OWNER.md` §1; Migration und App-Anpassung baut Paket F10 (`docs/finish/PLAN.md`).
+- **Sicherheitslücken in den Tabellenrechten: Lösung liegt bereit (G8, 13.12.2026), angewendet ist nichts.** Heute
+  kann jedes Konto alle geteilten Listen samt Code lesen, sich in jede Liste eintragen (auch als `owner`), als Mitglied
+  die Liste übernehmen und alle Profile mit E-Mail, Allergien, Alter, Größe und Push-Token lesen; die deployte
+  `send-push-notification` (Version 24) prüft den Aufrufer nicht. G8 bringt zwei Migrationen (Stufe 1 jederzeit, Stufe 2
+  erst wenn alle Geräte den neuen Build haben), die Push-Function per User-ID und die App, die vorher und nachher
+  läuft. Schritte (a)–(d) mit Befehlen in `docs/finish/OWNER.md` §1, Spec
+  `docs/superpowers/specs/2026-12-13-server-rechte.md`.
 - **Konto löschen wartet auf deinen Deploy:** Edge Function `delete-account` und SQL-Funktion `public.delete_account`
   (F9) liegen im Repo, sind aber weder angewendet noch deployt. Ohne beides schlägt „Konto löschen“ in der App fehl
   (Apple-Pflicht vor dem App Store). Schritte in `docs/finish/OWNER.md` §8.
@@ -41,8 +44,6 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   löschen und `database/clear_invalid_fcm_tokens.sql` einmal ausführen.
 - **Spalte `shopping_lists.order_index` fehlt** (Fehler 42703). Listen umsortieren schlägt immer fehl und springt
   zurück. Spalte anlegen (besser pro Mitglied: `list_members.order_index`) oder Umsortieren entfernen.
-- **Edge Function `send-push-notification` deployen.** Code ist korrigiert, aber erst nach dem Deploy live:
-  `supabase functions deploy send-push-notification` (Autorisierung ergänzt, keine Debug-Logs an den Aufrufer).
 - **Migrationen „Einkauf abschließen“ anwenden (B8, W10), in zwei Schritten.** Beide Dateien sind idempotent.
   0. **Erst auf einem Supabase-Branch testen, dann Produktion:** beide Dateien auf einem Branch anwenden und mit zwei
      Mitgliedern einer Liste einmal durchspielen: abschließen → widerrufen → teilen (`save_trip_split`) → Betrag
@@ -77,17 +78,13 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 
 ## 2. Sicherheit und Abos
 
-- **RLS von `shopping_items` prüfen (F1, Listen-Warteschlange):** Die App legt neue Artikel jetzt mit einer auf dem
-  Gerät erzeugten `id` an (damit ein wiederholter Versuch keinen zweiten Artikel anlegt) und schreibt beim späten
-  „Widerrufen“ eine gelöschte Zeile mit ihrer alten `id` und ihrem `added_by` zurück (`restoreItem`). Im Repo steht
-  die INSERT-Policy nicht. Bitte im Dashboard nachsehen, dass sie eine vorgegebene `id` und ein fremdes `added_by`
-  eines Listenmitglieds zulässt (Prüfung nur auf Mitgliedschaft der Liste). Lehnt sie die `id` ab (42501), legt die
-  App den Artikel mit einer Server-`id` an; dann ist das Hinzufügen bei abgerissener Verbindung nicht mehr sicher vor
-  Doppelten. Dazu zwei Fragen an die Datenbank: (1) Setzt ein Trigger `shopping_items.updated_at` beim Update neu?
-  Dann erkennt die App beim „Milch“ + „Milch“-Erhöhen einen schon gelandeten Versuch nicht (sie markiert ihn über
-  `updated_at`), und eine verlorene Antwort kann die Menge doppelt erhöhen. (2) `restoreItem` schickt alle Spalten des
-  App-Modells (auch `sort_order` nur, wenn gesetzt, aber z. B. `language`, `order_index`, `checked_at`); fehlt eine
-  davon im Live-Schema, wird jedes späte „Widerrufen“ still zu einer neuen Zeile.
+- **`shopping_items` (F1, Listen-Warteschlange), am 13.12. gelesen (G8):** Die INSERT-Regel prüft nur die
+  Mitgliedschaft, eine von der App gewählte `id` und ein fremdes `added_by` gehen also durch (Hinzufügen nach
+  Verbindungsabbruch bleibt ohne Doppel). Aber der Trigger `update_shopping_items_updated_at` setzt `updated_at` bei
+  jedem Update neu: Die Warteschlange erkennt einen schon gelandeten Mengen-Versuch („Milch“ + „Milch“) daran nicht, eine
+  verlorene Antwort kann die Menge doppelt erhöhen. Sichere Lösung später: RPC `increase_item(id, delta, op_id)`
+  (Migration, Claude kann sie bauen). Offen bleibt nur die Frage, ob `restoreItem` Spalten schickt, die es im Schema
+  nicht gibt (dann wird ein spätes „Widerrufen“ still zur neuen Zeile).
 
 - **Edge Function `ai` neu deployen (Teil B, BA8):** `supabase functions deploy ai`. Bringt Avos neues Werkzeug
   `show_settings_link` (bei „Lösch mein Konto“ zeigt Avo nur eine Zeile zu Konto bzw. Konto löschen und handelt nie
@@ -136,6 +133,7 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 | Push-Erlaubnis | Wird beim ersten Start gefragt. Lieber im Onboarding oder beim ersten Teilen fragen? |
 | "Verlauf löschen" | Soll das auch die Kaufstatistik (Grundlage der Empfehlungen) löschen? |
 | Mehrere Geräte | Nur das zuletzt benutzte Gerät bekommt Pushes (`users.fcm_token`). Auf `user_devices` umstellen? |
+| Mitglied entfernen | Wer entfernt wurde, kommt mit dem alten Code wieder hinein (G8). Beim Entfernen automatisch einen neuen Code erzeugen (alte Links gehen dann nicht mehr) oder so lassen? |
 | `macos/`, `web/` | Behalten? `web/` enthält die Deep-Link-Seite und die AASA-Datei. |
 | Eigener Markt pro Liste | „Markt wählen“ bietet „„Bio Kaiser“ als eigenen Markt verwenden“ nur ohne Liste an: `list_store_assignments_b.chain_id` nimmt nur Ketten-IDs. Für eigene Märkte eine Spalte (z. B. `custom_name`) per Migration ergänzen? |
 | Angebots-Einstellungen pro Konto | Die fünf Schalter aus „Preise & Angebote“, „Meine Märkte“, „Markt automatisch erkennen“, „Diese Woche ausblenden“, „Dieses Angebot ausblenden“, „Nicht interessiert“ und ausgeblendete Listen liegen pro Konto, aber nur auf diesem Gerät (ein zweites Gerät kennt sie nicht). Migration `user_offer_prefs` (angebote.md Owner-Frage 14) freigeben? |
@@ -152,6 +150,16 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 
 ## 5. Bekannte Restarbeiten im Code (kann Claude machen)
 
+- **Rezept-Autorname mit E-Mail (G8-Review M1):** `RecipeService.createRecipe` speichert `author_name =
+  display_name ?? user.email`, und 8 von 50 Konten haben die E-Mail als `display_name`. Rezepte sind öffentlich lesbar,
+  die E-Mail steht dort also für alle, auch wenn `get_public_profiles` sie ausblendet. Nie eine E-Mail als Autorname
+  speichern und alte Zeilen bereinigen (Migration `update recipes set author_name = '' where author_name like '%@%'`).
+- **Push-Texte auf Englisch (G8):** „New List Member!“ (Beitritt) und „New Rating!“ (Bewertung) sind fest englisch;
+  über `AppTranslations` in der Sprache des Absenders wie die Kostenteilungs-Pushes.
+- **Bewertungs-Push nur einmal (G8):** Die Push-Function erlaubt die Push an eine Rezept-Autorin nur bis 10 Minuten
+  nach der ersten Bewertung (`recipe_ratings.created_at`). Wer seine Bewertung löscht und neu anlegt, bekommt eine
+  weitere. Ganz schließen: Tabelle „Bewertungs-Push gesendet“ (Rezept, Person) per kleiner Migration, die Function
+  schreibt und prüft sie.
 - Kalorien (nach F6, 27.11.2026): Woche (S15) und Challenges (S19) neu in D2 bauen (heute ausgeblendet, Pfade leiten
   aufs Tagebuch; laufende Challenges lassen sich in der App nicht mehr einchecken). Dann auch den Text von
   `get_challenge_status` in `supabase/functions/_shared/avo_tools.ts` prüfen („happens in the app“) und deployen.

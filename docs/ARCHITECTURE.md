@@ -63,6 +63,14 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   leiten auf `/join/<CODE>`. Beitreten per Code im Mehr-Menü der Listen-Übersicht (`JoinListScreen`), Beitreten
   per Link über `JoinLinkScreen`; beide schreiben über `ListRepository.joinListWithCode`, Mitglied entfernen über
   `ListRepository.removeMember` (nur die Besitzerin).
+- Server-Rechte (G8, `docs/superpowers/specs/2026-12-13-server-rechte.md`): Beitreten läuft über die RPC
+  `join_list_with_code` (setzt `role` und `joined_at` selbst, höchstens 20 Fehlversuche je Stunde), Namen und Bilder
+  anderer Personen nur über `PublicProfileService` (RPC `get_public_profiles`: `id`, `display_name`, `avatar_url`;
+  E-Mail-Adressen als Name nur für Listenpartner). `getListMembers` liest `list_members` und holt die Namen dazu.
+  Solange die Migrationen nicht angewendet sind (`PGRST202`/`42883`, `isMissingServerFunction` in
+  `core/utils/server_features.dart`), nimmt die App bis zum Neustart den alten Weg. Stufe 1
+  (`20261213000000_g8_server_rights.sql`) schützt `owner_id`, `role` und `joined_at` per Trigger; Stufe 2
+  (`20261213000100_g8_close_open_reads.sql`) schließt das Lesen fremder Listen und Profile und das Selbst-Eintragen.
 
 ## Listen und Artikel (wichtigster Datenfluss)
 
@@ -293,7 +301,10 @@ lokalen Providern: `/history` (V4, Monatsrückblick), `/history/:tripId` (V5), `
 
 - Lokal: `flutter_local_notifications` (`NotificationService`, `MascotNotificationService`).
 - Push: FCM. Der Token liegt in `users.fcm_token` (nur ein Gerät pro Nutzer). Versand über die Edge Function
-  `send-push-notification`, Aufruf über `PushNotificationService.sendToUsers` / `sendToListMembers`.
+  `send-push-notification`, Aufruf über `PushNotificationService.sendToUsers` / `sendToListMembers`. Die App schickt
+  User-IDs (`user_ids`); die Function prüft je Empfänger „selbst oder gemeinsame Liste“, liest die Tokens mit dem
+  Service-Key und löscht von FCM als `UNREGISTERED` gemeldete Tokens selbst. Antwortet noch die alte Function
+  (`400 FCM token required`), schickt die App bis zum Neustart wie früher je Token (G8).
 
 ## Offline und Cache
 

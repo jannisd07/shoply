@@ -10,41 +10,50 @@ Supabase-Projekt: `rtwzzerhgieyxsijemsd`. Apple-Team: `CTBGYBDPP4`. Bundle-ID: `
 - [ ] Platz schaffen: Xcode-Zwischendateien (werden beim nächsten Build neu erzeugt) löschen, wenn gerade keine
       Sitzung baut: `rm -rf ~/Library/Developer/Xcode/DerivedData/*`
 
-## 1. Dringend, unabhängig vom Release: Sicherheitslücken auf dem Server (F7-Scan, 27.11.2026)
+## 1. Dringend, unabhängig vom Release: Sicherheitslücken auf dem Server (F7-Scan, 27.11.2026; G8, 13.12.2026)
 
-Beide Lücken gibt es schon heute in Produktion, jeder mit einem Konto kann sie ausnutzen (der anon key steckt in jeder
-App und in `web/list.html`). Der Scan stuft sie als **Blocker, sobald andere Menschen als ihr beide echte Daten
-eintragen** ein, also auch vor Mamas Start (siehe §6). Behebung baut Paket **F10** (Migration + App-Anpassung,
-`docs/finish/PLAN.md`), anwenden musst du sie.
+Heute in Produktion (am 13.12. erneut gelesen): Jedes Konto kann alle geteilten Listen samt Code lesen, sich selbst in
+jede Liste eintragen (auch als `owner` und mit beliebigem `joined_at`), als Mitglied die Liste übernehmen
+(`owner_id`), alle Profile mit E-Mail, Allergien, Alter, Größe und Push-Token lesen, und die deployte Push-Function
+(Version 24) prüft den Aufrufer gar nicht. **G8 hat das gebaut, angewendet ist nichts.** Spec:
+`docs/superpowers/specs/2026-12-13-server-rechte.md`. Die App ab G8 läuft in jedem Zwischenschritt; alte Builds
+laufen bis Schritt (d). Reihenfolge einhalten:
 
-- [ ] **Geteilte Listen:** Jedes Konto kann alle geteilten Listen samt Code lesen, sich selbst als Mitglied (auch als
-      `owner`) eintragen und danach Artikel ändern, die Liste übernehmen oder löschen und Pushes an die Mitglieder
-      schicken (`list_repository.dart:170-198`, `send-push-notification`).
-- [ ] **Fremde Profile:** `users` ist für andere Konten mit allen Spalten lesbar: E-Mail, Allergien, Ernährung, Alter,
-      Größe, Geschlecht, FCM-Token (`list_repository.dart:252` lädt `users(*)`).
-- [ ] Für F10 einmal die heutigen Regeln auslesen (SQL-Editor im Supabase-Dashboard, nur lesen) und das Ergebnis als
-      Datei `docs/finish/pg_policies-2026-11.md` ablegen oder der F10-Sitzung geben:
+- [ ] **(a) Push-Function deployen** (Pushes per User-ID, prüft „selbst oder gemeinsame Liste“, löscht tote Tokens
+      selbst; alte Builds mit `{token}` gehen weiter):
+      ```bash
+      supabase functions deploy send-push-notification --project-ref rtwzzerhgieyxsijemsd --no-verify-jwt
+      ```
+      `--no-verify-jwt` hält die heutige Einstellung (Version 24 läuft so); die Function prüft das Login selbst.
+      Danach in der App eine Liste mit Jannis teilen und einen Artikel hinzufügen: Push kommt an (sobald §3 APNs
+      geklärt ist), Logs der Function zeigen `sent: 1`.
+- [ ] **(b) Stufe 1 anwenden** (jederzeit, bricht nichts): Inhalt von
+      `supabase/migrations/20261213000000_g8_server_rights.sql` im **SQL-Editor** ausführen. Neu: RPCs
+      `join_list_with_code` und `get_public_profiles`, Wächter für `owner_id`, `role` und `joined_at`. Prüfen:
       ```sql
-      select tablename, policyname, cmd, roles, qual, with_check
-      from pg_policies
-      where schemaname = 'public'
-        and tablename in ('users', 'shopping_lists', 'list_members', 'shopping_items')
+      select proname from pg_proc where proname in ('join_list_with_code', 'get_public_profiles');
+      select tgname from pg_trigger where tgname like 'g8_guard%';
+      ```
+      Erwartet: zwei Funktionen, zwei Trigger. Danach App neu starten und einmal per Code einer Liste beitreten
+      (zweites Konto) und die Mitglieder einer geteilten Liste ansehen (Namen da).
+- [ ] **(c) Den Build mit G8 auf alle Geräte bringen** (TestFlight, Mama, Jannis, beide Macs).
+- [ ] **(d) Stufe 2 anwenden**, erst nach (a)–(c): Inhalt von
+      `supabase/migrations/20261213000100_g8_close_open_reads.sql` im SQL-Editor ausführen (bricht mit klarer
+      Meldung ab, wenn Stufe 1 fehlt). **Nicht mit `supabase db push`**: das nähme beide Stufen auf einmal und sperrte
+      alte Builds sofort aus. Prüfen:
+      ```sql
+      select tablename, policyname, cmd from pg_policies
+      where schemaname = 'public' and tablename in ('users', 'shopping_lists', 'list_members')
       order by tablename, cmd, policyname;
       ```
-      Dabei prüfen (F2): Darf die Besitzerin fremde Zeilen in `list_members` löschen? Wenn nicht, meldet „Mitglied
-      entfernen“ in der App immer „Etwas ist schiefgelaufen“ (sie meldet keinen falschen Erfolg).
-- [ ] Im selben Durchgang für F1 (Offline-Warteschlange) nachsehen, ob ein Trigger `shopping_items.updated_at` selbst
-      setzt (nur lesen):
-      ```sql
-      select tgname, pg_get_triggerdef(oid)
-      from pg_trigger
-      where tgrelid = 'public.shopping_items'::regclass and not tgisinternal;
-      ```
-      Zwei Antworten zählen: Darf ein INSERT auf `shopping_items` eine von der App gewählte `id` mitgeben (Policy oben;
-      sonst nimmt die App die Server-ID, und ein Hinzufügen nach Verbindungsabbruch kann doppelt ankommen)? Setzt ein
-      Trigger `updated_at` (dann kann eine Mengen-Erhöhung nach verlorener Antwort doppelt zählen)? Ergebnis in
-      `docs/finish/PLAN.md` bei F10 vermerken. Nicht nötig für TestFlight; die sichere Lösung wäre später eine RPC
-      `increase_item(id, delta, op_id)` (Migration).
+      Erwartet: keine Regel „Anyone can find shared lists by share code“, „Anyone can join shared lists“, „Users can
+      join lists“, „Allow … fcm_tokens“ mehr; neu „Owners add their own row“. Danach die App einmal neu starten
+      (sie merkt sich bis zum Neustart, ob die neuen Wege fehlen) und prüfen: Listen, Mitgliedernamen, Beitreten per
+      Code, eine Push an Jannis.
+- [ ] Gut zu wissen: Wer aus einer Liste entfernt wurde, kommt mit dem alten Code wieder hinein; zum Aussperren in der
+      Liste einen neuen Code erzeugen (Produktfrage in OPEN-ISSUES §4). Nach (b) meldet der Supabase-Advisor die zwei
+      neuen RPCs unter „Signed-In Users Can Execute SECURITY DEFINER Function“ und `list_join_attempts` unter „RLS
+      Enabled No Policy“: beides gewollt.
 - [ ] Alten Gemini-Key loswerden: Zeile `geminiApiKey` aus `lib/core/config/env.dart` löschen (auf beiden Macs, wird
       nirgends benutzt; im Release-Build 1.2.0 steckt er nachweislich nicht, aber in alten Builds), den Key in Google AI
       Studio widerrufen. Falls du die CI nutzt: Secret `ENV_DART_BASE64` neu

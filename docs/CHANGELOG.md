@@ -2,6 +2,21 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-12-13: G8 Server-Rechte für Listen und Profile (nicht angewendet)
+
+- Zwei Migrationen für die Sicherheitslücken aus dem F7-Scan: Stufe 1 (`20261213000000_g8_server_rights.sql`, bricht
+  nichts) bringt `join_list_with_code` (Beitritt nur per Code, setzt Rolle und Beitrittszeit selbst, höchstens 20
+  Fehlversuche pro Stunde), `get_public_profiles` (nur Name und Bild anderer, E-Mail als Name nur für Listenpartner) und
+  Wächter für `owner_id`, `role` und `joined_at`. Stufe 2 (`20261213000100_g8_close_open_reads.sql`, erst wenn alle
+  Geräte den neuen Build haben) schließt das Lesen fremder Listen und Profile und das Selbst-Eintragen. Getestet mit
+  PGlite gegen einen Nachbau der Produktions-Regeln, auch zusammen mit `delete_account` (F9).
+- `send-push-notification` schickt per User-ID, prüft „selbst oder gemeinsame Liste“ (Ausnahme: die Bewertungs-Push an
+  die Autorin eines Rezepts, das man gerade bewertet hat), liest Tokens nur noch auf dem Server und löscht tote Tokens
+  selbst; der alte `{token}`-Aufruf alter Builds geht weiter.
+- Die App tritt per RPC bei, holt Mitgliedernamen, Rezept-Autoren und „hinzugefügt von“ über `PublicProfileService` und
+  schickt Pushes per User-ID; fehlen RPC oder neue Function, nimmt sie bis zum Neustart den alten Weg.
+  `web/list.html` liest keine Listen mehr mit dem anon key (lief nie). Schritte für den Owner: `OWNER.md` §1.
+
 ## 2026-11-27: F3 Angebote, Einkauf abschließen, Verlauf
 
 - Einkauf abschließen geht nicht mehr verloren: Ein Abschluss ohne Netz wartet dauerhaft auf dem Gerät, wird mit
