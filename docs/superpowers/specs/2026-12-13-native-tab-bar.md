@@ -239,9 +239,16 @@ für VoiceOver aus. Kein Rückfall auf `AppTabBar` für iOS 27 nötig.
 | Vollbild-Route (Kochmodus) über der Bar, Tipp auf die Tab-Stelle | kein Tab-Wechsel, Route bleibt | – |
 | nach dem Schließen der Route | Bar nimmt Tipps wieder | – |
 
+Review (Agent, keine kritischen Funde): Die Suche geht jetzt nur bis zu Flutters `FlutterTouchInterceptingView`, nie
+weiter hinauf; Dart nutzt `ModalRoute.isCurrentOf`. Nachgeprüft auf 27.0: Tipp unter der Kapsel, Tipp am Rand und
+Ziehen am Rand ändern den Tab nicht, keine Linse; der erste Tipp nach dem Start kommt an.
+
 Risiko: Der Griff hängt am privaten Klassennamen; fehlt er, bleibt alles wie vorher (im Debug ein Hinweis
 `⚠️ [TabBar] Flutter's delaying recognizer not found`). Flutter-Inhalt über der Bar ohne eigene Route (etwa ein Overlay
-direkt auf der Kapsel) würde Tipps mit der Bar teilen; so etwas gibt es heute nicht.
+direkt auf der Kapsel) teilt Tipps mit der Bar, weil Flutters `rejectGesture` ohne Verzögerer nichts mehr bewirkt.
+Heute betrifft das zwei seltene Fälle: den Rückgängig-Toast, der beim Einblenden rund 300 ms über die Kapsel steigt
+(ein Tipp auf „Widerrufen“ genau dann wechselt auch den Tab), und Textauswahl-Griffe/-Menü mit Hardware-Tastatur
+(die Bar bleibt dann sichtbar). Steht unter „Offen“.
 
 ## Nacharbeit nach der Abnahme (13.12.2026)
 
@@ -267,6 +274,8 @@ Abnahme durch Dirigent A: `2026-12-13-native-tab-bar-abnahme.md`, „Freigabe mi
 
 ## Offen (aus Review und Abnahme, bewusst nicht in G1)
 
+- **Overlays ohne Route über der Kapsel** (Rückgängig-Toast beim Einblenden, Textauswahl mit Hardware-Tastatur):
+  Toast erst über der Kapsel beginnen lassen oder `interactive` um „bedeckt“ erweitern (siehe „Dritte Runde“).
 - **Flutter 3.47 oder neuer:** auf `UiKitView(gestureBlockingPolicy: UiKitViewGestureBlockingPolicy.doNotBlockGesture)`
   umstellen und den Griff auf den Verzögerer in `PinnedTabBar.didMoveToWindow` entfernen (siehe „Dritte Runde“).
 - **Großtext-Viewer:** Die eigene `UILargeContentViewerInteraction` hat keinen Delegate. Auf dem Gerät prüfen, ob
