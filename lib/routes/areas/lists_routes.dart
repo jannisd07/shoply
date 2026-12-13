@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shoply/core/design/design.dart';
+import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/presentation/screens/lists/all_lists_screen.dart';
 import 'package:shoply/presentation/screens/lists/list_activities_screen.dart';
 import 'package:shoply/presentation/screens/lists/list_detail_screen.dart';
@@ -25,7 +26,7 @@ final List<RouteBase> listsBranchRoutes = [
         name: 'list-detail',
         pageBuilder: (context, state) {
           final listId = state.pathParameters['listId']!;
-          final listName = state.uri.queryParameters['name'] ?? 'Shopping List';
+          final listName = listNameOf(context, state);
           // `?arrival=` from the end of the onboarding (Konzept 17 §3.12).
           final arrival = OnboardingArrival.fromId(
             state.uri.queryParameters[OnboardingArrival.queryKey],
@@ -45,8 +46,7 @@ final List<RouteBase> listsBranchRoutes = [
             name: 'list-activities',
             builder: (context, state) {
               final listId = state.pathParameters['listId']!;
-              final listName =
-                  state.uri.queryParameters['name'] ?? 'Shopping List';
+              final listName = listNameOf(context, state);
               return ListActivitiesScreen(listId: listId, listName: listName);
             },
           ),
@@ -108,6 +108,13 @@ String sharedListTargetFor(Uri uri, String? listIdParam) {
   final join = joinPathFor(uri.queryParameters['code']);
   if (join != null) return join;
   final listId = listIdParam ?? uri.pathSegments.last;
-  final listName = uri.queryParameters['name'] ?? 'Shared List';
-  return RoutePaths.list(listId, name: listName);
+  return RoutePaths.list(listId, name: uri.queryParameters['name']);
+}
+
+/// The list name from `?name=` for the title until the list itself is
+/// loaded; without one a translated "Einkaufsliste" (was English for
+/// everybody, G9).
+String listNameOf(BuildContext context, GoRouterState state) {
+  final name = state.uri.queryParameters['name']?.trim();
+  return name == null || name.isEmpty ? context.tr('sys_widget_list') : name;
 }

@@ -32,10 +32,10 @@ class NavigationService {
       return;
     }
 
-    final name = listName ?? 'Shopping List';
+    // Without a name the route shows a translated one.
     final uri = Uri(
       path: '/lists/$listId/activities',
-      queryParameters: {'name': name},
+      queryParameters: listName == null ? null : {'name': listName},
     );
     _router!.push(uri.toString());
     debugPrint('✅ [NAVIGATION] Navigated to list activities: $listId');
@@ -48,8 +48,11 @@ class NavigationService {
       return;
     }
 
-    final name = listName ?? 'Shopping List';
-    final uri = Uri(path: '/lists/$listId', queryParameters: {'name': name});
+    // Without a name the route shows a translated one.
+    final uri = Uri(
+      path: '/lists/$listId',
+      queryParameters: listName == null ? null : {'name': listName},
+    );
     _router!.push(uri.toString());
     debugPrint('✅ [NAVIGATION] Navigated to list: $listId');
   }

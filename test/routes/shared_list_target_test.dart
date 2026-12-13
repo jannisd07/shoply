@@ -13,9 +13,10 @@ void main() {
   });
 
   test('without a valid code the list opens as before', () {
-    expect(target('/invite/l1', 'l1'), '/lists/l1?name=Shared+List');
-    expect(target('/invite/l1?code=', 'l1'), '/lists/l1?name=Shared+List');
-    expect(target('/invite/l1?code=a-b', 'l1'), '/lists/l1?name=Shared+List');
+    // Without a name the list screen shows a translated title (G9).
+    expect(target('/invite/l1', 'l1'), '/lists/l1');
+    expect(target('/invite/l1?code=', 'l1'), '/lists/l1');
+    expect(target('/invite/l1?code=a-b', 'l1'), '/lists/l1');
     expect(target('/list/l1?name=Familie', 'l1'), '/lists/l1?name=Familie');
   });
 }

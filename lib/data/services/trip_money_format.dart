@@ -2,9 +2,8 @@
 /// with a no-break space in German, "€42.80" in English; never "42.80 €".
 library;
 
-import 'dart:ui' show PlatformDispatcher;
-
 import 'package:intl/intl.dart';
+import 'package:shoply/core/localization/app_localizations.dart';
 
 /// [cents] as "42,80 €" / "€42.80" for [languageCode] (`de` or `en`).
 String formatEuroCents(int cents, String languageCode) {
@@ -32,6 +31,7 @@ String spokenEuroCents(int cents, String languageCode) {
 }
 
 /// The language of pushes sent from this device (`de` or `en`): the
-/// sender's, until the server localizes them per recipient.
+/// sender's app language (not the device's, G9), until the server localizes
+/// them per recipient.
 String pushLanguageCode() =>
-    PlatformDispatcher.instance.locale.languageCode == 'de' ? 'de' : 'en';
+    AppLocalizations.currentLanguageCode == 'de' ? 'de' : 'en';

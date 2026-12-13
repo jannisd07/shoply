@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:shoply/core/localization/translations/common.dart';
 import 'package:shoply/core/localization/translations/components_input.dart';
 import 'package:shoply/core/localization/translations/components_menus.dart';
@@ -57,6 +58,12 @@ class AppTranslations {
 
     return text;
   }
+
+  /// Every key and text of [languageCode] ('en' or 'de'), for the
+  /// translation tests.
+  @visibleForTesting
+  static Map<String, String> table(String languageCode) =>
+      languageCode == 'de' ? _de : _en;
 
   static const Map<String, String> _en = {
     ...commonEn,

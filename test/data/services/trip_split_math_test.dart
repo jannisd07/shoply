@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shoply/core/localization/app_localizations.dart';
 
 import 'package:shoply/data/services/trip_money_format.dart';
 import 'package:shoply/data/services/trip_split_math.dart';
@@ -90,5 +91,16 @@ void main() {
       expect(eurosToCents(0.1 + 0.2), 30);
       expect(centsToEuros(334), 3.34);
     });
+  });
+
+  test('pushes go out in the app language, not the device language', () {
+    final before = AppLocalizations.currentLanguageCode;
+    addTearDown(() => AppLocalizations.currentLanguageCode = before);
+    AppLocalizations.currentLanguageCode = 'de';
+    expect(pushLanguageCode(), 'de');
+    AppLocalizations.currentLanguageCode = 'en';
+    expect(pushLanguageCode(), 'en');
+    AppLocalizations.currentLanguageCode = 'fr';
+    expect(pushLanguageCode(), 'en');
   });
 }
