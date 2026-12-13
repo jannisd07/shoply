@@ -23,8 +23,12 @@ Auftrag: Abschnitt „G9“ in `docs/finish/NACHT-2026-12-13.md`. Die Avo-Karte 
    wurde. Fehlt diese Identität, kann die Bestätigung nie gelingen (der Server prüft Apple gegen die verknüpfte
    Apple-Identität, Google würde ein anderes Konto anmelden). `signInMethodOf` nimmt dann eine verknüpfte Apple- oder
    Google-Identität, sonst den E-Mail-Code (der Server verlangt dafür nur eine frische Sitzung). Leere oder fehlende
-   Identitäten gelten als unbekannt (alles wie bisher). Nur Logik, keine sichtbare Änderung an Profil-Screens
-   (G5); „Angemeldet mit“ zeigt dadurch die echte Methode.
+   Identitäten gelten als unbekannt (alles wie bisher). Nur Logik, kein Code in Profil-Screens (G5). **Sichtbare
+   Wirkung** (Fixrunde): `accountIdentityProvider` liefert die neue Methode, und die Konto-Seite richtet sich danach.
+   Bei einem Konto, dessen Anlege-Identität nicht mehr verknüpft ist, zeigt „Angemeldet mit“ (Konto-Seite und Profil)
+   die verknüpfte Methode statt der beim Anlegen; fällt es auf E-Mail zurück, erscheinen dort auch „E-Mail ändern“ und
+   „Passwort“ (beide nur bei E-Mail), bei Apple/Google verschwinden sie. Konten mit unveränderter Identität und
+   E-Mail-Konten sehen alles wie bisher.
 5. **V8 „Bezahlt“ doppelte Push:** Ursache: nach „Bezahlt“ + „Widerrufen“ und später Ablehnung der ersten Speicherung
    schickte „Offene Beträge“ die neueste Wahl noch einmal; jede Speicherung schickt eine Push. Statt nachzusenden
    entscheidet in `OpenSharesController` nur die neueste Speicherung über die Zeile; eine abgelehnte neueste geht auf
@@ -43,6 +47,32 @@ Auftrag: Abschnitt „G9“ in `docs/finish/NACHT-2026-12-13.md`. Die Avo-Karte 
    nicht aus `GeneratedPluginRegistrant.m`; `flutter build ios --release --no-codesign` brach mit „Module
    'integration_test' not found“ ab. Statisch linken würde das Framework nur ins Binary verschieben. Bleibt, bis
    Flutter das kann (OPEN-ISSUES §3).
+
+## Fixrunde nach Abnahme (13.12. 02:35–02:55, g9-fix)
+
+1. **Verwaiste Schlüssel:** Von den elf genannten gab es nur noch `complete_shopping`; die übrigen zehn hatte A12
+   (09c6ee5) schon gelöscht, nur die Getter waren übrig (G9 hat sie entfernt). Kein Aufrufer, auch nicht
+   zusammengesetzt (`complete_shopping_trip` ist die Server-Funktion), darum gelöscht.
+2. **`list_fallback_title`** steht in `system.dart` (Teil-B-Datei), ohne Bereichs-Präfix, weil die Nachtdatei den Namen
+   vorgibt. Genutzt von `listNameOf` (Routen) und dem Home-Widget (`items_provider.dart`); `sys_widget_list` bleibt der
+   Name des Widgets in den Einstellungen.
+3. **`/avo/voice`:** Gemeint ist der Sprachmodus von Avo (Konzept 01: `/avo/voice` = Sprachmodus). Den gibt es noch
+   nicht (`VoiceChannel` ist da, `AvoComposer` bekommt kein `onVoice`, der Knopf ist dort ausgeblendet). Aufrufer:
+   das Mikrofon der Avo-Karte auf Home (`context.go('/avo/voice')`) und `shoply://avo/voice`; beide zeigten die
+   Fehlerseite. Entscheidung: eine Kind-Route `voice` mit Umleitung auf `/avo` in `avo_routes.dart` (B-Datei), statt
+   das Ziel in `mapCustomSchemeLink` umzubiegen: so greift sie für beide Wege, und der spätere Sprachmodus-Screen
+   ersetzt nur die Umleitung. Die Beschriftung „Diktieren“ des Home-Mikrofons verspricht damit mehr, als passiert:
+   Fund für A (G5). Der Deep-Link-Test prüft jetzt jedes Ziel gegen die echte Routentabelle (`findMatch`).
+4. **Warteschlangen-Test:** `_check` und `_add` stempeln mit der Uhr des laufenden Tests (`_testClock`, in `setUp`).
+5. **Artikel-Pushes** (hinzugefügt, abgehakt, Haken entfernt, gelöscht) über `ItemRepository.itemPushBody` und
+   `notif_item_*` in der App-Sprache (`pushLanguageCode()`), Name über `personNameForPush` (E-Mail wird „Jemand“), wie
+   Beitritt und Kostenteilung. Die Sprache der Empfängerin bleibt Server-Sache (OPEN-ISSUES §5).
+6. **Übersetzungstest:** schaut jetzt auch in `lib/data` und hat einen Test gegen `?? 'Wort'`-Ersatztexte (ganze Datei,
+   auch umbrochen und in doppelten Anführungszeichen). Als Text zählt nur, was ein Leerzeichen oder ein großes Wort
+   hat; Codes wie `other`, `EUR`, `/home` nicht. Ausnahmen mit Grund im Test: Logs, Avo-Werkzeugantworten an das
+   Modell, ein nie gezeigter Fehlerstrom, „Avo“. Treffer: nur `list_activity_service.dart` („Someone“) → leerer Name,
+   die Liste zeigt dann übersetzt „Jemand“. `notifyCategoryChange` (ohne Aufrufer, fest englisch, las früher
+   `fcm_token`) gelöscht. Keine Treffer in A-Dateien.
 
 ## Prüfung
 

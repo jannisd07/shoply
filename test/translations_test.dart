@@ -97,7 +97,10 @@ void main() {
   // list changes). Codes and ids (`?? 'other'`, `?? 'EUR'`, `?? '/home'`)
   // are fine: only texts with a space or a capitalised word count.
   test('no literal words as ?? fallbacks', () {
-    final fallback = RegExp(r"""\?\?\s*'([^'$]*[A-Za-zÄÖÜäöüß]{2,}[^'$]*)'""");
+    final fallback = RegExp(
+      r"""\?\?\s*(?:'([^'$\n]*[A-Za-zÄÖÜäöüß]{2,}[^'$\n]*)'"""
+      r"""|"([^"$\n]*[A-Za-zÄÖÜäöüß]{2,}[^"$\n]*)")""",
+    );
     final prose = RegExp(r'\s|[A-ZÄÖÜ][a-zäöüß]');
     // Never shown to anybody, each with its reason.
     const notVisible = {
@@ -112,15 +115,16 @@ void main() {
     };
     final found = <String>[];
     for (final file in _appFiles()) {
-      final lines = file.readAsLinesSync();
-      for (var i = 0; i < lines.length; i++) {
-        final line = lines[i];
-        if (line.trimLeft().startsWith('//')) continue;
-        for (final m in fallback.allMatches(line)) {
-          final text = m.group(1)!;
-          if (!prose.hasMatch(text) || notVisible.containsKey(text)) continue;
-          found.add('${file.path}:${i + 1} $text');
-        }
+      // The whole file, so `??` at the end of a line with the text on the
+      // next one (dart format) counts too.
+      final source = file.readAsStringSync();
+      final lines = source.split('\n');
+      for (final m in fallback.allMatches(source)) {
+        final text = m.group(1) ?? m.group(2)!;
+        final line = '\n'.allMatches(source.substring(0, m.start)).length;
+        if (lines[line].trimLeft().startsWith('//')) continue;
+        if (!prose.hasMatch(text) || notVisible.containsKey(text)) continue;
+        found.add('${file.path}:${line + 1} $text');
       }
     }
     expect(found, isEmpty, reason: 'Use AppTranslations.get or context.tr');
