@@ -439,6 +439,32 @@ void main() {
     expect(context.colors.background, AvoColors.dark.background);
   });
 
+  // G11: ✕ used to keep the cooking mode open until the progress was saved.
+  // Under load that took a second, and a tap on the tab bar meant for
+  // "Profile" pressed "Next" in the still open cooking mode instead.
+  _cookTest('✕ closes at once; the progress saves behind it', (tester) async {
+    await tester.pumpWidget(_app(_overrides(), const _Host()));
+    await tester.tap(find.text('open'));
+    await _settle(tester);
+    final route = ModalRoute.of(
+      tester.element(find.text('Get your ingredients ready')),
+    )!;
+    expect(route.isCurrent, isTrue);
+
+    // The pop must come with the tap itself, before any await: lift the
+    // finger and look before the save gets a turn.
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.bySemanticsLabel('Close cooking mode')),
+    );
+    final lifted = gesture.up();
+    final poppedWithTheTap = !route.isCurrent;
+    await lifted;
+    expect(poppedWithTheTap, isTrue);
+    await _settle(tester);
+    expect(find.text('open'), findsOneWidget);
+    expect(await CookingProgressStore.load('r1'), isNull);
+  });
+
   _cookTest('tells Avo where one is and restores it on close', (tester) async {
     late WidgetRef ref;
     await tester.pumpWidget(

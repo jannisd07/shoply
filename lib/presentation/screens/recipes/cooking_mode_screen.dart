@@ -465,7 +465,11 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
       if (!leave || !mounted) return;
     }
     _closing = true;
-    await _save();
+    // Leave at once and save behind it: [_save] reads the state before its
+    // first await. Waiting for the store kept this screen open and taking
+    // touches for up to a second under load, so a tap on the tab bar right
+    // after ✕ pressed "Next" here instead (G11).
+    unawaited(_save());
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -474,8 +478,12 @@ class _CookingModeScreenState extends ConsumerState<CookingModeScreen>
     if (_closing) return;
     _closing = true;
     _timers.stopAll();
-    await CookingProgressStore.clear(widget.recipe.id);
-    _container.invalidate(cookingProgressProvider(widget.recipe.id));
+    final id = widget.recipe.id;
+    unawaited(
+      CookingProgressStore.clear(
+        id,
+      ).then((_) => _container.invalidate(cookingProgressProvider(id))),
+    );
     if (mounted) Navigator.of(context).pop();
   }
 
