@@ -885,7 +885,11 @@ class SupabaseTripHistoryBackend implements TripHistoryBackend {
     final now = DateTime.now().toIso8601String();
     await Future.wait([
       for (final item in added.items)
-        _items.updateItem(item.id, {'is_checked': true, 'checked_at': now}),
+        // No notifier puts these rows on screen: keep the Realtime echo.
+        _items.updateItemKeepingEcho(item.id, {
+          'is_checked': true,
+          'checked_at': now,
+        }),
     ]);
   }
 

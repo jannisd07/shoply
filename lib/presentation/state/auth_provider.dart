@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shoply/data/models/user_model.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
+import 'package:shoply/data/services/user_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shoply/core/services/shared_preferences_provider.dart';
@@ -71,17 +72,26 @@ final currentUserProvider = FutureProvider<UserModel?>((ref) async {
       userId: userId,
       displayName: model.displayName,
       onboardingCompleted: row['onboarding_completed'] as bool?,
+      user: model,
     );
+    UserService.profileIsFresh = true;
     return model;
   } catch (e) {
-    // Network/Supabase error: return null so existing consumers keep their
-    // current fallback behavior (the router uses the cached profile
-    // directly), and retry on our own instead of holding on to that null
-    // until the next sign-in.
-    debugPrint('⚠️ [AUTH] Loading user profile failed, retrying in 30s: $e');
+    // Network/Supabase error: the profile last loaded for this account, so
+    // allergies and diets keep warning offline; null (as before) when none
+    // is cached for it. Retry on our own instead of holding on to that.
+    debugPrint(
+      '⚠️ [AUTH] Loading user profile failed, retrying in 30s: '
+      '${e.runtimeType}',
+    );
     final retry = Timer(const Duration(seconds: 30), ref.invalidateSelf);
     ref.onDispose(retry.cancel);
-    return null;
+    final cached = await OfflineCacheService.instance.getCachedUserModel(
+      userId,
+    );
+    // Read-only copy: no profile write until the server answers again.
+    if (cached != null) UserService.profileIsFresh = false;
+    return cached;
   }
 });
 

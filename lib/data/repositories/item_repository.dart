@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/repositories/item_batch.dart';
+import 'package:shoply/data/repositories/realtime_echo_filter.dart';
 import 'package:shoply/data/services/ai_categorization_service.dart';
 import 'package:shoply/data/services/language_detection_service.dart';
 import 'package:shoply/data/services/push_notification_service.dart';
@@ -18,8 +19,16 @@ class ItemRepository {
   final AiCategorizationService _categories = AiCategorizationService.instance;
   final Map<String, RealtimeChannel> _channels = {};
 
-  ItemRepository({SupabaseService? supabase})
-    : _supabase = supabase ?? SupabaseService.instance;
+  /// Rows this repository wrote whose Realtime echo needs no reload: only
+  /// writes whose saved row the caller puts on screen itself (the write
+  /// queue's insert/update/delete, restore and prices). Batch adds and
+  /// [addItem] are left out on purpose: their callers (Avo, recipes, quick
+  /// re-add) do not all update an open list and rely on the echo.
+  final RealtimeEchoFilter _echoes;
+
+  ItemRepository({SupabaseService? supabase, RealtimeEchoFilter? echoFilter})
+    : _supabase = supabase ?? SupabaseService.instance,
+      _echoes = echoFilter ?? RealtimeEchoFilter();
 
   /// Get current user ID
   String? get currentUserId => _supabase.currentUser?.id;
@@ -302,8 +311,9 @@ class ItemRepository {
         })
         .select()
         .single();
-    await _touchList(listId);
     final model = ShoppingItemModel.fromJson(response);
+    _echoes.rememberRow(model);
+    await _touchList(listId);
     if (category == null) {
       unawaited(_refineInBackground(model.id, parsedName, finalCategory));
     }
@@ -594,11 +604,31 @@ class ItemRepository {
     'price_old_value': oldValue,
   };
 
-  /// Update an item
+  /// Update an item. Its Realtime echo triggers no reload: the caller (the
+  /// write queue, prices) puts the returned row on screen itself. A move to
+  /// another list keeps the echo: the target list's notifier never sees
+  /// the write and learns of the row only through it.
   Future<ShoppingItemModel> updateItem(
     String itemId,
     Map<String, dynamic> updates,
-  ) async {
+  ) => _update(
+    itemId,
+    updates,
+    rememberEcho: !updates.containsKey('list_id'),
+  );
+
+  /// [updateItem] for callers that do not put the row on screen themselves
+  /// (an open list then reloads on the Realtime echo, as before).
+  Future<ShoppingItemModel> updateItemKeepingEcho(
+    String itemId,
+    Map<String, dynamic> updates,
+  ) => _update(itemId, updates, rememberEcho: false);
+
+  Future<ShoppingItemModel> _update(
+    String itemId,
+    Map<String, dynamic> updates, {
+    required bool rememberEcho,
+  }) async {
     final response = await _supabase
         .from('shopping_items')
         .update(updates)
@@ -607,6 +637,7 @@ class ItemRepository {
         .single();
 
     final item = ShoppingItemModel.fromJson(response);
+    if (rememberEcho) _echoes.rememberRow(item);
     await _touchList(item.listId);
     return item;
   }
@@ -617,10 +648,11 @@ class ItemRepository {
     String itemId,
     bool isChecked,
   ) async {
-    final updatedItem = await updateItem(itemId, {
+    // Direct callers (Avo) do not update an open list: keep the echo.
+    final updatedItem = await _update(itemId, {
       'is_checked': isChecked,
       'checked_at': isChecked ? DateTime.now().toIso8601String() : null,
-    });
+    }, rememberEcho: false);
 
     final action = isChecked ? 'checked off' : 'unchecked';
     _notifyListMembers(
@@ -646,6 +678,7 @@ class ItemRepository {
         .maybeSingle();
     // Already gone (e.g. removed by another member).
     if (deleted == null) return;
+    _echoes.rememberDelete(itemId);
 
     final listId = deleted['list_id'] as String;
     final itemName = deleted['name'] as String;
@@ -676,8 +709,10 @@ class ItemRepository {
         .insert(row)
         .select()
         .single();
+    final restored = ShoppingItemModel.fromJson(response);
+    _echoes.rememberRow(restored);
     await _touchList(item.listId);
-    return ShoppingItemModel.fromJson(response);
+    return restored;
   }
 
   /// Deletes the items [ids] of [listId] in one call, touches the list once
@@ -739,10 +774,33 @@ class ItemRepository {
             column: 'list_id',
             value: listId,
           ),
-          callback: (_) => onUpdate(),
+          callback: (payload) {
+            if (_isOwnEcho(payload)) {
+              debugPrint('🔵 [ITEM_REPO] Skipped realtime echo of own write');
+              return;
+            }
+            onUpdate();
+          },
         )
         .subscribe();
     debugPrint('✅ [ITEM_REPO] Realtime subscription opened for list $listId');
+  }
+
+  /// Whether [payload] only echoes a row this repository just wrote and
+  /// remembered. Any doubt (unknown event, unreadable row) means no.
+  bool _isOwnEcho(PostgresChangePayload payload) {
+    try {
+      final type = switch (payload.eventType) {
+        PostgresChangeEvent.insert => EchoEventType.insert,
+        PostgresChangeEvent.update => EchoEventType.update,
+        PostgresChangeEvent.delete => EchoEventType.delete,
+        PostgresChangeEvent.all => EchoEventType.other,
+      };
+      return _echoes.isEcho(type, payload.newRecord, payload.oldRecord);
+    } catch (e) {
+      debugPrint('⚠️ [ITEM_REPO] Echo check failed: ${e.runtimeType}');
+      return false;
+    }
   }
 
   /// Unsubscribe from item changes for a specific list

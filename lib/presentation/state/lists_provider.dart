@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shoply/core/services/shared_preferences_provider.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/repositories/list_repository.dart';
+import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
 import 'package:shoply/data/services/purchase_tracking_service.dart';
 import 'package:shoply/data/services/widget_service.dart';
@@ -28,8 +29,19 @@ final userListsProvider = FutureProvider<List<ShoppingListModel>>((ref) async {
 class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
   final ListRepository _repository;
   final String? _userId;
-  final PurchaseTrackingService _trackingService = PurchaseTrackingService();
+  final DateTime Function() _clock;
+  final Future<void> Function(List<Map<String, String>> lists)
+  _updateWidgetLists;
+  final Future<void> Function()? _refreshRecentItems;
+
+  /// Created on first use: its constructor needs a live Supabase client.
+  late final PurchaseTrackingService _trackingService =
+      PurchaseTrackingService();
   Timer? _realtimeDebounce;
+  StreamSubscription<bool>? _connectivity;
+
+  /// The (id, name) pairs last sent to the widget's list picker.
+  List<(String, String)>? _widgetLists;
 
   /// The lists the previous notifier instance loaded, so one re-created by
   /// `ref.invalidate` (or an auth rebuild for the same account) paints the
@@ -41,7 +53,34 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
   /// a list event, completing a trip one event per deleted row).
   static const _realtimeDebounceDelay = Duration(milliseconds: 400);
 
-  ListsNotifier(this._repository, this._userId) : super(_seed(_userId)) {
+  /// A load that hangs (captive portal, dead socket) gives up after this
+  /// and falls back to the cache instead of spinning forever.
+  static const _loadTimeout = Duration(seconds: 10);
+
+  /// The widget's frequently-bought suggestions change with trips, not with
+  /// every list reload: one network query per this interval is enough.
+  static const _recentItemsInterval = Duration(minutes: 10);
+
+  /// When the widget's suggestions were last refreshed, and for whom; kept
+  /// across notifier instances (`ref.invalidate` creates new ones often).
+  static DateTime? _recentItemsAt;
+  static String? _recentItemsUserId;
+
+  /// [connectivityChanges] (online yes/no) defaults to
+  /// [ConnectivityService.instance]; [clock] and the two widget hooks are
+  /// for tests.
+  ListsNotifier(
+    this._repository,
+    this._userId, {
+    Stream<bool>? connectivityChanges,
+    DateTime Function()? clock,
+    Future<void> Function(List<Map<String, String>> lists)? updateWidgetLists,
+    Future<void> Function()? refreshRecentItems,
+  }) : _clock = clock ?? DateTime.now,
+       _updateWidgetLists =
+           updateWidgetLists ?? WidgetService.updateAvailableLists,
+       _refreshRecentItems = refreshRecentItems,
+       super(_seed(_userId)) {
     if (_userId == null) return; // Signed out: nothing to load or watch.
     // Cold start: paint this account's lists from the device right away;
     // the network answer replaces them (Konzept 00: local state first).
@@ -50,6 +89,12 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
     }
     loadLists();
     _repository.subscribeToItemChanges(_onRemoteChange);
+    // Back online: whatever changed meanwhile shows without a pull.
+    _connectivity =
+        (connectivityChanges ?? ConnectivityService.instance.onStatusChanged)
+            .listen((online) {
+              if (online && mounted) loadLists();
+            });
   }
 
   Future<void> _seedFromDisk() async {
@@ -97,8 +142,18 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
       state = const AsyncValue.loading();
     }
     try {
-      final lists = await _repository.getUserLists();
+      final lists = await _repository.getUserLists().timeout(_loadTimeout);
       if (!mounted) return;
+      _maybeRefreshRecentItems();
+      final shown = state;
+      if (shown is AsyncData<List<ShoppingListModel>> &&
+          listEquals(shown.value, lists)) {
+        // Nothing changed (most realtime reloads): no rebuild of every
+        // watcher, no cache write, no widget update.
+        _lastKnown = shown.value;
+        _lastKnownUserId = _userId;
+        return;
+      }
       state = AsyncValue.data(lists);
       _lastKnown = lists;
       _lastKnownUserId = _userId;
@@ -112,12 +167,16 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
           for (final l in lists) l.id,
         ]),
       );
-      // Update widget with available lists for configuration
-      WidgetService.updateAvailableLists([
-        for (final l in lists) {'id': l.id, 'name': l.name},
-      ]);
-      // Refresh the Quick-Add widget's frequently-bought-item suggestions
-      unawaited(_updateWidgetRecentItems());
+      // The widget's list picker only needs ids and names.
+      final pairs = [for (final l in lists) (l.id, l.name)];
+      if (!listEquals(pairs, _widgetLists)) {
+        _widgetLists = pairs;
+        unawaited(
+          _updateWidgetLists([
+            for (final l in lists) {'id': l.id, 'name': l.name},
+          ]),
+        );
+      }
     } catch (error, stackTrace) {
       if (!mounted || state is AsyncData<List<ShoppingListModel>>) return;
       // Try offline cache
@@ -129,6 +188,17 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
           ? AsyncValue.data(cached)
           : AsyncValue.error(error, stackTrace);
     }
+  }
+
+  /// Refreshes the Quick-Add widget's suggestions at most once per
+  /// [_recentItemsInterval] and account.
+  void _maybeRefreshRecentItems() {
+    final now = _clock();
+    final last = _recentItemsUserId == _userId ? _recentItemsAt : null;
+    if (last != null && now.difference(last) < _recentItemsInterval) return;
+    _recentItemsAt = now;
+    _recentItemsUserId = _userId;
+    unawaited((_refreshRecentItems ?? _updateWidgetRecentItems)());
   }
 
   /// Pushes the user's most frequently bought items to the App Group so the
@@ -169,6 +239,7 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
   @override
   void dispose() {
     _realtimeDebounce?.cancel();
+    unawaited(_connectivity?.cancel());
     if (_userId != null) _repository.unsubscribeFromItemChanges();
     super.dispose();
   }

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
+import 'package:shoply/data/models/user_model.dart';
 
 /// Offline cache (recipes, shopping lists + items, user profile) in
 /// SharedPreferences with in-memory mirrors for first-frame reads.
@@ -264,22 +265,73 @@ class OfflineCacheService {
 
   /// Cache the current user's profile fields needed for the router redirect.
   /// Keyed by user id so a device with account switching stays consistent.
+  ///
+  /// [user] (the whole profile row) lets [getCachedUserModel] answer offline,
+  /// so allergies and diets still warn on recipes. The whole row, not only
+  /// those two fields: callers write the profile back as a whole
+  /// (`UserService.updateUserProfile`), and made-up defaults for age,
+  /// `created_at` or `fcm_token` would overwrite the real ones. Without
+  /// [user] the row cached before for the same account is kept.
   Future<void> cacheUserProfile({
     required String userId,
     String? displayName,
     bool? onboardingCompleted,
+    UserModel? user,
   }) async {
     try {
       final prefs = await _preferences;
+      final row = user != null && user.id == userId
+          ? user.toJson()
+          : _cachedUserRow(prefs.getString(_cachedProfileKey), userId);
       final payload = jsonEncode({
         'user_id': userId,
         'display_name': displayName,
         'onboarding_completed': onboardingCompleted,
+        'user': ?row,
         'cached_at': DateTime.now().toIso8601String(),
       });
       await prefs.setString(_cachedProfileKey, payload);
     } catch (e) {
-      debugPrint('❌ [OFFLINE] Error caching user profile: $e');
+      debugPrint('❌ [OFFLINE] Error caching user profile: ${e.runtimeType}');
+    }
+  }
+
+  /// The profile row cached in [raw] for [userId], or null.
+  static Map<String, dynamic>? _cachedUserRow(String? raw, String userId) {
+    if (raw == null) return null;
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      if (map['user_id'] != userId) return null;
+      final row = map['user'];
+      if (row is! Map<String, dynamic> || row['id'] != userId) return null;
+      return row;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The last profile loaded for [userId] (allergies, diets and the rest),
+  /// for when the server cannot be reached. Null when none is cached for
+  /// this account (also for caches written before the row was stored).
+  /// The separately saved name and onboarding flag win over the row's.
+  Future<UserModel?> getCachedUserModel(String userId) async {
+    try {
+      final prefs = await _preferences;
+      final raw = prefs.getString(_cachedProfileKey);
+      final row = _cachedUserRow(raw, userId);
+      if (raw == null || row == null) return null;
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return UserModel.fromJson({
+        ...row,
+        if (map['display_name'] != null) 'display_name': map['display_name'],
+        if (map['onboarding_completed'] != null)
+          'onboarding_completed': map['onboarding_completed'],
+      });
+    } catch (e) {
+      debugPrint(
+        '⚠️ [OFFLINE] Cached user profile unreadable: ${e.runtimeType}',
+      );
+      return null;
     }
   }
 
