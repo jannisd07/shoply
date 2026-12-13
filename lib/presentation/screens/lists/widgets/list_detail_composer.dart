@@ -52,11 +52,13 @@ const Duration _refocusWindow = Duration(seconds: 1);
 /// was typed: "2 Tom" + "Tomaten, passiert" is 2 × "Tomaten, passiert").
 /// The typed chip with an offer is added by Teil B; the field empties at
 /// once and gets its text back only when nothing was added. Every chip tap
-/// gives a light haptic; the keyboard stays. When a route opened while the
-/// field had the keyboard (offer, region setting, a chip's menu), the field
-/// gets the focus back on return, unless [refocusAllowed] says no (the
-/// person closed the keyboard on purpose). Never a fixed height: the
-/// accessory grows with Dynamic Type (A3).
+/// gives a light haptic; the keyboard stays. After a tap the chip row holds
+/// still (the tapped chip shows a check) until the taps rest or the person
+/// types, so quick taps add what the finger was on (decision 11). When a
+/// route opened while the field had the keyboard (offer, region setting, a
+/// chip's menu), the field gets the focus back on return, unless
+/// [refocusAllowed] says no (the person closed the keyboard on purpose).
+/// Never a fixed height: the accessory grows with Dynamic Type (A3).
 class ListDetailComposer extends ConsumerStatefulWidget {
   const ListDetailComposer({
     super.key,
@@ -299,8 +301,20 @@ class _SuggestionChips extends ConsumerStatefulWidget {
   ConsumerState<_SuggestionChips> createState() => _SuggestionChipsState();
 }
 
+/// Chip ids (`SuggestionChipData.id`): the typed text keeps one id for
+/// every key, so its glass stays while typing; a suggested item is its
+/// normalised name, so a press stays with the item when the chips change.
+const String _typedChipId = 'typed';
+const String _postcodeChipId = 'postcode';
+String _itemChipId(String name) => 'item:${suggestionKey(name)}';
+
 class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
   late String _text = widget.controller.text.trim();
+
+  /// Counts the keys the person types (any new text that is not empty),
+  /// not the field emptied by an add: a change ends the row's hold after a
+  /// chip tap at once (decision 11).
+  int _typing = 0;
 
   /// Where the finger is down (global), for the long-press menu; null for
   /// VoiceOver's long press, which then anchors at the row.
@@ -330,7 +344,11 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
 
   void _onText() {
     final text = widget.controller.text.trim();
-    if (text != _text && mounted) setState(() => _text = text);
+    if (text == _text || !mounted) return;
+    setState(() {
+      if (text.isNotEmpty) _typing++;
+      _text = text;
+    });
   }
 
   Rect _anchor() {
@@ -346,11 +364,16 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
   String _addLabel(BuildContext context, String name) =>
       context.tr('add_suggestion_semantic', params: {'name': name});
 
+  String _addedLabel(BuildContext context, String name) =>
+      context.tr('list_add_chip_added', params: {'name': name});
+
   List<SuggestionChipData> _startChips(BuildContext context) => [
     for (final name in widget.starts)
       SuggestionChipData(
+        id: _itemChipId(name),
         label: name,
         semanticLabel: _addLabel(context, name),
+        addedSemanticLabel: _addedLabel(context, name),
         // The name exactly as shown, never parsed.
         onTap: () => widget.onAddItem((
           name: name,
@@ -392,11 +415,13 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
         ),
     ];
     return [
-      // Slot 0 stays the typed text while typing: nothing moves under the
+      // The typed text stays first while typing: nothing moves under the
       // finger. The badge lies on top of it.
       SuggestionChipData(
+        id: _typedChipId,
         label: text,
         semanticLabel: _addLabel(context, text),
+        addedSemanticLabel: _addedLabel(context, text),
         primary: true,
         badge: match?.badge,
         semanticBadge: match?.semanticBadge,
@@ -411,7 +436,9 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
       // Right after the typed chip, so it is never the one dropped for
       // lack of room: it shows only once per app session.
       if (postcode)
+        // Opens the region setting, adds nothing: no added state.
         SuggestionChipData(
+          id: _postcodeChipId,
           label: context.tr('add_suggestion_postcode'),
           semanticLabel: context.tr('add_suggestion_postcode'),
           icon: AvoIcons.location,
@@ -420,8 +447,10 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
       for (final completion in completions)
         if (completion.label != text)
           SuggestionChipData(
+            id: _itemChipId(completion.item.name),
             label: completion.label,
             semanticLabel: _addLabel(context, completion.label),
+            addedSemanticLabel: _addedLabel(context, completion.label),
             onTap: () => widget.onAddItem(completion.item, completion.label),
           ),
     ];
@@ -440,6 +469,7 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
       child: SuggestionChipRow(
         chips: chips,
         semanticLabel: context.tr('add_suggestions_label'),
+        releaseKey: _typing,
       ),
     );
   }

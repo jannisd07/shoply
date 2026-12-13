@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart' show Theme;
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart'
@@ -10,7 +11,8 @@ import 'package:flutter/services.dart'
         KeyDownEvent,
         KeyEvent,
         LogicalKeyboardKey,
-        MaxLengthEnforcement;
+        MaxLengthEnforcement,
+        TextInputFormatter;
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
@@ -77,6 +79,12 @@ const double _tintShadowAlpha = 0.30; // D2
 
 const double _disabledOpacity = 0.4; // Konzept 00 §12.20
 
+/// How long the keyboard may stay quiet while it still carries the sent
+/// text, and how many letters its first such update may add to it
+/// ([_GlassInputState._sent]).
+const Duration _lateUpdateWindow = Duration(seconds: 1); // D2
+const int _lateUpdateMaxExtra = 3; // D2
+
 // D2 X-Avo glyphs that are not in [AvoIcons] yet.
 const AvoIconData _waveformIcon = AvoIconData([
   AvoIconPath('M5 10v4M9 7v10M13 5v14M17 8v8M21 11v2'),
@@ -101,9 +109,13 @@ const AvoIconData _sendIcon = AvoIconData([
 ///   empty the plus is dimmed (nothing to add yet, like a disabled "Senden");
 ///   a tap on it only ticks. The accessory never clears itself: the caller
 ///   decides (usually `controller.clear()` after adding).
-///   Return on a hardware keyboard submits too (handled here, not left to
-///   the platform); while a word is still being composed it is left to the
-///   input method.
+///   Return on a hardware keyboard is left to the platform on iOS like the
+///   on-screen key: UIKit takes it after the last letter and calls the
+///   field's [textInputAction], also when the field is multi-line. Elsewhere
+///   (Android would insert a line break) it submits here; while a word is
+///   still being composed it is left to the input method. A late keyboard
+///   update right after the caller cleared the field does not bring the
+///   sent text back.
 /// - The capsule keeps its place in the tree when [above] comes or goes, so
 ///   the text field keeps its keyboard connection (a rebuilt field lost it:
 ///   typing and Return went nowhere, F1 T4).
@@ -748,7 +760,11 @@ class _GlassInput extends StatefulWidget {
     this.below,
     this.enabled = true,
     this.maxLength,
-  });
+  }) : assert(
+         textInputAction != TextInputAction.newline &&
+             textInputAction != TextInputAction.unspecified,
+         'Return must submit, not insert a line break.',
+       );
 
   final bool enabled;
   final int? maxLength;
@@ -793,6 +809,31 @@ class _GlassInputState extends State<_GlassInput> {
   int _length = 0;
   bool _nearLimit = false;
 
+  /// What the keyboard held when [submit] ran and the caller cleared the
+  /// field (its own text, [_lastRaw], which can be longer than ours while
+  /// it is behind). UIKit applies the clear only after the keys it already
+  /// has, so it may go on from the old text ("Kiwi" → "KiwiP", "KiwiPl" …),
+  /// which would win over the empty field. [_lateFilter], a formatter (it
+  /// sees keyboard edits only, never text set in code), cuts this text off
+  /// the front: the first update must add 1 to [_lateUpdateMaxExtra]
+  /// characters (else a paste such as "Milchreis" after "Milch"), then
+  /// every update that still starts with it is cut too, until one does not
+  /// (the keyboard caught up). Text set in code, focus loss or
+  /// [_lateUpdateWindow] without a cut also end the watch.
+  String? _sent;
+  bool _cutting = false;
+  Timer? _sentTimer;
+
+  /// The keyboard's text in its last edit, before any cut.
+  String? _lastRaw;
+
+  /// The field's text after the last keyboard edit (or the clear that armed
+  /// [_sent]); anything else in [_onText] was set in code.
+  String? _keyboardText;
+  late final TextInputFormatter _lateFilter = TextInputFormatter.withFunction(
+    _dropSent,
+  );
+
   TextEditingController get _controller =>
       widget.controller ?? (_ownController ??= TextEditingController());
 
@@ -823,6 +864,8 @@ class _GlassInputState extends State<_GlassInput> {
         _ownController = null;
       }
       _controller.addListener(_onText);
+      _endSent();
+      _lastRaw = _keyboardText = null;
       _read();
     }
     if (oldWidget.focusNode != widget.focusNode) {
@@ -840,6 +883,7 @@ class _GlassInputState extends State<_GlassInput> {
   void dispose() {
     _controller.removeListener(_onText);
     _focus.removeListener(_onFocus);
+    _sentTimer?.cancel();
     _ownController?.dispose();
     _ownFocus?.dispose();
     super.dispose();
@@ -848,6 +892,10 @@ class _GlassInputState extends State<_GlassInput> {
   /// Rebuilds only when the focus comes or goes.
   void _onFocus() {
     final hasFocus = _focus.hasFocus;
+    if (!hasFocus) {
+      _endSent();
+      _lastRaw = null;
+    }
     if (hasFocus == _hasFocus || !mounted) return;
     setState(() => _hasFocus = hasFocus);
   }
@@ -873,6 +921,11 @@ class _GlassInputState extends State<_GlassInput> {
 
   void _onText() {
     final text = _controller.text;
+    if (text != _keyboardText) {
+      // Set in code: keyboard edits passed [_lateFilter] first.
+      _lastRaw = null;
+      if (text.isNotEmpty) _endSent();
+    }
     final empty = text.isEmpty;
     final canSubmit = text.trim().isNotEmpty;
     final counter = _readLength(text);
@@ -886,19 +939,88 @@ class _GlassInputState extends State<_GlassInput> {
     }
   }
 
+  void _endSent() {
+    _sent = null;
+    _cutting = false;
+    _sentTimer?.cancel();
+    _sentTimer = null;
+  }
+
+  /// [_lateFilter], see [_sent]. Selection and composing move with the cut.
+  TextEditingValue _dropSent(TextEditingValue old, TextEditingValue value) {
+    final raw = value.text;
+    _lastRaw = raw;
+    var result = value;
+    final sent = _sent;
+    if (sent != null) {
+      // Still behind: the old text, then ours; or the old text, then
+      // something new where ours was (autocorrect). Not when it goes on
+      // from ours ("Ei", then "Eie").
+      final behind =
+          raw.startsWith(sent + old.text) ||
+          (raw.startsWith(sent) && !raw.startsWith(old.text));
+      final extra = raw.length - sent.length;
+      if (!behind ||
+          (!_cutting && (extra < 1 || extra > _lateUpdateMaxExtra))) {
+        _endSent();
+      } else {
+        _cutting = true;
+        _sentTimer?.cancel();
+        _sentTimer = Timer(_lateUpdateWindow, _endSent);
+        final cut = sent.length;
+        int shift(int offset) =>
+            offset < 0 ? offset : math.max(0, offset - cut);
+        final composing = value.composing;
+        result = TextEditingValue(
+          text: raw.substring(cut),
+          selection: value.selection.copyWith(
+            baseOffset: shift(value.selection.baseOffset),
+            extentOffset: shift(value.selection.extentOffset),
+          ),
+          composing: composing.isValid && composing.start >= cut
+              ? TextRange(
+                  start: composing.start - cut,
+                  end: composing.end - cut,
+                )
+              : TextRange.empty,
+        );
+      }
+    }
+    _keyboardText = result.text;
+    return result;
+  }
+
   /// Hands the trimmed text to the caller; keeps text and focus.
   void submit() {
     if (!widget.enabled) return;
-    final text = _controller.text.trim();
+    final typed = _controller.text;
+    final text = typed.trim();
     if (text.isEmpty) return;
+    final raw = _lastRaw;
     widget.onSubmitted?.call(text);
+    if (_controller.text.isNotEmpty) return;
+    _endSent();
+    _sent = raw != null && raw.endsWith(typed) ? raw : typed;
+    _keyboardText = '';
+    _sentTimer = Timer(_lateUpdateWindow, _endSent);
   }
 
-  /// Return (and the number pad's Enter) on a hardware keyboard submits in
-  /// the framework instead of relying on the platform turning it into the
-  /// "done" action. Left to the input method while it composes a word, and
-  /// with modifiers held.
+  /// The keyboard's action key ([_GlassInput.textInputAction]).
+  void _complete() {
+    _controller.clearComposing();
+    submit();
+  }
+
+  /// Return (and the number pad's Enter) on a hardware keyboard outside
+  /// iOS: Android's engine turns it into a line break in a multi-line field
+  /// instead of the action, so it submits here. On iOS the key is left to
+  /// UIKit, which takes it after the last letter and sends the action (read
+  /// here, it could run ahead of letters still on their way: "Apfe"). Left
+  /// to the input method while it composes a word, and with modifiers held.
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return KeyEventResult.ignored;
+    }
     final key = event.logicalKey;
     if (key != LogicalKeyboardKey.enter &&
         key != LogicalKeyboardKey.numpadEnter) {
@@ -961,19 +1083,26 @@ class _GlassInputState extends State<_GlassInput> {
               enabled: widget.enabled,
               maxLength: widget.maxLength,
               maxLengthEnforcement: MaxLengthEnforcement.enforced,
+              inputFormatters: [_lateFilter],
               style: context.text(AvoTextStyle.body),
               cursorColor: colors.tint,
               decoration: null,
               padding: EdgeInsets.symmetric(vertical: vertical),
               minLines: 1,
               maxLines: maxLines,
+              // Return, on screen or on a hardware keyboard, is this action,
+              // also with several lines: UIKit sends it instead of a line
+              // break (never newline/unspecified, see the assert).
               textInputAction: widget.textInputAction,
               textCapitalization: TextCapitalization.sentences,
               keyboardAppearance: Theme.of(context).brightness,
               onChanged: widget.onChanged,
               // Return submits but keeps the keyboard up (Konzept 11 §2.2).
-              onEditingComplete: _controller.clearComposing,
-              onSubmitted: (_) => submit(),
+              // Here and not in onSubmitted: with onSubmitted set, Flutter
+              // reconnects the keyboard after every action (EditableText.
+              // _finalizeEditing, flutter#84240), and keys typed meanwhile
+              // on a hardware keyboard are lost ("Birne" after "Apfel⏎").
+              onEditingComplete: _complete,
             ),
           ),
         ),

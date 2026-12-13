@@ -189,19 +189,31 @@ void main() {
   });
 
   testWidgets(
-    'Return on a hardware keyboard adds the item',
+    'Return on a hardware keyboard goes through the platform and adds the '
+    'item',
     (tester) async {
       final field = await _pump(tester);
       await tester.tap(find.byType(CupertinoTextField));
       await tester.pump();
       await _type(tester, 'Hafermilch');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      // The key is left to UIKit, which takes it after the last letter and
+      // calls the field's "done" action. Read here, it could run ahead of
+      // letters still on their way ("Apfe").
+      expect(await tester.sendKeyEvent(LogicalKeyboardKey.enter), isFalse);
+      expect(field.submitted, isEmpty);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
       expect(field.submitted, ['Hafermilch']);
+      expect(field.controller.text, isEmpty);
       expect(field.focus.hasFocus, isTrue);
 
       await _type(tester, 'Tofu');
-      await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+      expect(
+        await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter),
+        isFalse,
+      );
+      expect(field.submitted, ['Hafermilch']);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
       expect(field.submitted, ['Hafermilch', 'Tofu']);
     },
@@ -209,7 +221,8 @@ void main() {
   );
 
   testWidgets(
-    'hardware Return while a word is being composed is left to it',
+    'hardware Return while a word is being composed is left to the input '
+    'method',
     (tester) async {
       final field = await _pump(tester);
       await tester.tap(find.byType(CupertinoTextField));
@@ -222,11 +235,31 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(await tester.sendKeyEvent(LogicalKeyboardKey.enter), isFalse);
       await tester.pump();
       expect(field.submitted, isEmpty);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: TargetPlatformVariant(const {
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
+  testWidgets(
+    'Return on a hardware keyboard outside iOS adds the item in the app',
+    (tester) async {
+      final field = await _pump(tester);
+      await tester.tap(find.byType(CupertinoTextField));
+      await tester.pump();
+      await _type(tester, 'Hafermilch');
+      // Android's engine would put a line break into the multi-line field.
+      expect(await tester.sendKeyEvent(LogicalKeyboardKey.enter), isTrue);
+      await tester.pump();
+      expect(field.submitted, ['Hafermilch']);
+      expect(field.controller.text, isEmpty);
+      expect(field.focus.hasFocus, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets('Return with an empty field adds nothing', (tester) async {

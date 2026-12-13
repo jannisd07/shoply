@@ -222,6 +222,15 @@ einzelnen Hinzufügen scrollt die Liste die Zeile über das Eingabefeld und hebt
 VoiceOver sagt „{Name} hinzugefügt“; Fokus und Tastatur bleiben. Das Plus hat drei Zustände: ohne Fokus fokussiert es,
 mit Fokus und leerem Feld ist es gedimmt (nur Haptik), mit Text fügt es hinzu.
 
+Return in `AddItemAccessory` und im Avo-Composer: Auf iOS liest die App die Taste nicht selbst, UIKit schickt nach dem
+letzten Buchstaben die Aktion des Felds (`done`/`send`, nie `newline`). Abgeschickt wird in `onEditingComplete`, nicht
+in `onSubmitted`: mit `onSubmitted` baut Flutter nach jeder Aktion die Tastatur-Verbindung neu auf, und Tasten in
+dieser Lücke gehen verloren. Auf Android schickt ein Tasten-Handler Return ab (dort würde es im mehrzeiligen Feld
+einen Zeilenumbruch einfügen). Leert der Aufrufer das Feld beim Absenden, kürzt ein Formatter 400 ms lang ein spätes
+Tastatur-Update „alter Text + bis zu 3 Zeichen“ auf die neuen Zeichen. Die Chip-Reihe hält nach einem Tipp still
+(Haken, Chip gesperrt) und rückt erst nach 0,7 s ohne Tipp oder beim nächsten Tippen nach; während sie rückt, nimmt sie
+keine Tipps an.
+
 ## Rezepte
 
 - `RecipeService.getRecipes()` ist die eine Quelle für alle Rezeptansichten. Es cached 30 s pro Nutzer, teilt

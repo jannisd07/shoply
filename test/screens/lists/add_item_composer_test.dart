@@ -102,6 +102,10 @@ class _Items extends StateNotifier<AsyncValue<List<ShoppingItemModel>>>
     implements ItemsNotifier {
   _Items(List<ShoppingItemModel> items) : super(AsyncValue.data(items));
 
+  /// [item] is open on the list now (as after an add).
+  void putForTest(ShoppingItemModel item) =>
+      state = AsyncValue.data([...?state.valueOrNull, item]);
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -164,8 +168,13 @@ List<Override> _chipOverrides({
   List<String> frequent = const [],
   List<String> restock = const [],
   List<String>? hiddenLog,
+  ValueChanged<_Items>? onList,
 }) => [
-  itemsNotifierProvider.overrideWith((ref, id) => _Items(items)),
+  itemsNotifierProvider.overrideWith((ref, id) {
+    final list = _Items(items);
+    onList?.call(list);
+    return list;
+  }),
   addFrequentItemNamesProvider.overrideWith((ref) async => frequent),
   addRestockNamesProvider.overrideWithValue(restock),
   addTripCandidatesProvider.overrideWithValue(const []),
@@ -469,6 +478,75 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byType(SuggestionChipRow), findsNothing);
+    });
+
+    // Review 2026-12-13 (Funde, row 2): an added item leaves the start chips
+    // at once; quick taps must still add what the finger was on.
+    testWidgets('quick taps on start chips add what was aimed at; after a '
+        'rest the chips move up', (tester) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      _Items? list;
+      final added = <String>[];
+      await _pump(
+        tester,
+        layout: layout,
+        focus: focus,
+        // Like the screen: the item is open on the list at once.
+        onAddItem: (item) {
+          added.add(item.name);
+          list!.putForTest(_item(item.name));
+        },
+        chips: _chipOverrides(onList: (l) => list = l),
+      );
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(_labels(tester), ['Milk', 'Bread', 'Eggs', 'Bananas', 'Butter']);
+      final bread = tester.getCenter(_chip('Bread'));
+      final eggs = tester.getCenter(_chip('Eggs'));
+
+      await tester.tapAt(bread);
+      await tester.pump();
+      expect(_labels(tester), isNot(contains('Bread')), reason: 'on the list');
+      await tester.tapAt(eggs);
+      await tester.pump();
+      expect(added, ['Bread', 'Eggs']);
+      expect(_chip('Bread'), findsOneWidget, reason: 'held while tapping');
+      expect(focus.hasFocus, isTrue);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(_chip('Bread'), findsNothing);
+      expect(_chip('Eggs'), findsNothing);
+      expect(_chip('Milk'), findsOneWidget);
+      expect(_chip('Bananas'), findsOneWidget);
+    });
+
+    testWidgets('typing right after a chip tap shows the typed chip at once', (
+      tester,
+    ) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      _Items? list;
+      await _pump(
+        tester,
+        layout: layout,
+        focus: focus,
+        onAddItem: (item) => list!.putForTest(_item(item.name)),
+        chips: _chipOverrides(onList: (l) => list = l),
+      );
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+
+      await tester.tap(_chip('Bread'));
+      await tester.pump();
+      expect(_chip('Bread'), findsOneWidget, reason: 'held');
+
+      await tester.enterText(find.byType(CupertinoTextField), 'T');
+      await tester.pump();
+      expect(_chip('T'), findsOneWidget, reason: 'no wait for the rest');
+      expect(_chip('Bread'), findsNothing);
+      await tester.pumpAndSettle();
     });
 
     testWidgets('a start chip is one item with its name as shown, never '

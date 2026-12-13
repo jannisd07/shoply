@@ -885,7 +885,9 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   /// The open row an add of [name] in [unit] joins, like the server did
   /// before ("Milch" twice is "2 Milch", same unit only), decided here on
   /// the rows the person sees, so the write is a plain update of that row.
-  /// None when the server would still parse the text ("2 Liter Milch").
+  /// Before the list's first load those are only the rows of waiting adds
+  /// ([_waitingAddRows]). None when the server would still parse the text
+  /// ("2 Liter Milch").
   ShoppingItemModel? _mergeTarget(
     String name,
     double quantity,
@@ -898,7 +900,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
         unit == null &&
         _containsDigit.hasMatch(name);
     if (parses) return null;
-    for (final i in state.valueOrNull ?? const <ShoppingItemModel>[]) {
+    for (final i in state.valueOrNull ?? _waitingAddRows()) {
       if (!i.isChecked &&
           i.listId == listId &&
           _key(i.name) == _key(name) &&
@@ -907,6 +909,23 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       }
     }
     return null;
+  }
+
+  /// Before the first load: the rows this device's waiting adds put on the
+  /// list, with their own waiting changes (raised, checked off, deleted), as
+  /// the list will show them. "Milch" tapped twice before the server
+  /// answered is then "2 Milch", not two rows. Rows the person never saw
+  /// (the server's) stay out.
+  List<ShoppingItemModel> _waitingAddRows() {
+    final adds = {
+      for (final w in _queue.pendingFor(listId))
+        if (w.kind == ItemWriteKind.add) w.itemId,
+    };
+    if (adds.isEmpty) return const [];
+    return [
+      for (final i in _withPending(const []))
+        if (adds.contains(i.id)) i,
+    ];
   }
 
   /// Puts [name] on the list, or raises the open row of the same name and

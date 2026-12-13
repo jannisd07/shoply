@@ -573,6 +573,13 @@ Finder _chipText(String label) => find.descendant(
   matching: find.text(label),
 );
 
+/// A toast whose text contains [text] (the capsule is private to
+/// `undo_toast.dart`). Before G4 a single add showed "Zucchini hinzugefügt".
+Finder _toastWith(String text) => find.descendant(
+  of: find.byWidgetPredicate((w) => '${w.runtimeType}' == '_ToastCapsule'),
+  matching: find.textContaining(text),
+);
+
 /// Lets every held add answer.
 Future<void> _answerAll(WidgetTester tester, _FakeItems notifier) async {
   for (final answer in notifier.answers) {
@@ -970,6 +977,11 @@ void main() {
         find.text(_en('list_detail_added_many', {'count': '2'})),
         findsOneWidget,
       );
+      // The finder the single-add tests use to rule a toast out sees it.
+      expect(
+        _toastWith(_en('list_detail_added_many', {'count': '2'})),
+        findsOneWidget,
+      );
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.text(_en('common_undo')));
       await tester.pump();
@@ -1026,10 +1038,7 @@ void main() {
             .hasFocus,
         isTrue,
       );
-      expect(
-        find.text(_en('list_detail_added_one', {'name': 'Zucchini'})),
-        findsNothing,
-      );
+      expect(_toastWith('Zucchini'), findsNothing);
       // The fill fades a second after its scroll.
       await tester.pump(const Duration(seconds: 2));
       await tester.pump(const Duration(milliseconds: 300));
@@ -1434,10 +1443,8 @@ void main() {
       position.jumpTo(position.maxScrollExtent);
       await tester.pump();
       expect(find.text('DONE'), findsOneWidget, reason: 'scrolled to the end');
-      expect(
-        find.text(_en('list_detail_maybe_also').toUpperCase()),
-        findsNothing,
-      );
+      // Its heading (the key went with the section) and its rhythm item.
+      expect(find.text('MAYBE ALSO'), findsNothing);
       expect(find.text('Kaffee'), findsNothing);
     });
 
@@ -1474,10 +1481,7 @@ void main() {
       expect(_highlightOf(setup.notifier.state.value!.last.id), findsOneWidget);
       _expectInView(tester, 'Kaffee');
       // A single add keeps its feedback: no toast.
-      expect(
-        find.text(_en('list_detail_added_one', {'name': 'Kaffee'})),
-        findsNothing,
-      );
+      expect(_toastWith('Kaffee'), findsNothing);
       await _settleTimers(tester);
     });
 

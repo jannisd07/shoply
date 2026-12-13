@@ -74,6 +74,9 @@ class _Server extends Fake implements ItemRepository {
   /// The next update or insert waits for this (a slow answer).
   Future<void>? slow;
 
+  /// Every load waits for this while it is set (a list not loaded yet).
+  Future<void>? slowLoad;
+
   Future<void> _gate(String call, {String? id}) async {
     calls.add(call);
     final wait = slow;
@@ -108,6 +111,8 @@ class _Server extends Fake implements ItemRepository {
   @override
   Future<List<ShoppingItemModel>> getListItems(String listId) async {
     loads++;
+    final wait = slowLoad;
+    if (wait != null) await wait;
     if (offline) throw _noSignal;
     final snapshot = [
       for (final r in rows.values)
@@ -545,6 +550,105 @@ void main() {
         final tofu = named(n, 'Tofu').single;
         expect(tofu.id, startsWith('srv-'));
         expect(server.rows.values.where((r) => r.name == 'Tofu'), hasLength(1));
+      },
+    );
+  });
+
+  // Review G4 (2026-12-13): before the first load there was no row to join,
+  // so "Milch" tapped twice quickly became two rows instead of "2 Milch".
+  group('adds before the list has loaded once', () {
+    test('offline: the same name twice is one row with the amount 2', () async {
+      final load = Completer<void>();
+      server.slowLoad = load.future;
+      online = false;
+      final n = await notifier();
+      expect(n.state.valueOrNull, isNull, reason: 'not loaded yet');
+      final first = await n.addItem(name: 'Tofu', autoParse: false);
+      final shown = <ShoppingItemModel>[];
+      final second = await n.addItem(
+        name: 'tofu ',
+        autoParse: false,
+        onShown: shown.add,
+      );
+      expect(second!.id, first!.id, reason: 'joined the waiting row');
+      expect(second.quantity, 2);
+      expect(shown.single.quantity, 2);
+
+      // The first load began before the adds and is dropped when it ends
+      // (every queued write bumps the generation, older than this change).
+      // The next snapshot (back online, realtime) shows the waiting row
+      // with the joined amount.
+      server.slowLoad = null;
+      load.complete();
+      await n.loadItems();
+      expect(named(n, 'Tofu').single.quantity, 2);
+
+      online = true;
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows.values.where((r) => r.name == 'Tofu'), hasLength(1));
+      expect(server.rows[first.id]!.quantity, 2);
+      expect(named(n, 'Tofu').single.quantity, 2);
+      expect(queue.isEmpty, isTrue);
+    });
+
+    test(
+      'online: a second tap while the first is on its way joins it',
+      () async {
+        final load = Completer<void>();
+        server.slowLoad = load.future;
+        final n = await notifier();
+        final answer = Completer<void>();
+        server.slow = answer.future;
+        final first = n.addItem(name: 'Tofu', autoParse: false);
+        // The first is on its way (slow) when the second tap comes.
+        await pumpEventQueue();
+        final second = n.addItem(name: 'Tofu', autoParse: false);
+        answer.complete();
+        await first;
+        await second;
+
+        server.slowLoad = null;
+        load.complete();
+        await pumpEventQueue();
+        final saved = server.rows.values.where((r) => r.name == 'Tofu');
+        expect(saved, hasLength(1));
+        expect(saved.single.quantity, 2);
+        expect(named(n, 'Tofu').single.quantity, 2);
+        expect(queue.isEmpty, isTrue);
+      },
+    );
+
+    test('a waiting row that is checked off is not joined', () async {
+      final load = Completer<void>();
+      server.slowLoad = load.future;
+      online = false;
+      final n = await notifier();
+      final first = await n.addItem(name: 'Tofu', autoParse: false);
+      await n.toggleItemChecked(first!.id, true);
+      final second = await n.addItem(name: 'Tofu', autoParse: false);
+      expect(second!.id, isNot(first.id));
+      expect(second.quantity, 1);
+    });
+
+    test(
+      'a write during the first load (no offline cache) still shows the list',
+      () async {
+        final load = Completer<void>();
+        server.slowLoad = load.future;
+        online = false;
+        final n = await notifier();
+        expect(n.state, isA<AsyncLoading<List<ShoppingItemModel>>>());
+        final tofu = await n.addItem(name: 'Tofu', autoParse: false);
+
+        server.slowLoad = null;
+        load.complete();
+        // The load is dropped for the write; G10 reloads it after the
+        // realtime debounce (300 ms).
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        await pumpEventQueue();
+        expect(n.state, isA<AsyncData<List<ShoppingItemModel>>>());
+        expect(ids(n), ['m', 'b', 'e', tofu!.id]);
       },
     );
   });

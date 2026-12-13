@@ -100,6 +100,11 @@ und ist nicht im Pfad, kein `PointerCancel`). iOS 26.0 konnte erst nach G1s Spik
 9. **`ItemsNotifier.addItem`** liefert die gespeicherte Zeile (`Future<ShoppingItemModel?>`, neu oder zusammengeführt).
    `offer_actions._savedRow` rät nicht mehr.
 10. **Keine Sheets, keine Slider**, Bewegung über `AvoMotion` (Reduce Motion = Überblendung).
+11. **Chips stehen still, solange getippt wird** (Abnahme, Fund 2; ersetzt den Platz-Index aus Punkt 2): Chips
+   hängen an einer festen Kennung (Name, beim getippten Text eine feste). Nach einem Tipp zeigt der Chip einen Haken
+   und nimmt keinen Tipp mehr an, die Reihe bleibt, wie sie war, und rückt erst nach etwa 0,7 s ohne Tipp nach (sofort,
+   sobald getippt wird). Ein Generationszähler hätte den zweiten schnellen Tipp nur still verworfen; so trifft jeder
+   schnelle Tipp den Artikel, auf den der Finger gezielt hat.
 
 ## 5. Bausteine und Dateien
 
@@ -161,7 +166,6 @@ Abstände mit Zweizeilen-Chip.
 - Offline im Simulator nicht geschaltet (Netz des Rechners); abgedeckt durch `test/state/items_offline_test.dart`.
 - `addFrequentItemNamesProvider` merkt sich ein leeres Ergebnis für die Sitzung, wenn der erste Abruf offline war
   (älter als G4).
-- Übersetzungen `list_detail_added_one` und `list_detail_maybe_also` werden nur noch von Tests benutzt.
 - In „Avo-Test“ auf 27.0 stehen von dieser Runde Testzeilen („T1 …“, „ApfelBirneR“, „Tomato“); löschen ist erlaubt,
   wurde aus Zeitgründen nicht gemacht.
 - Glas (für G2): die Feld-Kapsel zeigt Listentext hinter dem Platzhalter durch; `LiquidGlassGroup` braucht

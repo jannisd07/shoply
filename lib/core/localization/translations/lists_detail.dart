@@ -66,7 +66,6 @@ const Map<String, String> listsDetailEn = {
   'list_detail_start_3': 'Eggs',
   'list_detail_start_4': 'Bananas',
   'list_detail_start_5': 'Butter',
-  'list_detail_added_one': '{name} added',
   // G4: glass suggestion chips above the add field
   'add_suggestions_label': 'Suggestions',
   'add_suggestion_semantic': 'Add {name}',
@@ -74,8 +73,8 @@ const Map<String, String> listsDetailEn = {
   'add_suggestion_postcode': 'Postcode for offers',
   'add_suggestion_open_offer': 'View offer',
   'item_added_announcement': '{name} added',
-  // "Maybe also" (Konzept 11 §1.1 item 9)
-  'list_detail_maybe_also': 'Maybe also',
+  // Decision 11: a tapped chip until the chips move on (VoiceOver)
+  'list_add_chip_added': '{name} added',
   // A-L1: offers in the "More" menu
   'list_detail_menu_offers': 'Offers for this list',
 };
@@ -145,7 +144,6 @@ const Map<String, String> listsDetailDe = {
   'list_detail_start_3': 'Eier',
   'list_detail_start_4': 'Bananen',
   'list_detail_start_5': 'Butter',
-  'list_detail_added_one': '{name} hinzugefügt',
   // G4: Glas-Vorschläge über dem Eingabefeld
   'add_suggestions_label': 'Vorschläge',
   'add_suggestion_semantic': '{name} hinzufügen',
@@ -153,8 +151,8 @@ const Map<String, String> listsDetailDe = {
   'add_suggestion_postcode': 'PLZ für Angebote',
   'add_suggestion_open_offer': 'Angebot ansehen',
   'item_added_announcement': '{name} hinzugefügt',
-  // "Vielleicht auch" (Konzept 11 §1.1 Punkt 9)
-  'list_detail_maybe_also': 'Vielleicht auch',
+  // Entscheidung 11: ein getippter Chip, bis die Chips nachrücken (VoiceOver)
+  'list_add_chip_added': '{name} hinzugefügt',
   // A-L1: Angebote im Menü "Mehr"
   'list_detail_menu_offers': 'Angebote dieser Liste',
 };

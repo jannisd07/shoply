@@ -103,10 +103,6 @@ const Map<String, String> offersEn = {
   'offer_detail_swapped_a11y': 'Offer changed: {product}',
   'offer_price_tag_a11y': '{price}, offer price',
   // S6 Angebote beim Tippen.
-  'offer_suggest_row_sub': '{store} · {pack} · until {weekday}',
-  'offer_suggest_row_a11y':
-      '{product}, {store}, {pack}, until {date}, on offer, {price} as stated by the retailer',
-  'offer_suggest_row_hint_a11y': 'Adds {item}',
   'offer_suggest_added_a11y': '{item} added, on offer',
   // S7 Ersparnis-Zeile.
   'offer_summary_hide_week': 'Hide this week',
@@ -375,10 +371,6 @@ const Map<String, String> offersDe = {
   'offer_detail_swapped_a11y': 'Angebot gewechselt: {product}',
   'offer_price_tag_a11y': '{price}, Angebotspreis',
   // S6 Angebote beim Tippen.
-  'offer_suggest_row_sub': '{store} · {pack} · bis {weekday}',
-  'offer_suggest_row_a11y':
-      '{product}, {store}, {pack}, bis {date}, im Angebot {price} laut Händler',
-  'offer_suggest_row_hint_a11y': 'Fügt {item} hinzu',
   'offer_suggest_added_a11y': '{item} hinzugefügt, im Angebot',
   // S7 Ersparnis-Zeile.
   'offer_summary_hide_week': 'Diese Woche ausblenden',

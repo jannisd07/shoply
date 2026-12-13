@@ -104,6 +104,40 @@ List<Object?> _haptics(List<MethodCall> calls) => [
     if (c.method == 'HapticFeedback.vibrate') c.arguments,
 ];
 
+/// Text arriving from the keyboard connection, cursor at the end.
+void _fromPlatform(WidgetTester tester, String text) =>
+    tester.testTextInput.updateEditingValue(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      ),
+    );
+
+/// The accessory as the list uses it: Return hands the text over and the
+/// caller clears the field in the same call (unless [clear] is false).
+/// Focused, with the keyboard connected.
+Future<(TextEditingController, List<String>)> _pumpSubmitting(
+  WidgetTester tester, {
+  bool clear = true,
+}) async {
+  final controller = TextEditingController();
+  addTearDown(controller.dispose);
+  final submitted = <String>[];
+  await _pump(
+    tester,
+    AddItemAccessory(
+      placeholder: _placeholder,
+      controller: controller,
+      onSubmitted: (text) {
+        submitted.add(text);
+        if (clear) controller.clear();
+      },
+    ),
+  );
+  await tester.showKeyboard(_field);
+  return (controller, submitted);
+}
+
 void _expectFieldNotClipped(WidgetTester tester, String label) {
   final box = tester.renderObject<RenderBox>(_field);
   final needed = box.getMinIntrinsicHeight(box.size.width);
@@ -253,6 +287,259 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
       expect(submitted, isEmpty);
+    });
+
+    group('hardware Return', () {
+      testWidgets(
+        'the key is left to the platform; its "done" action submits',
+        (tester) async {
+          final (_, submitted) = await _pumpSubmitting(tester);
+          // Multi-line (up to three lines), yet Return is "done": UIKit turns
+          // it into the action instead of a line break.
+          final config = tester.testTextInput.setClientArgs!;
+          expect(config['inputAction'], 'TextInputAction.done');
+          expect(
+            (config['inputType'] as Map<String, dynamic>)['name'],
+            'TextInputType.multiline',
+          );
+
+          _fromPlatform(tester, 'Apfe');
+          await tester.pump();
+          // Return pressed before UIKit delivered the "l": read here, the key
+          // would add "Apfe".
+          expect(
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter),
+            isFalse,
+            reason: 'not consumed in the framework',
+          );
+          expect(submitted, isEmpty);
+          // UIKit: the last letter, then Return as the field's action.
+          _fromPlatform(tester, 'Apfel');
+          await tester.testTextInput.receiveAction(TextInputAction.done);
+          await tester.pump();
+          expect(submitted, ['Apfel']);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      );
+
+      testWidgets('a late update with the sent text and the next letter keeps '
+          'only the next letter', (tester) async {
+        final (controller, submitted) = await _pumpSubmitting(tester);
+        _fromPlatform(tester, 'Apfel');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        expect(submitted, ['Apfel']);
+        expect(controller.text, isEmpty, reason: 'the caller cleared');
+
+        // UIKit had not seen the clear yet and went on from "Apfel".
+        _fromPlatform(tester, 'ApfelB');
+        await tester.pump();
+        expect(
+          controller.value,
+          const TextEditingValue(
+            text: 'B',
+            selection: TextSelection.collapsed(offset: 1),
+          ),
+        );
+        expect(tester.testTextInput.editingState!['text'], 'B');
+        expect(submitted, ['Apfel']);
+
+        // Typing on is taken as it comes.
+        _fromPlatform(tester, 'Birne');
+        await tester.pump();
+        expect(controller.text, 'Birne');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        expect(submitted, ['Apfel', 'Birne']);
+      });
+
+      testWidgets('the same text put back after a failed add stays', (
+        tester,
+      ) async {
+        final (controller, submitted) = await _pumpSubmitting(tester);
+        _fromPlatform(tester, 'Apfel');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        expect(submitted, ['Apfel']);
+        // Like the list's `_addFailed`: the typed text comes back.
+        controller.value = const TextEditingValue(
+          text: 'Apfel',
+          selection: TextSelection.collapsed(offset: 5),
+        );
+        await tester.pump();
+        expect(controller.text, 'Apfel');
+        // The watch ended with that: a letter typed on stays with it.
+        _fromPlatform(tester, 'Apfels');
+        await tester.pump();
+        expect(controller.text, 'Apfels');
+      });
+
+      testWidgets('a caller that keeps the text gets every update', (
+        tester,
+      ) async {
+        final (controller, submitted) = await _pumpSubmitting(
+          tester,
+          clear: false,
+        );
+        _fromPlatform(tester, 'Apfel');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        expect(submitted, ['Apfel']);
+        _fromPlatform(tester, 'ApfelB');
+        await tester.pump();
+        expect(controller.text, 'ApfelB');
+      });
+
+      testWidgets('selection and composing move with the cut', (tester) async {
+        final (controller, _) = await _pumpSubmitting(tester);
+        _fromPlatform(tester, 'Apfel');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'ApfelBe',
+            selection: TextSelection.collapsed(offset: 7),
+            composing: TextRange(start: 5, end: 7),
+          ),
+        );
+        await tester.pump();
+        expect(
+          controller.value,
+          const TextEditingValue(
+            text: 'Be',
+            selection: TextSelection.collapsed(offset: 2),
+            composing: TextRange(start: 0, end: 2),
+          ),
+        );
+      });
+
+      testWidgets('a longer edit that starts with the sent text stays '
+          '("Milchreis" pasted or dictated after "Milch")', (tester) async {
+        final (controller, submitted) = await _pumpSubmitting(tester);
+        _fromPlatform(tester, 'Milch');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        expect(submitted, ['Milch']);
+        _fromPlatform(tester, 'Milchreis');
+        await tester.pump();
+        expect(controller.text, 'Milchreis');
+      });
+
+      testWidgets('after the short window the field takes the update as it '
+          'is', (tester) async {
+        final (controller, _) = await _pumpSubmitting(tester);
+        _fromPlatform(tester, 'Apfel');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump(const Duration(milliseconds: 1100));
+        _fromPlatform(tester, 'ApfelB');
+        await tester.pump();
+        expect(controller.text, 'ApfelB');
+      });
+
+      /// Feeds [updates] from the keyboard, then its Return.
+      Future<void> burst(WidgetTester tester, List<String> updates) async {
+        for (final u in updates) {
+          _fromPlatform(tester, u);
+        }
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+      }
+
+      testWidgets('a keyboard several letters behind: every update with the '
+          'old text is cut until it catches up', (tester) async {
+        // As logged in the simulator: UIKit applies the clear only after the
+        // keys it already had, so it goes on from "Kiwi", then "KiwiPlum".
+        final (controller, submitted) = await _pumpSubmitting(tester);
+        await burst(tester, ['Kiwi']);
+        _fromPlatform(tester, 'KiwiP');
+        expect(controller.text, 'P');
+        await burst(tester, ['KiwiPl', 'KiwiPlu', 'KiwiPlum']);
+        await burst(tester, ['KiwiPlumF', 'KiwiPlumFi', 'KiwiPlumFig']);
+        await tester.pump();
+        expect(submitted, ['Kiwi', 'Plum', 'Fig']);
+        expect(controller.text, isEmpty);
+      });
+
+      testWidgets('once the keyboard caught up, typing passes untouched', (
+        tester,
+      ) async {
+        final (controller, _) = await _pumpSubmitting(tester);
+        await burst(tester, ['Kiwi']);
+        _fromPlatform(tester, 'KiwiP');
+        expect(controller.text, 'P');
+        // UIKit took the "P": it goes on from there.
+        _fromPlatform(tester, 'Pl');
+        expect(controller.text, 'Pl');
+        // The watch is over: even the old text is taken now (a paste).
+        _fromPlatform(tester, 'KiwiPl');
+        await tester.pump();
+        expect(controller.text, 'KiwiPl');
+      });
+
+      testWidgets('the next item may start like the last one ("Ei", then '
+          '"Eier")', (tester) async {
+        final (controller, submitted) = await _pumpSubmitting(tester);
+        await burst(tester, ['Ei']);
+        _fromPlatform(tester, 'EiE');
+        _fromPlatform(tester, 'EiEi');
+        expect(controller.text, 'Ei');
+        // Caught up: UIKit goes on from "Ei", not from "EiEi".
+        await burst(tester, ['Eie', 'Eier']);
+        expect(submitted, ['Ei', 'Eier']);
+      });
+
+      testWidgets('autocorrect on the old text ("LimePear" → "Lime pear") '
+          'still leaves only the new word', (tester) async {
+        final (controller, submitted) = await _pumpSubmitting(tester);
+        await burst(tester, ['Lime']);
+        _fromPlatform(tester, 'LimeP');
+        _fromPlatform(tester, 'LimePe');
+        expect(controller.text, 'Pe');
+        await burst(tester, ['Lime pear']);
+        expect(submitted, ['Lime', 'pear']);
+      });
+
+      testWidgets('text set in code during the watch ends it', (tester) async {
+        final (controller, _) = await _pumpSubmitting(tester);
+        await burst(tester, ['Kiwi']);
+        _fromPlatform(tester, 'KiwiP');
+        expect(controller.text, 'P');
+        // A chip or the screen puts its own text in.
+        controller.value = const TextEditingValue(
+          text: 'Pfirsich',
+          selection: TextSelection.collapsed(offset: 8),
+        );
+        await tester.pump();
+        _fromPlatform(tester, 'KiwiPl');
+        await tester.pump();
+        expect(controller.text, 'KiwiPl');
+      });
+
+      testWidgets('losing the focus ends the watch', (tester) async {
+        final (controller, _) = await _pumpSubmitting(tester);
+        _fromPlatform(tester, 'Apfel');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        FocusManager.instance.primaryFocus!.unfocus();
+        await tester.pump();
+        await tester.showKeyboard(_field);
+        _fromPlatform(tester, 'ApfelB');
+        await tester.pump();
+        expect(controller.text, 'ApfelB');
+      });
+
+      testWidgets(
+        'outside iOS the key submits here (Android would put a line break '
+        'into the multi-line field)',
+        (tester) async {
+          final (controller, submitted) = await _pumpSubmitting(tester);
+          _fromPlatform(tester, 'Apfel');
+          await tester.pump();
+          expect(await tester.sendKeyEvent(LogicalKeyboardKey.enter), isTrue);
+          expect(submitted, ['Apfel']);
+          expect(controller.text, isEmpty);
+          _fromPlatform(tester, 'Birne');
+          await tester.pump();
+          expect(
+            await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter),
+            isTrue,
+          );
+          expect(submitted, ['Apfel', 'Birne']);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.android),
+      );
     });
 
     testWidgets('plus is decorative when empty, "Add" button with text', (
@@ -750,6 +1037,79 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pump();
       expect(sent, ['Plan für Freitag']);
+    });
+
+    testWidgets(
+      'hardware Return goes through the platform as "send"; a late update '
+      'after sending keeps only the new letters',
+      (tester) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        final sent = <String>[];
+        await _pump(
+          tester,
+          composer(
+            controller: controller,
+            onSubmitted: (text) {
+              sent.add(text);
+              controller.clear();
+            },
+          ),
+        );
+        await tester.showKeyboard(_field);
+        expect(
+          tester.testTextInput.setClientArgs!['inputAction'],
+          'TextInputAction.send',
+        );
+        _fromPlatform(tester, 'Was koche ich');
+        await tester.pump();
+        expect(await tester.sendKeyEvent(LogicalKeyboardKey.enter), isFalse);
+        expect(sent, isEmpty);
+        tester.testTextInput.log.clear();
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pump();
+        expect(sent, ['Was koche ich']);
+        expect(
+          tester.testTextInput.log.map((c) => c.method),
+          isNot(contains('TextInput.clearClient')),
+          reason: 'the keyboard stays connected, no key typed next is lost',
+        );
+        _fromPlatform(tester, 'Was koche ichH');
+        await tester.pump();
+        expect(controller.text, 'H');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+
+    testWidgets('text set in code after sending stays ("Bearbeiten" on an '
+        'older question)', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      final sent = <String>[];
+      await _pump(
+        tester,
+        composer(
+          controller: controller,
+          onSubmitted: (text) {
+            sent.add(text);
+            controller.clear();
+          },
+        ),
+      );
+      await tester.showKeyboard(_field);
+      _fromPlatform(tester, 'Pasta');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      expect(sent, ['Pasta']);
+      // Like the Avo tab's `_edit`: the older question goes into the field.
+      controller.value = const TextEditingValue(
+        text: 'Pasta mit Pesto?',
+        selection: TextSelection.collapsed(offset: 16),
+      );
+      await tester.pump();
+      expect(controller.text, 'Pasta mit Pesto?');
+      _fromPlatform(tester, 'Pasta mit Pesto?!');
+      await tester.pump();
+      expect(controller.text, 'Pasta mit Pesto?!');
     });
 
     testWidgets('without onVoice the empty button is dimmed', (tester) async {

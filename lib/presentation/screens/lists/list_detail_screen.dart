@@ -46,6 +46,7 @@ import 'package:shoply/presentation/widgets/design/glass_toolbar.dart';
 import 'package:shoply/presentation/widgets/design/row_highlight.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
+import 'package:shoply/presentation/widgets/design/suggestion_chips.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 import 'package:shoply/presentation/widgets/design/pro_hint_counter.dart';
@@ -1398,8 +1399,8 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
 /// it, plus the suggestion chip row while chips show above it ([firstChip]
 /// is the first one's label, null without chips) and the price [badge]
 /// reaching above that row: the undo toast rests 8 pt above it, a revealed
-/// row stops above it. Computed like the field's own layout, never
-/// measured.
+/// row stops above it. Computed like the field's and the chips' own layout
+/// (`SuggestionChipRow.restingHeight`), never measured.
 double _composerTopOf(
   BuildContext context, {
   required double width,
@@ -1418,70 +1419,16 @@ double _composerTopOf(
     (firstChip == null
         ? 0
         : _chipGap +
-              _chipRowHeight(context, firstChip, width) +
-              (badge ? _badgeReach(context) : 0));
+              SuggestionChipRow.restingHeight(
+                context,
+                width: width,
+                firstLabel: firstChip,
+                badge: badge,
+              ));
 
 /// Gap between the add field and the chip row above it (`AddItemAccessory`
 /// `above`: 8 pt).
 const double _chipGap = AvoSpacing.s;
-
-/// Label inset above and below in a suggestion chip (`SuggestionChipRow`:
-/// 8 pt, the 44 pt minimum wins at the default size).
-const double _chipTextInset = AvoSpacing.s;
-
-/// A chip's width besides its label, generously: insets 12 + 16, the plus
-/// (up to 19 pt at large sizes) and its 6 pt gap stay under 60 pt.
-const double _chipChrome = AvoSizes.hitTarget + 2 * AvoSpacing.s;
-
-/// The price badge on the typed chip, as `SuggestionChipRow` draws it: a
-/// caption2 pill, 3 pt above and below its line, following Dynamic Type up
-/// to AX2, centred on the chip's top edge.
-const double _badgeTextInset = 3; // D2 offer pill
-const double _badgeMaxScale = 33 / 17; // D2 AX2 cap (Konzept 00 §6.4)
-
-/// How far the price badge reaches above the chip row: half its height.
-double _badgeReach(BuildContext context) {
-  final factor = MediaQuery.textScalerOf(context).scale(17) / 17;
-  final line = AvoTypography.forFactor(
-    math.min(factor, _badgeMaxScale),
-  ).lineHeightOf(AvoTextStyle.caption2);
-  return (line + 2 * _badgeTextInset) / 2;
-}
-
-/// Height of the suggestion chip row in a [width] wide accessory, computed
-/// like `SuggestionChipRow` lays out a chip: at least 44 pt, else the body
-/// line plus 8 pt above and below. A first chip ([first]) wider than the
-/// row stands alone and wraps to two lines; at accessibility sizes two
-/// lines are counted anyway (the conservative value), so nothing rests on
-/// a chip.
-double _chipRowHeight(BuildContext context, String first, double width) {
-  final wraps =
-      context.isAccessibilityText || _chipWraps(context, first, width);
-  final chip =
-      (wraps ? 2 : 1) * context.typography.lineHeightOf(AvoTextStyle.body) +
-      2 * _chipTextInset;
-  return math.max(AvoSizes.hitTarget, chip);
-}
-
-/// Whether a chip with [label] is wider than a [width] wide chip row on one
-/// line, measured like its Text (Bold Text, text size).
-bool _chipWraps(BuildContext context, String label, double width) {
-  final style = context.text(AvoTextStyle.body);
-  final painter = TextPainter(
-    text: TextSpan(
-      text: label,
-      style: MediaQuery.boldTextOf(context)
-          ? style.merge(const TextStyle(fontWeight: FontWeight.bold))
-          : style,
-    ),
-    textDirection: Directionality.of(context),
-    textScaler: MediaQuery.textScalerOf(context),
-    maxLines: 1,
-  )..layout();
-  final labelWidth = painter.width;
-  painter.dispose();
-  return labelWidth + _chipChrome > width;
-}
 
 /// Room at the end of the list so the last rows clear the add field and the
 /// tab bar, or the add field on the keyboard, and the suggestion chips above
@@ -1514,10 +1461,9 @@ class _BottomInset extends StatelessWidget {
             : 0.0;
         final chips = focus.hasFocus
             ? _chipGap +
-                  math.max(
-                    AvoSizes.hitTarget,
-                    typography.lineHeightOf(AvoTextStyle.body) +
-                        2 * _chipTextInset,
+                  SuggestionChipRow.restingHeight(
+                    context,
+                    width: double.infinity,
                   )
             : 0.0;
         final resting =
