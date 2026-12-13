@@ -66,6 +66,9 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
 - Kein festes Englisch mehr als Listentitel; Pushes der Kostenteilung, „Mitglied beigetreten“ und „Neue Bewertung“
   (die letzten beiden aus G8) in der App-Sprache der Absenderin; alte `AppLocalizations`-Getter entfernt;
   Übersetzungstest prüft beide Sprachen, Platzhalter und feste Wörter in Screens.
+- Fixrunde nach der Abnahme: Das Mikrofon der Avo-Karte auf Home (und `shoply://avo/voice`) öffnet den Avo-Chat statt
+  der Fehlerseite (Sprachmodus fehlt noch). Artikel-Pushes an Listenmitglieder („hat … abgehakt“) und der
+  Listenname des Home-Widgets in der App-Sprache. Übersetzungstest auch für `lib/data` und `?? 'Wort'`-Ersatztexte.
 
 ## 2026-12-13: Echte iOS-26-Tab-Bar (Nacht-Paket G1)
 
