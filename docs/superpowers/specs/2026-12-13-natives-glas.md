@@ -115,3 +115,24 @@ Flutter-Inhalt, 3 = nachgebaut (nur Flutter), 4 = Glas falsch (auf Inhalt, auf G
 ## Entscheidungen der Nacht
 
 (Schreibt die G2-Sitzung.)
+
+## Funde aus dem Gesamttest G11 (13.12. 04:20, eingeplant von Dirigent A)
+
+Belege unter `docs/finish/g11/` (Simulator 26.0, große Schrift, dunkel). Für G2, wenn es läuft:
+
+- **`widgets/design/avo_menu.dart`:** Pull-down-Menüs sind im Dunkelmodus hellgraues Glas mit weißer Schrift; über
+  grünen Knöpfen wird das Glas grünlich, weiße Einträge und rotes „Löschen“ haben dann zu wenig Kontrast (Bild `05`,
+  auch Listen-„…“ und „Liste beitreten“). Richtung: dunkles Material im Dunkelmodus wie `UIMenu` (oder gleich `UIMenu`,
+  siehe Klasse 1), Kontrast ≥ 4,5:1 auch mit Tönung aus dem Inhalt.
+- **Rezept-Detail, Toolbar auf dem Foto:** weiße Symbole auf hellem Glas über hellem Foto kaum sichtbar (Bild `06`).
+  Richtung: System-Glasknopf (`UIButton.Configuration.glass()`), der seine Symbolfarbe selbst wählt, oder eine
+  Abdunkel-Kante oben.
+- **Eingabekapsel bei AX im Dunkelmodus:** hellgraue Kapsel, grauer Platzhalter, Listentext scheint durch (Bild `08`);
+  bestätigt Punkt 5 oben.
+- **`screens/lists/widgets/shopping_mode_bars.dart:85–135`:** „Bildschirm bleibt an“ sieht als Glas-Kapsel in der
+  Toolbar wie ein Knopf aus, Tippen tut nichts (Bild `02`). Richtung: schlichter Statustext ohne Glas (G2) oder ein
+  kurzer Hinweis beim Tippen (G6).
+
+Für G6: Einkaufsmodus nach „Einkauf speichern“ schließt sich erst nach dem Erfolgs-Moment; ein Zurück-Tipp in dem
+Moment landet zwei Ebenen höher (Einkaufsmodus vorher schließen). Chip „Anderer Markt …“ bei großer Schrift
+abgeschnitten (Bild `03`).
