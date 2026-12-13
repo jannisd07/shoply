@@ -59,13 +59,26 @@ Ruckeln beim Tab-Wechsel, verlorener Tab-Zustand, eine Tab-Bar, die über Vollbi
    das bisherige Verhalten, auf das Zubehör, Hinweise und Liste bauen (Eingabe sitzt direkt auf der Tastatur), und die
    Platform View wird nicht neu gebaut.
 9. **Tipp auf den aktiven Tab:** erst zur Wurzel des Tabs (wie bisher), an der Wurzel nach oben scrollen (UIKit). Ohne
-   Eingriff in die Screens: die Shell nimmt den `PrimaryScrollController` der obersten Route, sonst die erste senkrechte
-   Scroll-Ansicht. Ist schon oben, geht der Tipp zur Startadresse des Tabs.
+   Eingriff in die Screens: die Shell nimmt den `PrimaryScrollController` der obersten Route und jede äußerste
+   senkrechte Scroll-Ansicht darin und bringt sie an den Anfang (bei Reduce Motion ohne Animation; umgedrehte Listen
+   wie der Avo-Chat landen damit bei der neuesten Nachricht). Ist nichts gescrollt, geht der Tipp zur Startadresse des
+   Tabs.
 10. **Keine Haptik beim Tab-Wechsel** (Konzept 00 §11, Apple macht es auch nicht).
 11. **Vollbild-Routen bleiben, wie sie sind:** alles auf dem Root-Navigator (Einkaufsmodus, Editoren, Paywall, Rezept
     hinzufügen …) deckt die Bar ab, beim Zurück-Wischen gleitet sie mit der Shell zurück (wie
     `hidesBottomBarWhenPushed`). Seiten im Tab (Listen-Detail mit Zubehör über der Bar, Kalorien, Angebote, Verlauf)
     behalten die Bar wie heute; welche Seite Vollbild ist, entscheidet das D2-Konzept, nicht G1.
+12. **Avo-Modul im Test-Konto nicht eingeschaltet.** Im angemeldeten Simulator ist das Modul aus, die Bar zeigt vier
+    Tabs. Einschalten würde eine Einstellung des Owners in `user_preferences` auf dem Server ändern; Regel 8 erlaubt nur
+    die Liste „Avo-Test“. Die fünf Tabs (Titel, Symbole, Reihenfolge, Indizes mit und ohne Avo) prüfen die Tests in
+    `main_scaffold_test.dart`; das Tab-Layout macht UIKit, es teilt die Breite selbst auf.
+13. **Kein heller Screenshot aus dem Owner-Konto.** Das Thema ist eine Konto-Einstellung (mit Supabase synchronisiert) und
+    steht auf Dunkel; umstellen ist aus demselben Grund wie in Punkt 12 nicht erlaubt. Der helle Weg ist derselbe Code
+    mit `style: 'light'` (UIKit `overrideUserInterfaceStyle`), die Parameter prüfen die Tests in
+    `native_tab_bar_test.dart`. Hell im Simulator ist für den Owner offen (Profil → Darstellung → Hell, zurückstellen).
+14. **Screenshots im Repo nur als Leisten-Streifen.** Das Repo ist öffentlich; die Inhalte unter der Leiste (Listennamen,
+    Namen geteilter Personen, Profil) gehören nicht hinein. Im Repo liegt je Bild nur der Streifen mit der Kapsel, alles
+    außerhalb der Kapsel ist weichgezeichnet. Die größeren Ausschnitte liegen nur lokal im Notizordner der Nachtschicht.
 
 ## Spike (Ergebnis für G2)
 
@@ -86,7 +99,7 @@ gleich wie vorher: die alte `AppTabBar` hatte schon eine Platform View (`shoply/
 die neue Bar ersetzt sie, die Zahl der Platform Views im Bild bleibt 1. Seit Flutter 3.44 gibt es kein Thread-Merging
 mehr; jede Platform View im Bild kostet etwas Zusammensetzen pro Frame, eine zusätzliche Überlagerungs-Ebene nur dann,
 wenn Flutter über ihr Rechteck malt (Dialog, Toast über der Bar). Für G2: **wenige, große** Platform Views (eine pro
-Leiste), keine pro Listenzeile. Messung auf Gerät mit `flutter run --profile` steht aus (Owner, siehe OPEN-ISSUES).
+Leiste), keine pro Listenzeile. Messung auf Gerät mit `flutter run --profile` steht aus (Owner, siehe OPEN-ISSUES §3).
 
 **Was über den Kanal geht (und was G2 übernehmen kann):**
 - `style` → `overrideUserInterfaceStyle` (`light`/`dark` aus dem App-Thema; die Engine setzt das nie selbst).
@@ -118,14 +131,51 @@ Platform View `shoply/tab_bar` (Fabrik in `AppDelegate.swift`, Gesten-Politik �
 | Richtung | Methode | Inhalt |
 |---|---|---|
 | Dart → nativ | `creationParams`, `update` | `items` (Liste aus `title`, `symbol`, `selectedSymbol`, `accessibilityId`), `selectedIndex`, `tint` (ARGB), `style` (`light`/`dark`). Nur Änderungen werden geschickt. |
-| Dart → nativ | `select` | Index, setzt die Auswahl ohne Tipp |
 | Dart → nativ | `metrics` | gibt die Maße unten zurück |
 | nativ → Dart | `didSelect` | Index, auch für den schon gewählten Tab |
-| nativ → Dart | `metrics` | `height` (ganze View inkl. 14 pt Luft), `width`, `barHeight`, `platterLeft/Top/Right/Bottom` (ruhende Kapsel), `safeBottom` – nur wenn sich Breite, Höhe, Safe Area oder Textgröße ändern |
+| nativ → Dart | `metrics` | `height` (ganze View inkl. 14 pt Luft), `width`, `barHeight`, `platterLeft/Top/Right/Bottom` (ruhende Kapsel, in der View bei gemeldeter Höhe, auch solange Flutter noch die geschätzte Höhe gibt), `safeBottom` – nur wenn sich Breite, Höhe, Safe Area oder Textgröße ändern |
 
 Dart: `NativeTabBar` (`lib/presentation/widgets/design/native_tab_bar.dart`) gibt der View die gemeldete Höhe und
 lässt Treffer außerhalb der Kapsel an Flutter durch. `MainScaffold` legt die Maße als `TabBarGeometry` über die Tabs.
 
 ## Prüfung
 
-_(wird gefüllt)_
+**Automatisch (Regel 7):** `dart analyze` 0 Fehler, 0 Warnungen (1 Info, alt: `list_activity.dart`);
+`tool/design_check.sh` ohne Funde; betroffene Tests (main_scaffold, shell_insets, native_tab_bar, undo_toast,
+add_item_accessory, app_tab_bar) 416 grün; `test/layout` 3470 grün; `native_tab_bar_test.dart` mit `layoutMatrix`
+41 grün; volle Suite (`flutter test -j 2`): 14 327 grün, 2 rot, beide auch ohne G1 rot (alter Stand, gegengeprüft mit `lib` von `8ddca1a`): `item_write_queue_test.dart` „writes older than seven days …“ und `onboarding_flow_test.dart` „mit Angeboten: die Region kommt …“; `flutter build ios --simulator --debug` grün (nach den Review-Fixes, Xcode 41 s).
+
+**Simulator** (iPhone 17 Pro, iOS 26.0, finaler Build, Konto-Thema Dunkel, Avo-Modul aus → vier Tabs):
+
+| Prüfung | Ergebnis |
+|---|---|
+| Echte Glas-Bar, SF Symbols, gefüllt bei Auswahl, Auswahl in App-Grün | ok (`dunkel-*.png`) |
+| Inhalt läuft unter dem Glas, letzter Inhalt endet über der Kapsel | ok |
+| Tipp knapp über der Kapsel (im Linsen-Freiraum) erreicht die Zeile darunter | ok |
+| Ziehen über die Tabs (Listen → Profil), Linse folgt, Auswahl beim Loslassen | ok |
+| Aktiven Tab erneut tippen: gescrollte Liste geht nach oben | ok |
+| Zurück-Wischen im Tab (Listen-Detail → Listen) | ok (Start 10 pt vom Rand; ab 4 pt greift die System-Geste) |
+| Vollbild-Route (Einkaufsmodus) deckt die Bar, Zurück-Wischen bringt sie zurück | ok |
+| Tastatur oben (Suche in Listen): Bar weg; Abbrechen: Bar wieder da, ohne Neuaufbau | ok |
+| Erhöhter Kontrast: heller Rand, hellere Tönung (UIKit) | ok (`kontrast-2-listen.png`) |
+| Textgröße AX5: Flutter-Inhalt wächst, Bar bleibt Systemgröße, Abstände stimmen | ok (`ax5-*.png`) |
+| Großtext-Viewer (lange auf Tab drücken bei AX5) | im Simulator nicht ausgelöst, die Linse hebt sich; auf Gerät prüfen |
+| VoiceOver „Listen, Tab, 2 von 5“ | nicht im Simulator geprüft (kein VoiceOver dort); Bedienelemente sind echte `UITabBarItem`s |
+| Reduce Transparency | nicht im Simulator schaltbar (`simctl ui` kennt es nicht); macht UIKit selbst |
+| Hell | nicht geprüft, siehe Entscheidung 13 |
+
+**Review** (Agent, Diff `8ddca1a..9f93797`, „With fixes“): behoben sind die Kapsel-Maße im falschen Rahmen (nativ
+maß im aktuellen Container, meldete aber die Soll-Höhe; beim ersten Layout lag die Kapsel 1 pt daneben, bei sehr
+anderer Schätzung wäre die Meldung verworfen worden), der fehlende `deinit` (Kanal-Handler) und der nie benutzte
+Kanal-Aufruf `select`. Bewusst offen, für G2/G6: `ShellInsets.tabBarSide` (21 pt) nutzt noch niemand, Zubehör (16 pt)
+und Import-Kapsel (12 pt) richten sich nicht an der Kapsel aus; das Einblenden der Shell nach der Anmeldung
+(`app_router.dart`, Deckkraft 400 ms) macht Glas währenddessen wohl flach; `scrollTabToTop` besucht auch versteckte
+Scroll-Ansichten in einem Screen; mit VoiceOver landet das Abtasten im Freiraum über der Kapsel auf der Bar statt auf
+dem Inhalt darunter.
+
+Nach der Runde zurückgestellt: Textgröße `large`, Kontrast aus, Thema unverändert. Gelesen wurden nur Listen,
+nichts geändert.
+
+**Bilder** in `2026-12-13-native-tab-bar/`: `dunkel-1-home`, `dunkel-2-listen`, `dunkel-2b-listendetail`,
+`dunkel-4-rezepte`, `dunkel-5-profil`, `ax5-1-home`, `ax5-2-listen`, `ax5-4-rezepte`, `ax5-5-profil`,
+`kontrast-2-listen` (Nummer = Tab-Position mit Avo; Avo selbst fehlt, siehe Entscheidung 12).

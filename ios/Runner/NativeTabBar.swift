@@ -20,12 +20,12 @@ import UIKit
 /// - creation params and `update`: `items` (list of maps with `title`,
 ///   `symbol`, `selectedSymbol`, `accessibilityId`), `selectedIndex`, `tint`
 ///   (ARGB int), `style` (`light`/`dark`).
-/// - `select` (int): move the selection without a tap (deep link, back).
 /// - `metrics` (call): returns the last metrics map, `{}` until measured.
 /// - native → Dart `didSelect` (int): the person tapped a tab, also the one
 ///   that is already selected (Dart then goes to that tab's root).
-/// - native → Dart `metrics` (map, all values doubles, in the view's own
-///   coordinates):
+/// - native → Dart `metrics` (map, all values doubles, in the coordinates
+///   of the view at the reported `height`, so they hold even while Flutter
+///   still gives the view its estimated height):
 ///   - `height`: the total height Flutter should give the view
 ///     (`barHeight` + `lensHeadroom`),
 ///   - `width`: the view's width,
@@ -155,6 +155,10 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
         }
     }
 
+    deinit {
+        channel.setMethodCallHandler(nil)
+    }
+
     func view() -> UIView { container }
 
     // MARK: - Dart → native
@@ -163,12 +167,6 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
         switch call.method {
         case "update":
             apply(call.arguments as? [String: Any] ?? [:], animated: true)
-            result(nil)
-        case "select":
-            if let index = call.arguments as? Int {
-                selectedIndex = index
-                select(index)
-            }
             result(nil)
         case "metrics":
             result(lastMetrics)
@@ -329,7 +327,14 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
         platterRetries = 0
         metricsInputs = inputs
 
-        let platter = bar.convert(resting, to: container)
+        // In the view at its reported height (bar at the bottom, headroom
+        // above), not in the container: on the first pass the container still
+        // has the height Dart estimated, and Dart reads the capsule against
+        // `height`.
+        let platter = resting.offsetBy(
+            dx: bar.frame.minX - bar.bounds.minX,
+            dy: Self.lensHeadroom - bar.bounds.minY
+        )
         let metrics: [String: Double] = [
             "height": Double(fit.height + Self.lensHeadroom),
             "width": Double(container.bounds.width),

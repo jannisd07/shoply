@@ -46,7 +46,7 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   `widgets/design/native_tab_bar.dart`). UIKit zeichnet Glas-Kapsel, Auswahl-Linse (folgt auch dem Finger beim Ziehen),
   SF Symbols, Large Content Viewer, VoiceOver, Dark Mode, Kontrast und reduzierte Transparenz. Flutter gibt Tabs,
   Auswahl, Tönung (`context.colors.tint`) und Hell/Dunkel aus dem App-Thema vor. Kanal pro View `shoply/tab_bar/<id>`:
-  `update`, `select`, `metrics` hin, `didSelect`, `metrics` zurück. Die View liegt randlos ganz unten, mit 14 pt Luft
+  `update`, `metrics` hin, `didSelect`, `metrics` zurück. Die View liegt randlos ganz unten, mit 14 pt Luft
   über der Kapsel für die angehobene Linse; Treffer außerhalb der Kapsel gehen an Flutter. Android und iOS < 26 zeigen
   weiter die D2-Kapsel `AppTabBar` (Weiche `MainScaffold.useSystemTabBar`).
 - Erneuter Tipp auf den aktiven Tab: auf einer Unterseite zurück zur Wurzel, an der Wurzel nach oben scrollen

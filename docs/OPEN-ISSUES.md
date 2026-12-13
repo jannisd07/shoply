@@ -120,6 +120,10 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   neu im Xcode-Projekt) ist nur gegen das iOS-SDK typgeprüft, nicht gebaut. Beim nächsten Build bitte: Foto aufnehmen
   (Blitz, Auslöser, „Aus Fotos“), Fotoauswahl aus „Essen eintragen“, Barcode scannen bis zur Menge, VoiceOver auf der
   Kamera.
+- **System-Tab-Bar (G1) auf dem Gerät prüfen** (iOS 26+). Im Simulator nicht prüfbar waren: Hell (Profil → Darstellung),
+  der Großtext-Viewer (bei AX-Textgröße lange auf einen Tab drücken: Symbol und Titel groß), VoiceOver („Listen, Tab,
+  2 von 5“), Reduce Transparency und die Kosten pro Frame (`flutter run --profile`, DevTools: Raster-Thread beim
+  Scrollen unter der Bar). Details: `docs/superpowers/specs/2026-12-13-native-tab-bar.md`, Abschnitt „Prüfung“.
 
 ## 4. Produktentscheidungen
 
