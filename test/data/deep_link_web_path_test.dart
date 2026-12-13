@@ -1,5 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shoply/data/services/deep_link_service.dart';
+import 'package:shoply/routes/app_branch.dart';
+import 'package:shoply/routes/app_router.dart';
 import 'package:shoply/routes/deep_links.dart';
 
 /// F2: incoming share links on the app_links path (`DeepLinkService`), which
@@ -100,6 +104,20 @@ void main() {
       for (final link in links) {
         final uri = Uri.parse(link);
         expect(path(link), mapCustomSchemeLink(uri), reason: link);
+      }
+    });
+
+    // Agreeing is not enough: a target without a GoRoute opens the error
+    // page (`/avo/voice` did, G9 fix round). Matched against the real route
+    // table, without building a screen.
+    test('every target is a real route', () {
+      final config = RouteConfiguration(
+        ValueNotifier(RoutingConfig(routes: buildAppRoutes())),
+        navigatorKey: rootNavigatorKey,
+      );
+      for (final link in links) {
+        final target = path(link)!;
+        expect(config.findMatch(target).isError, isFalse, reason: target);
       }
     });
 

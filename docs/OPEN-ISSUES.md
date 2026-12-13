@@ -180,9 +180,11 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 - **Siri-Rezeptsuche mit „&“ (G9-Review):** `ios/Runner/AppIntents.swift` kodiert die Suche mit
   `.urlQueryAllowed`, das `&`, `+` und `=` nicht kodiert; „Pasta & Salat“ kommt als „Pasta “ an. Fix in Swift mit einem
   Zeichensatz ohne diese Zeichen (danach Simulator-Build).
-- **Tiefere `shoply://`-Pfade ohne Route:** `mapCustomSchemeLink` behält bei Teil-B-Bereichen den Pfad
-  (`shoply://avo/voice` → `/avo/voice`), für den es keine Route gibt (Fehlerseite). Heute erzeugt niemand solche Links;
-  wer einen einführt, legt die Route an oder mappt auf die Wurzel.
+- **Sprachmodus von Avo fehlt:** `/avo/voice` (Mikrofon der Avo-Karte auf Home, `shoply://avo/voice`) leitet seit der
+  G9-Fixrunde auf den Avo-Chat um (`avo_routes.dart`), statt die Fehlerseite zu zeigen. Den Sprachmodus selbst gibt es
+  noch nicht (`VoiceChannel` ist da, `AvoComposer` bekommt kein `onVoice`); wenn er kommt, ersetzt sein Screen die
+  Umleitung. `deep_link_web_path_test.dart` prüft, dass jedes bekannte `shoply://`-Ziel eine echte Route trifft; wer
+  einen neuen Link einführt, trägt ihn dort ein.
 - Kalorien (nach F6, 27.11.2026): Woche (S15) und Challenges (S19) neu in D2 bauen (heute ausgeblendet, Pfade leiten
   aufs Tagebuch; laufende Challenges lassen sich in der App nicht mehr einchecken). Dann auch den Text von
   `get_challenge_status` in `supabase/functions/_shared/avo_tools.ts` prüfen („happens in the app“) und deployen.

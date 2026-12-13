@@ -6,6 +6,7 @@ import 'package:shoply/presentation/screens/avo/avo_settings_screen.dart';
 import 'package:shoply/presentation/screens/avo/avo_tab_screen.dart';
 import 'package:shoply/presentation/screens/system/b_settings_route.dart';
 import 'package:shoply/routes/app_branch.dart';
+import 'package:shoply/routes/route_paths.dart';
 
 // Avo (Teil B). The contract for all Teil-B route files is the same: a root
 // builder (if the area has a root screen) and four lists. Teil A places them;
@@ -28,7 +29,12 @@ Widget buildAvoRoot(BuildContext context, GoRouterState state) {
 /// Children of the area root, with paths relative to it. They open in the
 /// root's navigator; add `parentNavigatorKey: rootNavigatorKey` to open one
 /// full screen above the tab bar.
-final List<RouteBase> avoChildRoutes = [];
+final List<RouteBase> avoChildRoutes = [
+  // `/avo/voice` (Home's Avo card mic, `shoply://avo/voice`): voice mode is
+  // not built yet, so it opens Avo's chat instead of the error page (G9).
+  // The voice-mode screen replaces this redirect once it exists.
+  GoRoute(path: 'voice', redirect: (context, state) => RoutePaths.avo),
+];
 
 /// Further roots inside a tab, with absolute paths (see RoutePaths for the
 /// prefixes reserved for Teil B). Teil A places them in that tab's branch.
