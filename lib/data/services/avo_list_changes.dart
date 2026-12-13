@@ -186,8 +186,19 @@ class AvoListChanges {
     final previous = saved == null || before == null
         ? null
         : before.where((i) => i.id == saved.id).firstOrNull;
+    // A waiting raise of a row that was already open ("Milch" while "Milch"
+    // is on the list) is a merge too: "Menge 3, vorher 1", never "1
+    // hinzugefügt" (G7 open point, G12-B). Its row in the queue is only the
+    // fallback; the amounts come from the rows on the device.
+    final raised = previous == null && queued != null
+        ? _raisedRow(queued, shown: shown, before: before)
+        : null;
+    final merged = raised?.row ?? saved;
+    final previousQuantity = raised?.previous ?? previous?.quantity;
     // Unknown before (read failed): never risk deleting a merged row.
-    final AvoUndo? undo = saved == null || before == null
+    final AvoUndo? undo = raised != null
+        ? () => undoMerged(listId, raised.row, raised.previous)
+        : saved == null || before == null
         ? null
         : previous != null
         ? () => undoMerged(listId, saved, previous.quantity)
@@ -201,11 +212,11 @@ class AvoListChanges {
       pendingOffline: pending,
       queuedWriteIds: [if (queued != null) queued.id],
       undoOnceSent: queued == null ? null : undo,
-      itemName: previous == null ? null : saved!.name,
-      previousQuantity: previous?.quantity,
-      newQuantity: previous == null ? null : saved!.quantity,
+      itemName: previousQuantity == null ? null : merged!.name,
+      previousQuantity: previousQuantity,
+      newQuantity: previousQuantity == null ? null : merged!.quantity,
       items: [
-        saved ??
+        merged ??
             ShoppingItemModel(
               id: '',
               listId: listId,
@@ -219,6 +230,32 @@ class AvoListChanges {
       // Waiting: the server does not have it yet, nothing to take back.
       undo: pending ? null : undo,
     );
+  }
+
+  /// The row a waiting `increase` [write] raises, with its amount before:
+  /// the raised row as the list shows it, or the row as it was before plus
+  /// the delta. Null for other writes or when neither row is known.
+  static ({ShoppingItemModel row, double previous})? _raisedRow(
+    ItemWrite write, {
+    required List<ShoppingItemModel>? shown,
+    required List<ShoppingItemModel>? before,
+  }) {
+    if (write.kind != ItemWriteKind.increase) return null;
+    final delta = (write.columns['delta'] as num?)?.toDouble();
+    if (delta == null) return null;
+    final id = write.itemId;
+    final old = before?.where((i) => i.id == id).firstOrNull;
+    final now = shown?.where((i) => i.id == id).firstOrNull;
+    if (now != null) {
+      return (row: now, previous: old?.quantity ?? now.quantity - delta);
+    }
+    if (old != null) {
+      return (
+        row: old.copyWith(quantity: old.quantity + delta),
+        previous: old.quantity,
+      );
+    }
+    return null;
   }
 
   /// Deletes a row Avo created, if it is unchanged.

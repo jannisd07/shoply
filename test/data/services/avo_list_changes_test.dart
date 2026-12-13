@@ -439,6 +439,51 @@ void main() {
     });
   });
 
+  // G7 open point (G12-B): "Milch" while an open "Milch" is on the list
+  // waits offline as a raise of that row; the card says "Menge 3, vorher 1".
+  group('a waiting raise is a merge, not "1 added"', () {
+    test('list open, the rows before could not be read', () async {
+      final offline = _RaisingWriter()..item('m', 'Milch');
+      offline.failReads = true;
+      final change = await AvoListChanges(
+        offline,
+      ).add(listId: 'w', name: 'Milch', quantity: 2);
+      expect(change.pendingOffline, isTrue);
+      expect(change.itemName, 'Milch');
+      expect(change.previousQuantity, 1);
+      expect(change.newQuantity, 3);
+      expect(change.items.single.id, 'm');
+      expect(change.undo, isNull);
+      expect(change.queuedWriteIds, [offline.queue.single.id]);
+
+      // Once sent, "Widerrufen" sets the old amount back.
+      offline.failReads = false;
+      expect(await change.sent().undo!(), AvoUndoResult.undone);
+      expect(offline.items['w']!.single.quantity, 1);
+      expect(offline.deleted, isEmpty);
+    });
+
+    test('list not loaded: the amount comes from the rows before', () async {
+      final offline = _RaisingWriter(showsList: false)..item('m', 'Milch');
+      final change = await AvoListChanges(
+        offline,
+      ).add(listId: 'w', name: 'Milch', quantity: 2);
+      expect(change.pendingOffline, isTrue);
+      expect(change.itemName, 'Milch');
+      expect(change.previousQuantity, 1);
+      expect(change.newQuantity, 3);
+      expect(change.items.single.id, 'm');
+    });
+
+    test('a waiting add of a new item stays "added"', () async {
+      final change = await AvoListChanges(
+        _QueuedWriter(),
+      ).add(listId: 'w', name: 'Eier');
+      expect(change.itemName, isNull);
+      expect(change.previousQuantity, isNull);
+    });
+  });
+
   // What the model hears (G7 review b): a waiting write says `pending: true`,
   // so Avo does not claim others see it yet; a sent one says false.
   group('tool results carry pending (G12-B)', () {
@@ -766,6 +811,57 @@ class _HiddenQueuedWriter extends _Writer {
           quantity: quantity,
           createdAt: now,
           updatedAt: now,
+        ),
+        request: {'name': name, 'quantity': quantity},
+      ),
+    );
+  }
+}
+
+/// Offline with the F1 queue: an item whose open row is on the list raises
+/// that row (`ItemWrite.increase`). [showsList] false: the list is not
+/// loaded on the device; [failReads]: the rows cannot be read.
+class _RaisingWriter extends _Writer {
+  _RaisingWriter({this.showsList = true});
+
+  final bool showsList;
+  bool failReads = false;
+
+  @override
+  Future<List<ShoppingItemModel>> itemsOf(String listId) async {
+    if (failReads) throw Exception('offline');
+    return super.itemsOf(listId);
+  }
+
+  @override
+  List<ShoppingItemModel>? shownItems(String listId) =>
+      showsList ? items[listId] : null;
+
+  @override
+  Future<void> addItem(
+    String listId, {
+    required String name,
+    required double quantity,
+    String? unit,
+  }) async {
+    final target = items[listId]!.firstWhere(
+      (i) => !i.isChecked && i.name == name,
+    );
+    if (showsList) {
+      _replace(listId, target.copyWith(quantity: target.quantity + quantity));
+    }
+    queue.add(
+      ItemWrite.increase(
+        listId: listId,
+        itemId: target.id,
+        delta: quantity,
+        fallback: ShoppingItemModel(
+          id: 'fallback-1',
+          listId: listId,
+          name: name,
+          quantity: quantity,
+          createdAt: _t0,
+          updatedAt: _t0,
         ),
         request: {'name': name, 'quantity': quantity},
       ),
