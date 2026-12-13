@@ -495,23 +495,42 @@ class ListRepository {
     'db_changes_lists': 'shopping_lists',
   };
 
+  /// The row events the overview hears per table (W4, G11). Items only
+  /// INSERT and UPDATE: Postgres Changes cannot filter DELETE events and RLS
+  /// does not apply to them, so a DELETE binding would deliver every
+  /// deleted item of every user and reload each open overview (a load storm
+  /// for one person's delete). Own and partner deletes show at the next load
+  /// (pull, reconnect, list action), as before G11.
+  static const Map<String, List<PostgresChangeEvent>> overviewRealtimeEvents = {
+    'shopping_items': [PostgresChangeEvent.insert, PostgresChangeEvent.update],
+    'shopping_lists': [PostgresChangeEvent.all],
+  };
+
+  /// The callback of an overview binding: a DELETE never reloads (see
+  /// [overviewRealtimeEvents]; a guard should the server send one anyway),
+  /// every other event does.
+  @visibleForTesting
+  static void Function(PostgresChangePayload payload) overviewListener(
+    void Function() onUpdate,
+  ) => (payload) {
+    if (payload.eventType == PostgresChangeEvent.delete) return;
+    onUpdate();
+  };
+
   /// Subscribe to shopping items AND lists changes for realtime updates
   void subscribeToItemChanges(Function() onUpdate) {
     unsubscribeFromItemChanges();
     overviewRealtimeTables.forEach((name, table) {
-      _overviewChannels.add(
-        _supabase.client
-            .channel(name)
-            .onPostgresChanges(
-              event: PostgresChangeEvent.all,
-              schema: 'public',
-              table: table,
-              callback: (payload) {
-                onUpdate();
-              },
-            )
-            .subscribe(),
-      );
+      var channel = _supabase.client.channel(name);
+      for (final event in overviewRealtimeEvents[table]!) {
+        channel = channel.onPostgresChanges(
+          event: event,
+          schema: 'public',
+          table: table,
+          callback: overviewListener(() => onUpdate()),
+        );
+      }
+      _overviewChannels.add(channel.subscribe());
     });
   }
 
