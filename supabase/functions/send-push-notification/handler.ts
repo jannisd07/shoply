@@ -6,9 +6,11 @@
 // New (G8 builds): {"user_ids": [uuid, ...], "notification": {title?, body?}, "data"?: {...}}
 //   200 {sent, skipped, removed, failed, not_allowed}   one count per distinct recipient
 //   400 {error: "user_ids invalid"}                     not an array, 0 or over 100 entries, an entry not a UUID
+//   skipped also counts recipients whose token is withheld by the shared-token lock (below)
 // Old (builds before G8): {"token": "<FCM token>", "notification", "data"}
 //   200 {success: true}
-//   403 {error: "Recipient not allowed"}                token unknown, or its owner shares no list with the caller
+//   403 {error: "Recipient not allowed"}                token unknown, its owner shares no list with the caller,
+//                                                       or the shared-token lock withholds it
 //   410 {error: "Token invalid", shouldRemove: true}    FCM said UNREGISTERED (token deleted here) or INVALID_ARGUMENT
 //   4xx/5xx {error: "FCM send failed", code}            any other FCM error, with FCM's status
 // Both:
@@ -47,6 +49,22 @@
 // data {type, recipeId} only. A failed name/language lookup falls back to the
 // defaults in German and still sends.
 //
+// Shared-token lock (G8 follow-up after the security review, 13.12.2026):
+// until stage 2 (d) every account can read every users.fcm_token and write
+// any value into its own row, and the caller may always notify themselves.
+// So a token that sits in more than one users row is never sent to: such a
+// row cannot prove it is the device's real owner. Checked with the service
+// role over ALL rows holding the token (not only the recipients'), in blocks
+// of TOKEN_CHECK_CHUNK tokens; in the old form the owner lookup already is
+// that list. A token that is not a plain FCM token (FCM_TOKEN: letters,
+// digits, '_', '-', ':') is not sent either, so a variant of a foreign token
+// (a trailing space, say) cannot slip past the exact-match check. Both count
+// as skipped in the answer and separately in the log (shared_token=,
+// bad_token=); the old form answers 403. A failed check sends nothing (500).
+// Accepted cost: a device on which two accounts were signed in and the first
+// still holds the token gets no pushes until one of them gives it up; the
+// app clears its token before signing out (SupabaseService.signOut).
+//
 // Cleaning: notification keeps only string title (200 code points) and body
 // (1000); data must be a flat object, every value becomes a string (numbers
 // and booleans via String, everything else as JSON), null values are dropped,
@@ -72,6 +90,11 @@ export const CLOCK_SKEW_MS = 60 * 1000;
 /** One row per (recipe, rater) whose rating push went out (stage 1 migration of G8). */
 export const RATING_MARKER_TABLE = "recipe_rating_pushes";
 export const MAX_RATER_CHARS = 60;
+/** Tokens per holder-check query, so the PostgREST URL stays short (FCM tokens are about 160 characters). */
+export const TOKEN_CHECK_CHUNK = 20;
+
+/** What an FCM registration token looks like; anything else is never sent to. */
+const FCM_TOKEN = /^[A-Za-z0-9_:-]{1,4096}$/;
 export const MAX_RECIPE_NAME_CHARS = 80;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -445,6 +468,28 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
    * Reads the tokens of `allowed`, sends once per device and answers with the
    * counts; everyone of the `recipients` outside `allowed` is not_allowed.
    */
+  /**
+   * Every users row holding one of `tokens`, as token -> ids (service role, so
+   * rows outside the recipients count too). Throws DbError when a block fails.
+   */
+  async function holdersOf(tokens: string[]): Promise<Map<string, Set<string>>> {
+    const blocks: string[][] = [];
+    for (let i = 0; i < tokens.length; i += TOKEN_CHECK_CHUNK) blocks.push(tokens.slice(i, i + TOKEN_CHECK_CHUNK));
+    const found = await Promise.all(
+      blocks.map((block) => rows(db.from("users").select("id, fcm_token").in("fcm_token", block), "token holders")),
+    );
+    const holders = new Map<string, Set<string>>();
+    for (const row of found.flat()) {
+      const id = idOf(row.id);
+      const token = row.fcm_token;
+      if (!id || typeof token !== "string") continue;
+      const ids = holders.get(token) ?? new Set<string>();
+      ids.add(id);
+      holders.set(token, ids);
+    }
+    return holders;
+  }
+
   async function deliverTo(
     mode: string,
     recipients: number,
@@ -453,20 +498,21 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     data: PushData,
   ): Promise<Response> {
     const counts: Counts = { sent: 0, skipped: 0, removed: 0, failed: 0, not_allowed: recipients - allowed.size };
+    // Parts of skipped, logged on their own: the shared-token lock (see the header).
+    const withheld = { shared: 0, bad: 0 };
     const errors = new Map<string, number>();
     const report = () => {
       const codes = [...errors].sort(([a], [b]) => a.localeCompare(b)).map(([code, n]) => `${code}:${n}`).join(",");
       say(
         `mode=${mode} recipients=${recipients} sent=${counts.sent} skipped=${counts.skipped} ` +
-          `removed=${counts.removed} failed=${counts.failed} not_allowed=${counts.not_allowed}` +
+          `removed=${counts.removed} failed=${counts.failed} not_allowed=${counts.not_allowed} ` +
+          `shared_token=${withheld.shared} bad_token=${withheld.bad}` +
           (codes ? ` fcm_errors=${codes}` : ""),
       );
       return jsonResponse(counts, 200);
     };
     if (allowed.size === 0) return report();
 
-    // Several accounts can hold the same device token (sign-out, sign-in as
-    // someone else): one push per device, the result counts for each person.
     const byToken = new Map<string, string[]>();
     const users = await rows(db.from("users").select("id, fcm_token").in("id", [...allowed]), "tokens");
     for (const row of users) {
@@ -480,6 +526,23 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     let withToken = 0;
     for (const ids of byToken.values()) withToken += ids.length;
     counts.skipped = allowed.size - withToken;
+
+    for (const [token, ids] of byToken) {
+      if (FCM_TOKEN.test(token)) continue;
+      withheld.bad += ids.length;
+      byToken.delete(token);
+    }
+    if (byToken.size > 0) {
+      // Fail closed: a failed check throws and nothing is sent.
+      const holders = await holdersOf([...byToken.keys()]);
+      for (const [token, ids] of byToken) {
+        const holding = new Set([...(holders.get(token) ?? []), ...ids]);
+        if (holding.size <= 1) continue;
+        withheld.shared += ids.length;
+        byToken.delete(token);
+      }
+    }
+    counts.skipped += withheld.shared + withheld.bad;
     if (byToken.size === 0) return report();
 
     const accessToken = await fcm.accessToken();
@@ -504,9 +567,22 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
   /** The pre-G8 contract, kept for old builds; same permission rule. */
   async function sendToToken(callerId: string, request: Extract<PushRequest, { kind: "token" }>) {
     const { token, notification, data } = request;
-    const owners = (await rows(db.from("users").select("id").eq("fcm_token", token), "token owner"))
-      .map((row) => idOf(row.id))
-      .filter((id): id is string => id !== null);
+    if (!FCM_TOKEN.test(token)) {
+      say("mode=token result=bad_token");
+      return jsonResponse({ error: "Recipient not allowed" }, 403);
+    }
+    // Every row holding the token (service role), so this is also the shared-token check.
+    const owners = [
+      ...new Set(
+        (await rows(db.from("users").select("id").eq("fcm_token", token), "token owner"))
+          .map((row) => idOf(row.id))
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    if (owners.length > 1) {
+      say("mode=token result=shared_token");
+      return jsonResponse({ error: "Recipient not allowed" }, 403);
+    }
     const allowed = owners.includes(callerId) || (await sharingWith(callerId, owners)).size > 0;
     if (!allowed) {
       say("mode=token result=not_allowed");

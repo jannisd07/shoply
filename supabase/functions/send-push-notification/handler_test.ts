@@ -252,6 +252,10 @@ interface HarnessOptions {
   failTables?: string[];
   /** Use the default logger (console.log) instead of the injected one. */
   consoleLog?: boolean;
+  /** Replaces the caller's own users.fcm_token (a token written into the own row). */
+  ownRowToken?: string;
+  /** The shared-token holder check (users by fcm_token) fails. */
+  failHolderCheck?: boolean;
 }
 
 interface Sent {
@@ -264,6 +268,13 @@ interface Sent {
 function harness(opts: HarnessOptions = {}) {
   const db = new FakeDb(fixture());
   for (const table of opts.failTables ?? []) db.failing.add(table);
+  if (opts.ownRowToken !== undefined) db.user(CALLER)!.fcm_token = opts.ownRowToken;
+  if (opts.failHolderCheck) {
+    db.failWith = (q) =>
+      q.table === "users" && q.op === "select" && q.filters.some((f) => f.column === "fcm_token")
+        ? { message: "statement timeout" }
+        : undefined;
+  }
   const logs: string[] = [];
   const authCalls: string[] = [];
   const sends: Sent[] = [];
@@ -509,8 +520,9 @@ Deno.test("a caller without lists may only notify themselves", async () => {
 Deno.test("the permission check takes two queries, whatever the number of recipients", async () => {
   const h = harness();
   await h.handler(toUsers([MEMBER, OWNER, CO_MEMBER, STRANGER, NO_TOKEN, DEAD, BAD, CALLER]));
-  const reads = h.db.executed.filter((q) => q.op === "select");
-  assertEquals(reads.map((q) => q.table).sort(), ["list_members", "shopping_lists", "users"]);
+  // Not counted: the token read and the holder check on users that follow it.
+  const reads = h.db.executed.filter((q) => q.op === "select" && q.table !== "users");
+  assertEquals(reads.map((q) => q.table).sort(), ["list_members", "shopping_lists"]);
   const members = reads.find((q) => q.table === "list_members")!;
   assertEquals(members.filters.length, 1);
   assertEquals(members.filters[0].column, "user_id");
@@ -539,12 +551,134 @@ Deno.test("all allowed but no token at all: no OAuth call", async () => {
   assertEquals(h.state.oauthCalls, 0);
 });
 
-Deno.test("two accounts on one device get one push, counted for both", async () => {
+Deno.test("two accounts holding one device token get nothing, counted as skipped for both", async () => {
   const h = harness();
   h.db.user(OWNER)!.fcm_token = T_MEMBER;
+  const res = await h.handler(toUsers([MEMBER, OWNER, CO_MEMBER]));
+  assertEquals(await bodyOf(res), counts(1, 2, 0, 0, 0));
+  assertEquals(sentTokens(h), [T_CO_MEMBER]);
+  assert(h.logs.some((l) => l.includes(" skipped=2 ") && l.includes(" shared_token=2 ")));
+});
+
+// --- Shared-token lock (G8 follow-up after the security review) ---
+
+Deno.test("shared token: a foreign token in the caller's own row is not delivered", async () => {
+  const h = harness();
+  h.db.user(CALLER)!.fcm_token = T_STRANGER;
+  const res = await h.handler(toUsers([CALLER]));
+  assertEquals(await bodyOf(res), counts(0, 1, 0, 0, 0));
+  assertEquals(h.sends, []);
+  assertEquals(h.state.oauthCalls, 0);
+  assertEquals(h.db.user(STRANGER)!.fcm_token, T_STRANGER);
+  assert(h.logs.some((l) => l.includes("mode=user_ids recipients=1 sent=0 skipped=1 ") && l.includes(" shared_token=1 ")));
+});
+
+Deno.test("shared token: a foreign token in a second own account (the 'partner') is not delivered", async () => {
+  const h = harness();
+  // MEMBER plays the attacker's second account on the caller's list L1.
+  h.db.user(MEMBER)!.fcm_token = T_STRANGER;
   const res = await h.handler(toUsers([MEMBER, OWNER]));
-  assertEquals(await bodyOf(res), counts(2, 0, 0, 0, 0));
-  assertEquals(sentTokens(h), [T_MEMBER]);
+  assertEquals(await bodyOf(res), counts(1, 1, 0, 0, 0));
+  assertEquals(sentTokens(h), [T_OWNER]);
+});
+
+Deno.test("shared token: the caller's own token alone in its row is delivered", async () => {
+  const h = harness();
+  const res = await h.handler(toUsers([CALLER]));
+  assertEquals(await bodyOf(res), counts(1, 0, 0, 0, 0));
+  assertEquals(sentTokens(h), [T_CALLER]);
+  const check = h.db.executed.find((q) => q.table === "users" && q.filters.some((f) => f.column === "fcm_token"));
+  assertEquals(check?.filters, [{ op: "in", column: "fcm_token", value: [T_CALLER] }]);
+});
+
+Deno.test("shared token: partners with their own tokens are delivered", async () => {
+  const h = harness();
+  const res = await h.handler(toUsers([MEMBER, OWNER, CO_MEMBER, CALLER]));
+  assertEquals(await bodyOf(res), counts(4, 0, 0, 0, 0));
+  assertEquals(sentTokens(h), [T_CALLER, T_CO_MEMBER, T_MEMBER, T_OWNER].sort());
+  assert(h.logs.some((l) => l.includes(" shared_token=0 bad_token=0")));
+});
+
+Deno.test("shared token: the holder check reads every row with the token, not only the recipients'", async () => {
+  const h = harness();
+  // A row outside the recipients and outside any list holds the partner's token.
+  h.db.tables.users.push({ id: UNKNOWN, fcm_token: T_MEMBER });
+  const res = await h.handler(toUsers([MEMBER]));
+  assertEquals(await bodyOf(res), counts(0, 1, 0, 0, 0));
+  assertEquals(h.sends, []);
+});
+
+Deno.test("shared token: a failed holder check sends nothing and answers 500 without details", async () => {
+  for (const request of [() => toUsers([CALLER, MEMBER]), () => ratingPush([AUTHOR])]) {
+    const h = harness();
+    h.db.failWith = (q) =>
+      q.table === "users" && q.op === "select" && q.filters.some((f) => f.column === "fcm_token")
+        ? { message: "statement timeout" }
+        : undefined;
+    await assertError(await h.handler(request()), 500, "Internal error");
+    assertEquals(h.sends, []);
+    assertEquals(h.state.oauthCalls, 0);
+    assert(h.logs.some((l) => l.includes("error=db")));
+  }
+});
+
+Deno.test("shared token: the holder check goes in blocks of at most 20 tokens", async () => {
+  const h = harness();
+  const ids: string[] = [];
+  for (let i = 0; i < 45; i++) {
+    const id = `d0000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    ids.push(id);
+    h.db.tables.users.push({ id, fcm_token: `fcm:many-${i}` });
+    h.db.tables.list_members.push({ list_id: L1, user_id: id, role: "member" });
+  }
+  const res = await h.handler(toUsers(ids));
+  assertEquals(await bodyOf(res), counts(45, 0, 0, 0, 0));
+  const checks = h.db.executed.filter((q) => q.table === "users" && q.filters.some((f) => f.column === "fcm_token"));
+  assertEquals(checks.map((q) => (q.filters[0].value as string[]).length), [20, 20, 5]);
+});
+
+Deno.test("shared token: a token that is not a plain FCM token is not delivered", async () => {
+  for (const token of [`${T_STRANGER} `, ` ${T_STRANGER}`, `${T_STRANGER}\n`, "fcm:a/b", "x".repeat(4097)]) {
+    const h = harness();
+    h.db.user(CALLER)!.fcm_token = token;
+    const res = await h.handler(toUsers([CALLER, MEMBER]));
+    assertEquals(await bodyOf(res), counts(1, 1, 0, 0, 0), JSON.stringify(token));
+    assertEquals(sentTokens(h), [T_MEMBER]);
+    assert(h.logs.some((l) => l.includes(" shared_token=0 bad_token=1")));
+  }
+});
+
+Deno.test("shared token: a rating push to an author whose token is shared is skipped, the marker stays", async () => {
+  const h = harness();
+  h.db.user(STRANGER)!.fcm_token = T_AUTHOR;
+  assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR]))), counts(0, 1, 0, 0, 0));
+  assertEquals(h.sends, []);
+  assertEquals(markers(h).length, 1);
+});
+
+Deno.test("old form: a foreign token written into the caller's own row is 403 and nothing is sent", async () => {
+  const h = harness();
+  h.db.user(CALLER)!.fcm_token = T_STRANGER;
+  await assertError(await h.handler(post({ token: T_STRANGER })), 403, "Recipient not allowed");
+  assertEquals(h.sends, []);
+  assertEquals(h.state.oauthCalls, 0);
+  assert(h.logs.includes("[send-push-notification] mode=token result=shared_token"));
+});
+
+Deno.test("old form: a token held by two partners is 403 as well", async () => {
+  const h = harness();
+  h.db.user(OWNER)!.fcm_token = T_MEMBER;
+  await assertError(await h.handler(post({ token: T_MEMBER })), 403, "Recipient not allowed");
+  assertEquals(h.sends, []);
+});
+
+Deno.test("old form: a token that is not a plain FCM token is 403 before any read", async () => {
+  const h = harness();
+  h.db.user(CALLER)!.fcm_token = `${T_STRANGER} `;
+  await assertError(await h.handler(post({ token: `${T_STRANGER} ` })), 403, "Recipient not allowed");
+  assertEquals(h.sends, []);
+  assertEquals(h.db.executed, []);
+  assert(h.logs.includes("[send-push-notification] mode=token result=bad_token"));
 });
 
 // --- New form: FCM outcomes and cleanup ---
@@ -574,14 +708,14 @@ Deno.test("UNREGISTERED does not clear a token the person replaced in the meanti
   assertEquals(h.db.user(DEAD)!.fcm_token, T_NEW);
 });
 
-Deno.test("UNREGISTERED on a shared device clears it for every account holding it", async () => {
+Deno.test("a shared device token is never sent, so it is never cleared either", async () => {
   const h = harness({ fcm: { [T_DEAD]: UNREGISTERED } });
   h.db.user(MEMBER)!.fcm_token = T_DEAD;
   const res = await h.handler(toUsers([DEAD, MEMBER]));
-  assertEquals(await bodyOf(res), counts(0, 0, 2, 0, 0));
-  assertEquals(h.sends.length, 1);
-  assertEquals(h.db.user(DEAD)!.fcm_token, null);
-  assertEquals(h.db.user(MEMBER)!.fcm_token, null);
+  assertEquals(await bodyOf(res), counts(0, 2, 0, 0, 0));
+  assertEquals(h.sends, []);
+  assertEquals(h.db.updates(), []);
+  assertEquals(h.db.user(DEAD)!.fcm_token, T_DEAD);
 });
 
 Deno.test("a failed cleanup counts as failed", async () => {
@@ -1164,6 +1298,11 @@ Deno.test("logs carry counts and FCM codes only: no tokens, ids, titles or texts
       [{ failTables: ["recipe_ratings"] }, ratingPush([AUTHOR])],
       [{ fcm: { [T_AUTHOR]: QUOTA } }, ratingPush([AUTHOR])],
       [{}, ratingPush([MEMBER], { type: "recipe_rating", recipeId: RECIPE_M })],
+      [{ ownRowToken: T_STRANGER }, toUsers([CALLER, MEMBER])],
+      [{ ownRowToken: T_STRANGER }, post({ token: T_STRANGER, notification: { title: TITLE, body: TEXT } })],
+      [{ ownRowToken: `${T_STRANGER} ` }, toUsers([CALLER])],
+      [{ ownRowToken: `${T_STRANGER} ` }, post({ token: `${T_STRANGER} ` })],
+      [{ failHolderCheck: true }, toUsers([CALLER, MEMBER])],
     ];
     for (const [opts, request] of scenarios) {
       const h = harness({ ...opts, consoleLog: true });
@@ -1176,9 +1315,13 @@ Deno.test("logs carry counts and FCM codes only: no tokens, ids, titles or texts
   assertEquals(
     summary,
     "[send-push-notification] mode=user_ids recipients=9 sent=2 skipped=2 removed=1 failed=3 not_allowed=1 " +
-      "fcm_errors=INVALID_ARGUMENT:1,NETWORK:1,QUOTA_EXCEEDED:1,UNREGISTERED:1",
+      "shared_token=0 bad_token=0 fcm_errors=INVALID_ARGUMENT:1,NETWORK:1,QUOTA_EXCEEDED:1,UNREGISTERED:1",
   );
   assert(lines.some((l) => l.includes("mode=token result=failed status=400 code=other")));
   assert(lines.some((l) => l.includes("error=fcm_auth")));
   assert(lines.some((l) => l.includes("error=db")));
+  assert(lines.some((l) => l.includes("mode=user_ids recipients=2 sent=1 skipped=1 ") && l.includes(" shared_token=1 ")));
+  assert(lines.some((l) => l.includes("mode=token result=shared_token")));
+  assert(lines.some((l) => l.includes("mode=token result=bad_token")));
+  assert(lines.some((l) => l.includes(" shared_token=0 bad_token=1")));
 });
