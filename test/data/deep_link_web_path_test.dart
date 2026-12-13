@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shoply/data/services/deep_link_service.dart';
@@ -111,13 +111,29 @@ void main() {
     // page (`/avo/voice` did, G9 fix round). Matched against the real route
     // table, without building a screen.
     test('every target is a real route', () {
-      final config = RouteConfiguration(
-        ValueNotifier(RoutingConfig(routes: buildAppRoutes())),
-        navigatorKey: rootNavigatorKey,
-      );
+      final config = _appRoutes();
       for (final link in links) {
         final target = path(link)!;
         expect(config.findMatch(target).isError, isFalse, reason: target);
+      }
+    });
+
+    // A target can be a route that only redirects (`/avo/voice`, `/list/:id`,
+    // `/author/:id`, `/calories/water`); its destination must be real too.
+    testWidgets('every target still exists after its redirects', (
+      tester,
+    ) async {
+      await tester.pumpWidget(const SizedBox());
+      final context = tester.element(find.byType(SizedBox));
+      final config = _appRoutes();
+      for (final link in links) {
+        final target = path(link)!;
+        final end = await config.redirect(
+          context,
+          config.findMatch(target),
+          redirectHistory: [],
+        );
+        expect(end.isError, isFalse, reason: '$link → $target → ${end.uri}');
       }
     });
 
@@ -137,6 +153,40 @@ void main() {
     });
   });
 
+  // Every route that only redirects (old paths kept for links and old
+  // notifications), also those no link above uses: its destination is a
+  // real route. Path parameters get a sample value.
+  testWidgets('every redirecting route leads to a real route', (tester) async {
+    await tester.pumpWidget(const SizedBox());
+    final context = tester.element(find.byType(SizedBox));
+    final config = _appRoutes();
+    final redirecting = <String>[];
+    void walk(List<RouteBase> routes) {
+      for (final route in routes) {
+        if (route is GoRoute && route.redirect != null) {
+          redirecting.add(
+            config
+                .locationForRoute(route)!
+                .replaceAllMapped(RegExp(r':(\w+)'), (m) => 'x${m[1]}'),
+          );
+        }
+        walk(route.routes);
+      }
+    }
+
+    walk(config.routes);
+    expect(redirecting, contains('/avo/voice'));
+    for (final location in redirecting) {
+      final end = await config.redirect(
+        context,
+        config.findMatch(location),
+        redirectHistory: [],
+      );
+      expect(end.isError, isFalse, reason: '$location → ${end.uri}');
+      expect(end.uri.path, isNot(location), reason: 'redirects somewhere');
+    }
+  });
+
   test('share URLs the app builds still round-trip', () {
     expect(
       path(DeepLinkService.getListInviteUrl('l1', inviteCode: 'AB12CD')),
@@ -145,3 +195,10 @@ void main() {
     expect(path(DeepLinkService.getListInviteUrl('l1')), '/invite/l1');
   });
 }
+
+/// The app's route table without the sign-in redirect (no Supabase in
+/// tests): only the routes' own redirects run.
+RouteConfiguration _appRoutes() => RouteConfiguration(
+  ValueNotifier(RoutingConfig(routes: buildAppRoutes())),
+  navigatorKey: rootNavigatorKey,
+);
