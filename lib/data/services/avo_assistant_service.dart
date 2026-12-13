@@ -1010,9 +1010,12 @@ class _RefListWriter implements AvoListWriter {
       ref.read(itemsNotifierProvider(listId).notifier).updateItem(itemId, updates);
 
   @override
-  Future<void> setChecked(String listId, String itemId, bool checked) async {
-    await ref.read(itemRepositoryProvider).toggleItemChecked(itemId, checked);
-  }
+  Future<void> setChecked(String listId, String itemId, bool checked) =>
+      // Through the list's notifier: offline it waits in the queue like a
+      // tap on the row (G12-B), and the row shows it at once.
+      ref
+          .read(itemsNotifierProvider(listId).notifier)
+          .toggleItemChecked(itemId, checked);
 
   // Minor 7 of the W1 review (open): this creates a notifier, and with it a
   // realtime channel, for a list that may not be open.

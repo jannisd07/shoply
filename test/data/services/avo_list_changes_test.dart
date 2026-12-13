@@ -7,7 +7,11 @@ import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/services/avo_assistant_models.dart';
 import 'package:shoply/data/services/avo_assistant_service.dart'
-    show avoAddItemResult, avoMoveItemsResult, avoUpdateItemResult;
+    show
+        avoAddItemResult,
+        avoCheckItemsResult,
+        avoMoveItemsResult,
+        avoUpdateItemResult;
 import 'package:shoply/data/services/avo_list_changes.dart';
 import 'package:shoply/data/services/item_write_queue.dart';
 
@@ -611,6 +615,55 @@ void main() {
       expect(byId, {'a': false, 'b': true});
     });
 
+    test('check offline: waits, undo only once sent, pending in the '
+        'result (G12-B)', () async {
+      final offline = _QueuedWriter()
+        ..item('a', 'Milch')
+        ..item('b', 'Brot');
+      final queued = AvoListChanges(offline);
+      final before = await offline.itemsOf('w');
+      await offline.setChecked('w', 'a', true);
+      await offline.setChecked('w', 'b', true);
+      final change = await queued.checked(
+        listId: 'w',
+        before: before,
+        itemIds: ['a', 'b'],
+        checked: true,
+      );
+      expect(change.pendingOffline, isTrue);
+      expect(change.queuedWriteIds, [for (final w in offline.queue) w.id]);
+      expect(change.undo, isNull);
+      expect(change.undoOnceSent, isNotNull);
+      expect(avoCheckItemsResult(count: 2, checked: true, change: change), {
+        'updated': 2,
+        'checked': true,
+        'pending': true,
+      });
+
+      final sent = change.sent();
+      expect(sent.pendingOffline, isFalse);
+      expect(await sent.undo!(), AvoUndoResult.undone);
+      expect(offline.items['w']!.every((i) => !i.isChecked), isTrue);
+    });
+
+    test('check online: undo at once, not pending', () async {
+      writer.item('a', 'Milch');
+      final before = await writer.itemsOf('w');
+      await writer.setChecked('w', 'a', true);
+      final change = await changes.checked(
+        listId: 'w',
+        before: before,
+        itemIds: ['a'],
+        checked: true,
+      );
+      expect(change.pendingOffline, isFalse);
+      expect(change.undo, isNotNull);
+      expect(
+        avoCheckItemsResult(count: 1, checked: true, change: change)['pending'],
+        isFalse,
+      );
+    });
+
     test('update: undo restores the old quantity', () async {
       final milk = writer.item('a', 'Milch', quantity: 2);
       await writer.updateItem('w', 'a', {'quantity': 3});
@@ -776,6 +829,18 @@ class _QueuedWriter extends _Writer {
     await super.updateItem(listId, itemId, updates);
     queue.add(
       ItemWrite.update(listId: listId, itemId: itemId, columns: updates),
+    );
+  }
+
+  @override
+  Future<void> setChecked(String listId, String itemId, bool checked) async {
+    await super.setChecked(listId, itemId, checked);
+    queue.add(
+      ItemWrite.update(
+        listId: listId,
+        itemId: itemId,
+        columns: {'is_checked': checked},
+      ),
     );
   }
 

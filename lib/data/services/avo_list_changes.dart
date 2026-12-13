@@ -406,6 +406,12 @@ class AvoListChanges {
       for (final id in itemIds)
         if (byId[id] != null) id: byId[id]!.isChecked,
     };
+    // The writes went through the offline queue; they may still wait there.
+    final waiting = _waiting(listId);
+    final queued = [for (final id in itemIds) ?_waitingFor(waiting, id)?.id];
+    final AvoUndo? undo = previous.isEmpty
+        ? null
+        : () => undoChecked(listId, previous, checked);
     return AvoListChange(
       kind: checked ? AvoListChangeKind.checked : AvoListChangeKind.unchecked,
       listId: listId,
@@ -415,9 +421,10 @@ class AvoListChanges {
         for (final id in itemIds)
           if (byId[id] != null) byId[id]!.copyWith(isChecked: checked),
       ],
-      undo: previous.isEmpty
-          ? null
-          : () => undoChecked(listId, previous, checked),
+      pendingOffline: queued.isNotEmpty,
+      queuedWriteIds: queued,
+      undoOnceSent: queued.isEmpty ? null : undo,
+      undo: queued.isEmpty ? undo : null,
     );
   }
 

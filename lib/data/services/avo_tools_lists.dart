@@ -38,6 +38,14 @@ Map<String, Object?> avoUpdateItemResult({
   'pending': change?.pendingOffline ?? false,
 };
 
+/// What `check_items` tells the model; `pending` as for [avoAddItemResult].
+@visibleForTesting
+Map<String, Object?> avoCheckItemsResult({
+  required int count,
+  required bool checked,
+  required AvoListChange change,
+}) => {'updated': count, 'checked': checked, 'pending': change.pendingOffline};
+
 /// What `move_items` tells the model; `pending` as for [avoAddItemResult].
 @visibleForTesting
 Map<String, Object?> avoMoveItemsResult(
@@ -206,22 +214,26 @@ extension AvoListTools on AvoAssistantService {
     final repository = ref.read(itemRepositoryProvider);
     final changes = AvoAssistantService._changes(ref);
     final before = await AvoAssistantService._itemsOrEmpty(repository, listId);
+    // Through the offline queue like a tap on the row (G12-B): in the shop
+    // without a connection the items are checked off on the phone and go
+    // out later. No reload of the list: it already shows the change.
     await Future.wait(
-      itemIds.map((id) => repository.toggleItemChecked(id, checked)),
+      itemIds.map((id) => changes.writer.setChecked(listId, id, checked)),
     );
-    ref.invalidate(itemsNotifierProvider(listId));
+    ref.invalidate(listsNotifierProvider);
     await _afterBulkListChange(ref, listId);
-    payloads.add(
-      AvoWidgetPayload.listChange(
-        await changes.checked(
-          listId: listId,
-          before: before,
-          itemIds: itemIds,
-          checked: checked,
-        ),
-      ),
+    final change = await changes.checked(
+      listId: listId,
+      before: before,
+      itemIds: itemIds,
+      checked: checked,
     );
-    return {'updated': itemIds.length, 'checked': checked};
+    payloads.add(AvoWidgetPayload.listChange(change));
+    return avoCheckItemsResult(
+      count: itemIds.length,
+      checked: checked,
+      change: change,
+    );
   }
 
   /// `complete_list`: the same checkout as "Einkauf abschließen" (W10's

@@ -424,7 +424,7 @@ Deno.test("calories, weight and goals have their own consent", () => {
 });
 
 Deno.test("list writes say what pending: true means (offline, waits on the phone)", () => {
-  for (const name of ["add_item_to_list", "update_item", "move_items"]) {
+  for (const name of ["add_item_to_list", "check_items", "update_item", "move_items"]) {
     const tool = avoTools("full").find((t) => t.name === name)!;
     assertStringIncludes(tool.description!, "pending: true", name);
     assertStringIncludes(tool.description!, "offline", name);

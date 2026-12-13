@@ -179,7 +179,7 @@ function tool(spec: ToolSpec): Anthropic.Beta.BetaTool {
 }
 
 const LIST_ID = "List id from get_lists or from the app context.";
-/** add_item_to_list, update_item, move_items: an offline write waits on the phone. */
+/** add_item_to_list, check_items, update_item, move_items: an offline write waits on the phone. */
 const PENDING = " If the result has pending: true, the phone is offline: the change is saved there and goes " +
   "out once it is back online. Say so; the others on the list don't see it yet.";
 
@@ -262,7 +262,8 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   }),
   tool({
     name: "check_items",
-    description: "Check off items on a list, or uncheck them again. Get the item ids from get_list_contents.",
+    description: "Check off items on a list, or uncheck them again. Get the item ids from get_list_contents." +
+      PENDING,
     strict: true,
     properties: {
       list_id: text(LIST_ID),
