@@ -164,27 +164,21 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 
 ## 5. Bekannte Restarbeiten im Code (kann Claude machen)
 
-- **Rezept-Autorname mit E-Mail (G8-Review M1):** `RecipeService.createRecipe` speichert `author_name =
-  display_name ?? user.email`, und 8 von 50 Konten haben die E-Mail als `display_name`. Rezepte sind öffentlich lesbar,
-  die E-Mail steht dort also für alle, auch wenn `get_public_profiles` sie ausblendet. Nie eine E-Mail als Autorname
-  speichern und alte Zeilen bereinigen (Migration `update recipes set author_name = '' where author_name like '%@%'`).
-- **Push-Texte auf Englisch (G8, G9):** „New List Member!“ (Beitritt, `list_repository.dart`), „New Rating!“
-  (Bewertung, `recipe_service.dart`) und „{name} checked off/added "…"“ an Listenmitglieder
-  (`item_repository.dart`, auch über Avo) sind fest englisch, Ersatzname „Someone“. Über `AppTranslations` in der
-  App-Sprache des Absenders (`pushLanguageCode()`) wie die Kostenteilungs-Pushes, besser auf dem Server je Empfänger.
-  Ebenso englisch: der Rezept-Teilen-Text in `RecipeService` („Check out this recipe“, Bibliothek und Kochmodus; die
-  Detailseite ist übersetzt), Autor „Unknown“/„Anonymous“, der Listenname des Home-Widgets ohne Namen
-  (`items_provider.dart` „Shopping List“). Der Übersetzungstest prüft nur Screens und Bausteine, nicht `lib/data`.
+- **Alte Rezepte mit E-Mail als Autorname (G8):** Neue Rezepte speichern seit G8 keine E-Mail mehr, und die App zeigt
+  einen gespeicherten Namen mit `@` als „Unbekannt“. In der Tabelle stehen die alten Zeilen aber weiter, und `recipes`
+  ist für alle lesbar. Bereinigen per Migration (SQL-Editor, Owner):
+  `update public.recipes set author_name = '' where author_name like '%@%';`
+- **Push-Texte auf Englisch (G9):** „{name} checked off/added "…"“ an Listenmitglieder (`item_repository.dart`, auch
+  über Avo) ist fest englisch, Ersatzname „Someone“. Über `AppTranslations` in der App-Sprache des Absenders
+  (`pushLanguageCode()`) wie Kostenteilung, Beitritt und Bewertung, besser auf dem Server je Empfänger (wie die
+  Bewertungs-Push seit G8). Ebenso englisch: der Listenname des Home-Widgets ohne Namen (`items_provider.dart`
+  „Shopping List“). Der Übersetzungstest prüft nur Screens und Bausteine, nicht `lib/data`.
 - **Siri-Rezeptsuche mit „&“ (G9-Review):** `ios/Runner/AppIntents.swift` kodiert die Suche mit
   `.urlQueryAllowed`, das `&`, `+` und `=` nicht kodiert; „Pasta & Salat“ kommt als „Pasta “ an. Fix in Swift mit einem
   Zeichensatz ohne diese Zeichen (danach Simulator-Build).
 - **Tiefere `shoply://`-Pfade ohne Route:** `mapCustomSchemeLink` behält bei Teil-B-Bereichen den Pfad
   (`shoply://avo/voice` → `/avo/voice`), für den es keine Route gibt (Fehlerseite). Heute erzeugt niemand solche Links;
   wer einen einführt, legt die Route an oder mappt auf die Wurzel.
-- **Bewertungs-Push nur einmal (G8):** Die Push-Function erlaubt die Push an eine Rezept-Autorin nur bis 10 Minuten
-  nach der ersten Bewertung (`recipe_ratings.created_at`). Wer seine Bewertung löscht und neu anlegt, bekommt eine
-  weitere. Ganz schließen: Tabelle „Bewertungs-Push gesendet“ (Rezept, Person) per kleiner Migration, die Function
-  schreibt und prüft sie.
 - Kalorien (nach F6, 27.11.2026): Woche (S15) und Challenges (S19) neu in D2 bauen (heute ausgeblendet, Pfade leiten
   aufs Tagebuch; laufende Challenges lassen sich in der App nicht mehr einchecken). Dann auch den Text von
   `get_challenge_status` in `supabase/functions/_shared/avo_tools.ts` prüfen („happens in the app“) und deployen.

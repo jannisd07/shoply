@@ -336,7 +336,11 @@ lokalen Providern: `/history` (V4, Monatsrückblick), `/history/:tripId` (V5), `
   `send-push-notification`, Aufruf über `PushNotificationService.sendToUsers` / `sendToListMembers`. Die App schickt
   User-IDs (`user_ids`); die Function prüft je Empfänger „selbst oder gemeinsame Liste“, liest die Tokens mit dem
   Service-Key und löscht von FCM als `UNREGISTERED` gemeldete Tokens selbst. Antwortet noch die alte Function
-  (`400 FCM token required`), schickt die App bis zum Neustart wie früher je Token (G8).
+  (`400 FCM token required`), schickt die App bis zum Neustart wie früher je Token (G8). Mehr als 100 Empfänger gehen
+  in Blöcken zu 100. Die Bewertungs-Push (`type: recipe_rating`) baut die Function selbst in der Sprache der
+  Empfängerin und nur einmal je Rezept und Person (`recipe_rating_pushes`); Texte, die die App selbst baut
+  (Beitritt, Kostenteilung, für die alte Function auch die Bewertung), stehen in `translations/notifications.dart`
+  und gehen in der App-Sprache des Absenders (`pushLanguageCode()`).
 
 ## Offline und Cache
 

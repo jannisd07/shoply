@@ -28,7 +28,8 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
 - Konto löschen bestätigt mit einer wirklich verknüpften Identität (Apple, Google, sonst E-Mail-Code) statt immer mit
   der, mit der das Konto angelegt wurde.
 - „Offene Beträge“: „Bezahlt“ und „Widerrufen“ kurz hintereinander schicken der anderen Person keine zweite Push mehr.
-- Kein festes Englisch mehr als Listentitel; Pushes in der App-Sprache; alte `AppLocalizations`-Getter entfernt;
+- Kein festes Englisch mehr als Listentitel; Pushes der Kostenteilung, „Mitglied beigetreten“ und „Neue Bewertung“
+  (die letzten beiden aus G8) in der App-Sprache der Absenderin; alte `AppLocalizations`-Getter entfernt;
   Übersetzungstest prüft beide Sprachen, Platzhalter und feste Wörter in Screens.
 
 ## 2026-12-13: Echte iOS-26-Tab-Bar (Nacht-Paket G1)
@@ -55,9 +56,15 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
   Wächter für `owner_id`, `role` und `joined_at`. Stufe 2 (`20261213000100_g8_close_open_reads.sql`, erst wenn alle
   Geräte den neuen Build haben) schließt das Lesen fremder Listen und Profile und das Selbst-Eintragen. Getestet mit
   PGlite gegen einen Nachbau der Produktions-Regeln, auch zusammen mit `delete_account` (F9).
-- `send-push-notification` schickt per User-ID, prüft „selbst oder gemeinsame Liste“ (Ausnahme: die Bewertungs-Push an
-  die Autorin eines Rezepts, das man gerade bewertet hat), liest Tokens nur noch auf dem Server und löscht tote Tokens
-  selbst; der alte `{token}`-Aufruf alter Builds geht weiter.
+- `send-push-notification` schickt per User-ID, prüft „selbst oder gemeinsame Liste“, liest Tokens nur noch auf dem
+  Server und löscht tote Tokens selbst; der alte `{token}`-Aufruf alter Builds geht weiter. Die Bewertungs-Push an die
+  Autorin eines gerade bewerteten Rezepts baut der Server selbst (Rezeptname, Note, Sprache der Empfängerin) und schickt
+  sie je Rezept und Person nur einmal (Merker `recipe_rating_pushes`).
+- Nach der Abnahme (Fix-Runde): Wächter lässt App-Rollen nur sich selbst eintragen, als Mitglied nur in geteilte
+  Listen; Migrationen in einer Transaktion, Stufe 2 prüft am Ende auf übrig gebliebene offene Regeln; Rückweg für
+  Stufe 2 in `supabase/rollback/`. Die App fällt nur noch bei „RPC fehlt“ auf den alten Weg zurück (nicht bei jedem
+  `42883`), schickt Pushes in Blöcken zu 100, Beitritts- und Bewertungs-Push, Rezept-Teilen-Text und „Unbekannt“ sind
+  zweisprachig, neue Rezepte speichern nie eine E-Mail als Autorname.
 - Die App tritt per RPC bei, holt Mitgliedernamen, Rezept-Autoren und „hinzugefügt von“ über `PublicProfileService` und
   schickt Pushes per User-ID; fehlen RPC oder neue Function, nimmt sie bis zum Neustart den alten Weg.
   `web/list.html` liest keine Listen mehr mit dem anon key (lief nie). Schritte für den Owner: `OWNER.md` §1.

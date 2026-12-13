@@ -122,6 +122,31 @@ OPEN-ISSUES §1, OWNER.md §1. **Nichts wird angewendet oder deployt**; der Owne
     hinein (Produktfrage §4), Rechte-Prüfung der Function liest höchstens 1000 Mitgliedschaften (scheitert sicher:
     „nicht erlaubt“, nie „erlaubt“; bei heute 65 Listen kein Thema), Rückfall-Merker überleben in einer laufenden App
     die Migration (Neustart genügt, steht in OWNER.md).
+14. **Abnahme durch Dirigent B (01:40), Fix-Runde 2.** Ändert 12 und Teile von 3, 6 und 7:
+    - *Bewertungs-Push baut der Server.* Für `data.type = recipe_rating` nimmt die Function immer den Bewertungs-Weg
+      (auch unter Listenpartnern): Titel und Text aus Rezeptname und `rating` der Datenbank in der Sprache der
+      Empfängerin (`users.language`, sonst Deutsch), Name des Bewertenden aus `display_name` (mit `@` oder leer:
+      „Jemand“/„Someone“), Text des Clients wird ignoriert, an FCM gehen nur `type` und `recipeId`. Vor dem Senden
+      trägt sie (Rezept, Person) in die neue Tabelle `recipe_rating_pushes` ein (Stufe 1, RLS ohne Regeln, nur
+      Service-Key); steht das Paar schon drin, geht keine zweite Push raus. Damit ist die Rest-Lücke aus 12 zu
+      (`recipe_ratings` erlaubt Update aller Spalten und Löschen). Zwischen (a) und (b) fehlt die Tabelle: dann gehen
+      keine Bewertungs-Pushes raus (sicher statt offen); OWNER.md sagt „(b) gleich nach (a)“.
+    - *Wächter `list_members` enger.* App-Rollen tragen nur noch sich selbst ein, als Mitglied nur in geteilte Listen
+      (`is_shared`). Vorher hätte man bis Stufe 2 fremde IDs in die eigene Liste schreiben und darüber Pushes und
+      Profile freischalten können. Alte Builds schreiben nur die eigene Zeile (createList, Beitreten per Code).
+    - *Migrationen in `begin; … commit;`*, Stufe 2 prüft am Ende, dass keine weitere offene INSERT-Regel auf
+      `list_members` und keine weitere Leseregel auf `users` übrig ist, sonst bricht sie ab und ändert nichts.
+    - *Rückweg für (d)* als Datei `supabase/rollback/20261213000100_g8_close_open_reads_down.sql` (nicht in
+      `migrations/`, damit `db push` sie nie nimmt), getestet in PGlite.
+    - *Rückfall der App nur bei „RPC fehlt“:* `PGRST202`, oder `42883` bzw. „could not find the function“ nur, wenn die
+      Meldung die gerufene RPC nennt; ein `42883` aus einem Trigger ist ein echter Fehler.
+    - *Pushes in Blöcken zu 100* (mehr nimmt die Function nicht an).
+    - *Zweisprachig* (Wunsch aus G9): Beitritts- und Bewertungs-Push in der App-Sprache des Absenders
+      (`pushLanguageCode()`, für den Weg über die alte Function), Rezept-Teilen-Text und „Unbekannt“ in der App-Sprache.
+      Neue Rezepte speichern nie eine E-Mail als Autorname (leer, Anzeige dann „Unbekannt“); alte Zeilen bereinigt erst
+      eine Owner-Migration (OPEN-ISSUES §5).
+    - *Nur notiert:* `g8_guard_list_owner` passt bei einer Besitz-Übergabe `list_members.role` nicht an; heute gibt es
+      keinen App-Weg dafür (nur `delete_account`, das die Rollen selbst setzt).
 
 ## Teile (parallel, Dateien getrennt)
 

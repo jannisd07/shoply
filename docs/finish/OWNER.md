@@ -58,41 +58,66 @@ jede Liste eintragen (auch als `owner` und mit beliebigem `joined_at`), als Mitg
 `docs/superpowers/specs/2026-12-13-server-rechte.md`. Die App ab G8 läuft in jedem Zwischenschritt; alte Builds
 laufen bis Schritt (d). Reihenfolge einhalten:
 
-- [ ] **(a) Push-Function deployen** (Pushes per User-ID, prüft „selbst oder gemeinsame Liste“, löscht tote Tokens
-      selbst; alte Builds mit `{token}` gehen weiter):
+- [ ] **Vorher: laufende Push-Function sichern** (Version 24 liegt nicht im Repo). In einem leeren Ordner
+      **außerhalb** des Repos, sonst überschreibt der Download die neue Function:
+      ```bash
+      mkdir -p ~/g8-sicherung/supabase
+      supabase functions download send-push-notification --project-ref rtwzzerhgieyxsijemsd \
+        --workdir ~/g8-sicherung --use-api
+      ```
+      Liegt danach unter `~/g8-sicherung/supabase/functions/send-push-notification/`. Rückweg zu Version 24, falls nach
+      (a) etwas klemmt: `supabase functions deploy send-push-notification --project-ref rtwzzerhgieyxsijemsd
+      --no-verify-jwt --workdir ~/g8-sicherung`. (Kennt deine CLI `--use-api` nicht, ohne den Schalter; dann braucht
+      sie Docker.)
+- [ ] **(a) Push-Function deployen** (Pushes per User-ID, prüft „selbst oder gemeinsame Liste“, baut die
+      Bewertungs-Push selbst, löscht tote Tokens selbst; alte Builds mit `{token}` gehen weiter):
       ```bash
       supabase functions deploy send-push-notification --project-ref rtwzzerhgieyxsijemsd --no-verify-jwt
       ```
       `--no-verify-jwt` hält die heutige Einstellung (Version 24 läuft so); die Function prüft das Login selbst.
-      Danach in der App eine Liste mit Jannis teilen und einen Artikel hinzufügen: Push kommt an (sobald §3 APNs
-      geklärt ist), Logs der Function zeigen `sent: 1`.
-- [ ] **(b) Stufe 1 anwenden** (jederzeit, bricht nichts): Inhalt von
+      Rauchtest mit einem Build ab `main` 436311b (G8) auf einem **echten iPhone** (`flutter run -d <iPhone>`; der
+      Simulator bekommt keine FCM-Pushes) oder dem nächsten TestFlight-Build: eine mit Jannis geteilte Liste öffnen und
+      einen Artikel hinzufügen. Im Dashboard unter Edge Functions → `send-push-notification` → Logs steht dann eine
+      Zeile `[send-push-notification] mode=user_ids recipients=1 sent=1 skipped=0 removed=0 failed=0 not_allowed=0`.
+      Solange APNs nicht geklärt ist (§3), steht dort `failed=1 fcm_errors=…` statt `sent=1`; wichtig ist
+      `not_allowed=0`. Ab (a) bekommen **Bewertungs-Pushes alter Builds 403** (sie schicken ein Token, und auf diesem Weg
+      erlaubt die neue Function nur sich selbst und Listenpartner); mit dem G8-Build gehen sie wieder, sobald (b) angewendet ist.
+- [ ] **(b) Stufe 1 anwenden**, gleich nach (a) (bricht nichts; bis dahin gehen auch neue Bewertungs-Pushes nicht,
+      weil ihr Merker `recipe_rating_pushes` fehlt): Inhalt von
       `supabase/migrations/20261213000000_g8_server_rights.sql` im **SQL-Editor** ausführen. Neu: RPCs
-      `join_list_with_code` und `get_public_profiles`, Wächter für `owner_id`, `role` und `joined_at`. Prüfen:
+      `join_list_with_code` und `get_public_profiles`, Wächter für `owner_id`, `role` und `joined_at` (Einträge in
+      `list_members` nur noch für sich selbst, als Mitglied nur in geteilte Listen), Tabellen `list_join_attempts` und
+      `recipe_rating_pushes`. Prüfen:
       ```sql
       select proname from pg_proc where proname in ('join_list_with_code', 'get_public_profiles');
       select tgname from pg_trigger where tgname like 'g8_guard%';
+      select to_regclass('public.recipe_rating_pushes'), to_regclass('public.list_join_attempts');
       ```
-      Erwartet: zwei Funktionen, zwei Trigger. Danach App neu starten und einmal per Code einer Liste beitreten
-      (zweites Konto) und die Mitglieder einer geteilten Liste ansehen (Namen da).
-- [ ] **(c) Den Build mit G8 auf alle Geräte bringen** (TestFlight, Mama, Jannis, beide Macs).
+      Erwartet: zwei Funktionen, zwei Trigger, zwei Tabellen. Danach App neu starten und einmal per Code einer Liste
+      beitreten (zweites Konto) und die Mitglieder einer geteilten Liste ansehen (Namen da).
+- [ ] **(c) Den Build mit G8 auf alle Geräte bringen** (TestFlight, Mama, Jannis, beide Macs). Prüfsignal, dass kein
+      altes Gerät mehr läuft: **14 Tage lang keine Zeile `mode=token`** in den Logs von `send-push-notification`
+      (Dashboard → Logs, Suche `mode=token`). Erst dann (d).
 - [ ] **(d) Stufe 2 anwenden**, erst nach (a)–(c): Inhalt von
       `supabase/migrations/20261213000100_g8_close_open_reads.sql` im SQL-Editor ausführen (bricht mit klarer
-      Meldung ab, wenn Stufe 1 fehlt). **Nicht mit `supabase db push`**: das nähme beide Stufen auf einmal und sperrte
-      alte Builds sofort aus. Prüfen:
+      Meldung ab und ändert nichts, wenn Stufe 1 fehlt oder danach noch eine offene Regel übrig wäre). **Nicht mit
+      `supabase db push`**: das nähme beide Stufen auf einmal und sperrte alte Builds sofort aus. Prüfen:
       ```sql
       select tablename, policyname, cmd from pg_policies
       where schemaname = 'public' and tablename in ('users', 'shopping_lists', 'list_members')
       order by tablename, cmd, policyname;
       ```
       Erwartet: keine Regel „Anyone can find shared lists by share code“, „Anyone can join shared lists“, „Users can
-      join lists“, „Allow … fcm_tokens“ mehr; neu „Owners add their own row“. Danach die App einmal neu starten
-      (sie merkt sich bis zum Neustart, ob die neuen Wege fehlen) und prüfen: Listen, Mitgliedernamen, Beitreten per
-      Code, eine Push an Jannis.
+      join lists“, „Owners can add members“ und keine `true`-Leseregel auf `users` mehr; neu „Owners add their own
+      row“. Danach die App einmal neu starten (sie merkt sich bis zum Neustart, ob die neuen Wege fehlen) und prüfen:
+      Listen, Mitgliedernamen, Beitreten per Code, eine Push an Jannis.
+      **Rückweg**, falls nach (d) ein Gerät mit altem Build nicht mehr beitreten kann oder keine Namen zeigt: Inhalt von
+      `supabase/rollback/20261213000100_g8_close_open_reads_down.sql` im SQL-Editor ausführen (stellt die alten
+      Regeln wörtlich wieder her, Stufe 1 bleibt). Nie mit `db push`; die Datei liegt absichtlich nicht in `migrations/`.
 - [ ] Gut zu wissen: Wer aus einer Liste entfernt wurde, kommt mit dem alten Code wieder hinein; zum Aussperren in der
       Liste einen neuen Code erzeugen (Produktfrage in OPEN-ISSUES §4). Nach (b) meldet der Supabase-Advisor die zwei
-      neuen RPCs unter „Signed-In Users Can Execute SECURITY DEFINER Function“ und `list_join_attempts` unter „RLS
-      Enabled No Policy“: beides gewollt.
+      neuen RPCs unter „Signed-In Users Can Execute SECURITY DEFINER Function“ und `list_join_attempts` sowie
+      `recipe_rating_pushes` unter „RLS Enabled No Policy“: alles gewollt.
 - [ ] Alten Gemini-Key loswerden: Zeile `geminiApiKey` aus `lib/core/config/env.dart` löschen (auf beiden Macs, wird
       nirgends benutzt; im Release-Build 1.2.0 steckt er nachweislich nicht, aber in alten Builds), den Key in Google AI
       Studio widerrufen. Falls du die CI nutzt: Secret `ENV_DART_BASE64` neu
