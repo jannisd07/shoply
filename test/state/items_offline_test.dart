@@ -248,12 +248,44 @@ class _Server extends Fake implements ItemRepository {
   void sendItemToggledNotification(ShoppingItemModel item) =>
       pushes.add('toggled ${item.name}');
 
-  @override
-  void subscribeToItemChanges(String listId, void Function() onUpdate) =>
-      realtime = onUpdate;
+  /// An unfiltered DELETE event of `shopping_items` (only the id), through
+  /// the repository's own listener (G12-B).
+  void Function(String itemId)? deleteEvent;
 
   @override
-  void unsubscribeFromItemChanges(String listId) => realtime = null;
+  void subscribeToItemChanges(
+    String listId,
+    void Function() onUpdate, {
+    bool Function(String itemId)? hasItem,
+  }) {
+    realtime = onUpdate;
+    final listener = hasItem == null
+        ? null
+        : ItemRepository.deleteListener(
+            hasItem: hasItem,
+            isOwnEcho: (_) => false,
+            onUpdate: onUpdate,
+          );
+    deleteEvent = listener == null
+        ? null
+        : (id) => listener(
+            PostgresChangePayload(
+              schema: 'public',
+              table: 'shopping_items',
+              commitTimestamp: DateTime.now(),
+              eventType: PostgresChangeEvent.delete,
+              newRecord: const {},
+              oldRecord: {'id': id},
+              errors: null,
+            ),
+          );
+  }
+
+  @override
+  void unsubscribeFromItemChanges(String listId) {
+    realtime = null;
+    deleteEvent = null;
+  }
 }
 
 var _lists = 0;
@@ -1458,6 +1490,73 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
       await pumpEventQueue();
       expect(ids(n), contains('k'));
+    });
+
+    // G12-B: a DELETE filtered on list_id never arrives; the unfiltered one
+    // carries only the id.
+    test("partner deletes: gone without any own change", () async {
+      final (n, _) = await openList();
+      server.rows.remove('e');
+      server.deleteEvent!('e');
+      await settleAll();
+      expect(ids(n), isNot(contains('e')));
+    });
+
+    test('a delete of another list loads nothing', () async {
+      final (n, _) = await openList();
+      final loads = server.loads;
+      server.deleteEvent!('item-of-another-list');
+      await settleAll();
+      expect(server.loads, loads);
+      expect(ids(n), contains('e'));
+    });
+
+    test('my own delete loads nothing when its event comes', () async {
+      final (n, _) = await openList();
+      await n.deleteItem('b');
+      await settleAll();
+      final loads = server.loads;
+      server.deleteEvent!('b');
+      await settleAll();
+      expect(server.loads, loads);
+    });
+
+    test('a retry waits for a direct write in flight', () async {
+      const retry = [Duration(milliseconds: 50)];
+      final (n, _) = await openList(retryDelays: retry);
+      server.offline = true;
+      await n.loadItems(); // fails: tried again in 50 ms
+      server.offline = false;
+      final gate = Completer<void>();
+      server.slow = gate.future;
+      final price = n.setPrice('m', const ItemPrice(price: 1.29));
+      await pumpEventQueue();
+      final loads = server.loads;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(server.loads, loads, reason: 'no load while the price is written');
+
+      gate.complete();
+      await price;
+      await settleAll();
+      expect(server.loads, greaterThan(loads));
+      expect(row(n, 'm').price, 1.29);
+    });
+
+    test('leaving the list starts the retries over', () async {
+      const retry = [Duration(milliseconds: 50), Duration(seconds: 30)];
+      final (n, _) = await openList(retryDelays: retry);
+      server.offline = true;
+      await n.loadItems(); // fails: next try after 50 ms
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      // That one failed too: the next would come after 30 s.
+      n.stopRealtime();
+      n.startRealtime(); // behind: loads at once, fails again
+      await pumpEventQueue();
+      server.offline = false;
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await pumpEventQueue();
+      expect(ids(n), contains('k'), reason: 'the short pause again');
     });
 
     test('nobody looking: a failed load waits for the list to open', () async {

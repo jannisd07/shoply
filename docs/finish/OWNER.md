@@ -197,6 +197,13 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       Studio widerrufen. Falls du die CI nutzt: Secret `ENV_DART_BASE64` neu
       erzeugen (`base64 -i lib/core/config/env.dart | pbcopy`).
 - [ ] In der Claude Console eine harte Monatsgrenze setzen (OPEN-ISSUES §1).
+- [ ] *Gut zu wissen, nichts zu tun (G12-B, 13.12.2026):* Partner-Löschungen kommen per Realtime an, weil die App
+      seit G12-B zusätzlich **alle** Lösch-Ereignisse von `shopping_items` hört (ohne Filter: Supabase kann
+      DELETE-Ereignisse grundsätzlich nicht filtern, auch nicht mit `replica identity full`; sie tragen nur die
+      Artikel-ID, die App nimmt nur IDs der offenen Liste). Jedes Gerät mit offener Liste bekommt so jede Löschung
+      aller Nutzer (nur IDs, zählt aufs Realtime-Kontingent). Erst bei vielen Nutzern lohnt der saubere Weg: ein
+      DB-Trigger mit `realtime.broadcast_changes` auf ein privates Thema je Liste, dann kann der Listener in einem
+      App-Update weg. `replica identity full` hilft hier **nicht**.
 
 ## 2. Supabase vor TestFlight
 

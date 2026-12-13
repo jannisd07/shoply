@@ -338,7 +338,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   /// Reloads when the connection is back while someone looks at the list
   /// (realtime on); otherwise [startRealtime] catches up later.
   void _onConnectivity(bool online) {
-    if (online && mounted && _realtimeActive) loadItems();
+    if (online && mounted && _realtimeActive) _loadUnlessWriting();
   }
 
   static ItemWriteQueue _memoryQueue(ItemRepository repository) =>
@@ -377,14 +377,24 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   void startRealtime() {
     if (_realtimeActive || !mounted) return;
     _realtimeActive = true;
-    _repository.subscribeToItemChanges(listId, _onRemoteChange);
+    _repository.subscribeToItemChanges(
+      listId,
+      _onRemoteChange,
+      hasItem: _hasItem,
+    );
     final lastSync = _lastSyncedAt;
     if (_behind ||
         lastSync != null &&
             DateTime.now().difference(lastSync) > const Duration(seconds: 2)) {
-      loadItems();
+      _loadUnlessWriting();
     }
   }
+
+  /// Whether [itemId] is on this list as shown (for the unfiltered delete
+  /// events of the realtime channel; an own delete is gone from it).
+  /// A channel still leaving after [dispose] may deliver one more event.
+  bool _hasItem(String itemId) =>
+      mounted && (state.valueOrNull?.any((i) => i.id == itemId) ?? false);
 
   void stopRealtime() {
     if (!_realtimeActive) return;
@@ -393,7 +403,19 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     if (_realtimeDebounce?.isActive ?? false) _behind = true;
     _realtimeDebounce?.cancel();
     _retry?.cancel();
+    // Opened again later, it starts with the short pause.
+    _retries = 0;
     _repository.unsubscribeFromItemChanges(listId);
+  }
+
+  /// Loads at once, unless direct writes are in flight: then once they
+  /// landed (a load meanwhile could show a half-written state).
+  void _loadUnlessWriting() {
+    if (_pendingWrites > 0) {
+      _reloadWanted = true;
+      return;
+    }
+    loadItems();
   }
 
   /// A change of the list on the server (a partner's realtime event, or a
@@ -489,7 +511,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     final delay = _retryDelays[_retries.clamp(0, _retryDelays.length - 1)];
     _retries++;
     _retry = Timer(delay, () {
-      if (mounted && _behind && _realtimeActive) loadItems();
+      if (mounted && _behind && _realtimeActive) _loadUnlessWriting();
     });
   }
 

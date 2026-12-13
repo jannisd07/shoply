@@ -758,13 +758,37 @@ class ItemRepository {
     }
   }
 
-  /// Subscribe to item changes for a specific list
-  void subscribeToItemChanges(String listId, void Function() onUpdate) {
+  /// Subscribe to item changes for a specific list.
+  ///
+  /// [hasItem] says whether an item id is on the open list. With it the
+  /// channel also hears deletes of `shopping_items` without a filter:
+  /// Postgres Changes cannot filter DELETE events (Supabase docs,
+  /// "Delete events are not filterable", whatever the replica identity), so
+  /// a partner's delete stayed on screen (G12-B). Such an event comes for
+  /// every deleted item (RLS does not apply to DELETE events, they carry
+  /// only the id); only ids of this list count, see [deleteListener].
+  void subscribeToItemChanges(
+    String listId,
+    void Function() onUpdate, {
+    bool Function(String itemId)? hasItem,
+  }) {
     // Don't create duplicate subscriptions
     if (_channels.containsKey(listId)) return;
 
-    _channels[listId] = _supabase.client
-        .channel('shopping_items_$listId')
+    var channel = _supabase.client.channel('shopping_items_$listId');
+    if (hasItem != null) {
+      channel = channel.onPostgresChanges(
+        event: PostgresChangeEvent.delete,
+        schema: 'public',
+        table: 'shopping_items',
+        callback: deleteListener(
+          hasItem: hasItem,
+          isOwnEcho: _isOwnEcho,
+          onUpdate: onUpdate,
+        ),
+      );
+    }
+    _channels[listId] = channel
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',
@@ -785,6 +809,22 @@ class ItemRepository {
         .subscribe(reloadOnJoin(onUpdate));
     debugPrint('✅ [ITEM_REPO] Realtime subscription opened for list $listId');
   }
+
+  /// The callback for unfiltered DELETE events of `shopping_items`: only an
+  /// id on the open list ([hasItem]) that this device did not delete itself
+  /// ([isOwnEcho]) reloads ([onUpdate]). Ids of other lists are ignored
+  /// without a log line.
+  @visibleForTesting
+  static void Function(PostgresChangePayload payload) deleteListener({
+    required bool Function(String itemId) hasItem,
+    required bool Function(PostgresChangePayload payload) isOwnEcho,
+    required void Function() onUpdate,
+  }) => (payload) {
+    final id = payload.oldRecord['id'];
+    if (id is! String || !hasItem(id)) return;
+    if (isOwnEcho(payload)) return;
+    onUpdate();
+  };
 
   /// The status callback of a list channel: every `subscribed` counts as a
   /// change ([onUpdate] reloads). Realtime delivers only what happens after
