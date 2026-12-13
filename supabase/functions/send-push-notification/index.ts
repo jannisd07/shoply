@@ -101,7 +101,7 @@ const db: Db = {
   from: (table) => {
     const query = admin().from(table);
     return {
-      select: (columns) => wrap(query.select(columns) as unknown as Builder),
+      select: (columns, options) => wrap(query.select(columns, options) as unknown as Builder),
       update: (values) => wrap(query.update(values) as unknown as Builder),
       insert: (values) => wrap(query.insert(values) as unknown as Builder),
     };

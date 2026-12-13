@@ -12,6 +12,7 @@ import {
   clampRating,
   createHandler,
   HOLDER_ROW_CAP,
+  MAX_TOKEN_CHARS,
   type Db,
   type DbQuery,
   type DbResult,
@@ -154,6 +155,8 @@ interface Executed {
   table: string;
   op: "select" | "update" | "insert";
   columns?: string;
+  /** select(..., { count: "exact" }) */
+  countExact?: boolean;
   values?: Row;
   filters: Filter[];
 }
@@ -170,6 +173,8 @@ class FakeDb implements Db {
   failWith?: (spec: Executed) => unknown;
   /** Runs right before an update (a write racing the cleanup). */
   beforeUpdate?: () => void;
+  /** PostgREST's max-rows: a select returns at most this many rows (the exact count stays). */
+  maxRows?: number;
 
   constructor(tables: Tables) {
     this.tables = tables;
@@ -177,7 +182,8 @@ class FakeDb implements Db {
 
   from(table: string): DbTable {
     return {
-      select: (columns) => this.query({ table, op: "select", columns, filters: [] }),
+      select: (columns, options) =>
+        this.query({ table, op: "select", columns, countExact: options?.count === "exact", filters: [] }),
       update: (values) => this.query({ table, op: "update", values, filters: [] }),
       insert: (values) => this.query({ table, op: "insert", values, filters: [] }),
     };
@@ -236,9 +242,13 @@ class FakeDb implements Db {
       return { data: null, error: null };
     }
     const columns = (spec.columns ?? "").split(",").map((c) => c.trim());
+    const found = rows.filter(matches);
     return {
-      data: rows.filter(matches).map((row) => Object.fromEntries(columns.map((c) => [c, row[c] ?? null]))),
+      data: found.slice(0, this.maxRows ?? found.length).map((row) =>
+        Object.fromEntries(columns.map((c) => [c, row[c] ?? null]))
+      ),
       error: null,
+      ...(spec.countExact ? { count: found.length } : {}),
     };
   }
 }
@@ -609,18 +619,41 @@ Deno.test("shared token: the holder check reads every row with the token, not on
   assertEquals(h.sends, []);
 });
 
-Deno.test("shared token: a failed holder check sends nothing and answers 500 without details", async () => {
-  for (const request of [() => toUsers([CALLER, MEMBER]), () => ratingPush([AUTHOR])]) {
+Deno.test("shared token: a failed holder check withholds its tokens (skipped, 200), nothing is sent", async () => {
+  for (const [request, recipients] of [[() => toUsers([CALLER, MEMBER]), 2], [() => ratingPush([AUTHOR]), 1]] as const) {
     const h = harness();
     h.db.failWith = (q) =>
       q.table === "users" && q.op === "select" && q.filters.some((f) => f.column === "fcm_token")
         ? { message: "statement timeout" }
         : undefined;
-    await assertError(await h.handler(request()), 500, "Internal error");
+    const res = await h.handler(request());
+    assertEquals(await bodyOf(res), counts(0, recipients, 0, 0, 0));
     assertEquals(h.sends, []);
     assertEquals(h.state.oauthCalls, 0);
-    assert(h.logs.some((l) => l.includes("error=db")));
+    assert(h.logs.some((l) => l.includes(` holder_check_failed=${recipients}`)));
   }
+});
+
+Deno.test("shared token: one failed holder block withholds only its own tokens, the others are delivered", async () => {
+  const h = harness();
+  const ids: string[] = [];
+  for (let i = 0; i < 25; i++) {
+    const id = `d0000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    ids.push(id);
+    h.db.tables.users.push({ id, fcm_token: `fcm:many-${i}` });
+    h.db.tables.list_members.push({ list_id: L1, user_id: id, role: "member" });
+  }
+  // The second block (tokens 20-24) fails; the first block's 20 still go out.
+  h.db.failWith = (q) =>
+    q.table === "users" && q.op === "select" &&
+      q.filters.some((f) => f.column === "fcm_token" && (f.value as string[]).includes("fcm:many-24"))
+      ? { message: "statement timeout" }
+      : undefined;
+  const res = await h.handler(toUsers(ids));
+  assertEquals(await bodyOf(res), counts(20, 5, 0, 0, 0));
+  assertEquals(sentTokens(h).length, 20);
+  assertFalse(sentTokens(h).some((t) => ["fcm:many-20", "fcm:many-24"].includes(t)));
+  assert(h.logs.some((l) => l.includes(" holder_check_failed=5")));
 });
 
 Deno.test("shared token: the holder check goes in blocks of at most 20 tokens", async () => {
@@ -638,14 +671,42 @@ Deno.test("shared token: the holder check goes in blocks of at most 20 tokens", 
   assertEquals(checks.map((q) => (q.filters[0].value as string[]).length), [20, 20, 5]);
 });
 
-Deno.test("shared token: a holder block that may be cut at the row cap sends nothing (500)", async () => {
+Deno.test("shared token: a holder block cut at max-rows (exact count above the rows) withholds its tokens", async () => {
   const h = harness();
-  // A second own account holds a junk token that HOLDER_ROW_CAP rows share, so the
-  // capped answer could leave out the victim's row holding the other token.
+  // A second own account holds a junk token that many rows share, so the
+  // cut answer could leave out the victim's row holding the other token.
+  h.db.maxRows = 50;
+  h.db.user(MEMBER)!.fcm_token = "fcm:junk";
+  for (let i = 0; i < 60; i++) h.db.tables.users.push({ id: `junk-${i}`, fcm_token: "fcm:junk" });
+  h.db.tables.users.push({ id: UNKNOWN, fcm_token: T_CALLER });
+  assertEquals(await bodyOf(await h.handler(toUsers([CALLER, MEMBER]))), counts(0, 2, 0, 0, 0));
+  assertEquals(h.sends, []);
+  const check = h.db.executed.find((q) => q.table === "users" && q.filters.some((f) => f.column === "fcm_token"));
+  assert(check?.countExact, "the holder check asks for the exact count");
+});
+
+Deno.test("shared token: without a count a block of HOLDER_ROW_CAP rows still fails closed", async () => {
+  const h = harness();
   h.db.user(MEMBER)!.fcm_token = "fcm:junk";
   for (let i = 0; i < HOLDER_ROW_CAP; i++) h.db.tables.users.push({ id: `junk-${i}`, fcm_token: "fcm:junk" });
-  await assertError(await h.handler(toUsers([CALLER, MEMBER])), 500, "Internal error");
+  const plain = h.db.from.bind(h.db);
+  // A PostgREST that ignores the count option.
+  h.db.from = (table) => {
+    const t = plain(table);
+    return { ...t, select: (columns) => t.select(columns) };
+  };
+  assertEquals(await bodyOf(await h.handler(toUsers([CALLER, MEMBER]))), counts(0, 2, 0, 0, 0));
   assertEquals(h.sends, []);
+});
+
+Deno.test("shared token: a token longer than MAX_TOKEN_CHARS is not delivered", async () => {
+  const h = harness();
+  h.db.user(CALLER)!.fcm_token = "x".repeat(MAX_TOKEN_CHARS + 1);
+  assertEquals(await bodyOf(await h.handler(toUsers([CALLER, MEMBER]))), counts(1, 1, 0, 0, 0));
+  assertEquals(sentTokens(h), [T_MEMBER]);
+  const ok = harness();
+  ok.db.user(CALLER)!.fcm_token = "x".repeat(MAX_TOKEN_CHARS);
+  assertEquals(await bodyOf(await ok.handler(toUsers([CALLER]))), counts(1, 0, 0, 0, 0));
 });
 
 Deno.test("shared token: a token that is not a plain FCM token is not delivered", async () => {

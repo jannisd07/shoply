@@ -182,10 +182,11 @@ fremden Gerät.
   alter Token-Weg (dort 403 „Recipient not allowed“). Prüfabfrage mit service_role über **alle** Zeilen mit dem Token,
   nicht nur die der Empfänger, in Blöcken zu 20 Tokens (kurze URL). Keine Zeile kann beweisen, dass sie die echte
   Besitzerin des Geräts ist; darum wird keine bevorzugt (auch nicht die neueste: die wäre die des Angreifers).
-- Ein Token, das kein reines FCM-Token ist (`[A-Za-z0-9_:-]`, höchstens 4096 Zeichen), wird ebenfalls nicht beliefert,
+- Ein Token, das kein reines FCM-Token ist (`[A-Za-z0-9_:-]`, höchstens 4096, seit dem Fix 512 Zeichen), wird ebenfalls nicht beliefert,
   damit eine Abwandlung („Token “ mit Leerzeichen) nicht am exakten Vergleich vorbeirutscht.
 - Fail closed: schlägt die Prüfabfrage fehl oder kommt ein Block mit 1000 Zeilen oder mehr zurück (PostgREST kürzt
-  dort, eine zweite Besitzerin könnte fehlen), wird für diese Anfrage nichts gesendet, Antwort 500 „Internal error“.
+  dort, eine zweite Besitzerin könnte fehlen), wird für diese Anfrage nichts gesendet, Antwort 500 „Internal error“
+  (seit dem G8-Folge-Fix unten nur noch je Block).
 - Antwort unverändert: Gesperrte zählen unter `skipped` (die App liest nur die Zahlen). Log zusätzlich
   `shared_token=` und `bad_token=` (Teile von `skipped`), alter Weg `mode=token result=shared_token|bad_token`; nie
   Tokens oder Ids. 15 neue/geänderte Deno-Tests (89 insgesamt), gegen den alten Handler alle rot.
@@ -201,10 +202,21 @@ heraus (nur solange es noch das dieses Geräts ist). Anmelden setzt das Token wi
   mitten im Speichern), bekommt keines der beiden Konten auf diesem Gerät Pushes, bis eines das Token abgibt (Abmelden,
   anderes Gerät, Mitteilungen aus). Bewusst hingenommen; alte Doppel räumt die SQL-Zeile in `OWNER.md` §1 mit (a) auf.
 - *Ein Konto, zwei Geräte:* unverändert (eine Spalte, das zuletzt gespeicherte Gerät gewinnt). Abmelden leert die
-  Spalte wie bisher auch dann, wenn sie schon das Token des anderen Geräts hält; das holt es sich beim nächsten Start
-  zurück.
+  Spalte nur, solange sie noch das Token dieses Geräts hält (G8-Folge-Fix).
 - *Nicht abgedeckt:* Ein Token, das in **keiner** Zeile mehr steht (Gerät abgemeldet, Mitteilungen aus), ist bei FCM
   weiter gültig. Wer es vorher abgegriffen hat, kann es als einzige Besitzerin eintragen. Stufe 2 (d) beendet das
   Abgreifen; schon abgegriffene Tokens sterben erst, wenn die App beim Abmelden ihr FCM-Token löscht
   (`FirebaseMessaging.deleteToken()`, braucht einen Test auf einem echten Gerät, OPEN-ISSUES §2).
 - *Mengenlimit je Aufrufer:* fehlt weiter, Owner-Entscheidung (OPEN-ISSUES §2), bräuchte eine Migration.
+
+**G8-Folge-Fix (Nach-Review, 13.12. ca. 03:40, g12-b; nichts deployt):**
+- Fail closed nur noch je Block: Ein Prüf-Block, der fehlschlägt oder gekürzt sein kann, hält nur seine eigenen
+  Tokens zurück (zählen unter `skipped`, Log `holder_check_failed=`); die anderen Blöcke werden beliefert, keine 500
+  mehr für die ganze Anfrage. „Gekürzt“: `select(..., { count: "exact" })` meldet mehr Zeilen als geliefert; ohne
+  Zählung wie bisher ab 1000 Zeilen.
+- Token höchstens 512 Zeichen (`MAX_TOKEN_CHARS`, FCM-Tokens haben ca. 160); Kopfkommentar „never 500“ richtiggestellt.
+- App: `SupabaseService.signOut` nutzt `FCMService.releaseDeviceToken` (leert nur, solange die Zeile noch das Token
+  dieses Geräts hält) statt das bedingungslose `removeTokenForCurrentUser`; das zweite Gerät eines Kontos behält
+  seine Pushes. `FcmTokenSync._save` schreibt nicht mehr, wenn inzwischen ein anderes Konto (oder keins) angemeldet
+  ist (Google-Fall beim Konto-Löschen).
+- Tests: Deno 92/92 (3 neu, 2 angepasst), Dart `fcm_sign_out_test` + `startup_scheduler_test` je 1 neu.

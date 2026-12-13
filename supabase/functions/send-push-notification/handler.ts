@@ -41,7 +41,8 @@
 //    rating_check=already_sent; any other error, also the table not existing
 //    yet (42P01 / PGRST205), logs rating_check=failed. A send that fails after
 //    the insert is not retried.
-// Anything failing in 1-3 counts as not_allowed (200, never 500). Title and
+// Anything failing in 1-3 counts as not_allowed (200, not 500; a failed token
+// read or OAuth later is still 500, as in the user_ids form). Title and
 // body are built here in the recipient's users.language ('en' English, else
 // German) from the rater's display_name (trimmed, 60 chars; empty or with an
 // '@' -> "Jemand"/"Someone"), the recipe name (80 chars) and the rating
@@ -55,13 +56,16 @@
 // So a token that sits in more than one users row is never sent to: such a
 // row cannot prove it is the device's real owner. Checked with the service
 // role over ALL rows holding the token (not only the recipients'), in blocks
-// of TOKEN_CHECK_CHUNK tokens (a block of HOLDER_ROW_CAP rows or more may
-// be cut by PostgREST and fails closed); in the old form the owner lookup already is
-// that list. A token that is not a plain FCM token (FCM_TOKEN: letters,
-// digits, '_', '-', ':') is not sent either, so a variant of a foreign token
+// of TOKEN_CHECK_CHUNK tokens; in the old form the owner lookup already is
+// that list. A block that fails, or may have been cut at PostgREST's
+// max-rows (count: "exact" above the rows returned; without a count,
+// HOLDER_ROW_CAP rows or more), fails closed for its own tokens only: they
+// count as skipped (logged holder_check_failed=), the other blocks' tokens
+// are delivered. A token that is not a plain FCM token (FCM_TOKEN: letters,
+// digits, '_', '-', ':', at most MAX_TOKEN_CHARS) is not sent either, so a variant of a foreign token
 // (a trailing space, say) cannot slip past the exact-match check. Both count
 // as skipped in the answer and separately in the log (shared_token=,
-// bad_token=); the old form answers 403. A failed check sends nothing (500).
+// bad_token=); the old form answers 403.
 // Accepted cost: a device on which two accounts were signed in and the first
 // still holds the token gets no pushes until one of them gives it up; the
 // app clears its token before signing out (SupabaseService.signOut).
@@ -98,11 +102,13 @@ export const RATING_MARKER_TABLE = "recipe_rating_pushes";
 export const MAX_RATER_CHARS = 60;
 /** Tokens per holder-check query, so the PostgREST URL stays short (FCM tokens are about 160 characters). */
 export const TOKEN_CHECK_CHUNK = 20;
-/** Supabase's default PostgREST max-rows; a holder block this long may be cut and fails closed. */
+/** Supabase's default PostgREST max-rows; without an exact count a holder block this long may be cut and fails closed. */
 export const HOLDER_ROW_CAP = 1000;
+/** FCM registration tokens are about 160 characters; a longer value is never sent to. */
+export const MAX_TOKEN_CHARS = 512;
 
 /** What an FCM registration token looks like; anything else is never sent to. */
-const FCM_TOKEN = /^[A-Za-z0-9_:-]{1,4096}$/;
+const FCM_TOKEN = new RegExp(`^[A-Za-z0-9_:-]{1,${MAX_TOKEN_CHARS}}$`);
 export const MAX_RECIPE_NAME_CHARS = 80;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -113,6 +119,8 @@ const LOGGABLE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 export interface DbResult {
   data: unknown;
   error: unknown;
+  /** The total number of matching rows, with select(..., { count: "exact" }). */
+  count?: number | null;
 }
 
 /** The slice of the supabase-js query builder the handler uses. */
@@ -122,7 +130,7 @@ export interface DbQuery extends PromiseLike<DbResult> {
 }
 
 export interface DbTable {
-  select(columns: string): DbQuery;
+  select(columns: string, options?: { count: "exact" }): DbQuery;
   update(values: Record<string, unknown>): DbQuery;
   insert(values: Record<string, unknown>): DbQuery;
 }
@@ -474,27 +482,50 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
 
   /**
    * Every users row holding one of `tokens`, as token -> ids (service role, so
-   * rows outside the recipients count too). Throws DbError when a block fails
-   * or comes back with HOLDER_ROW_CAP rows or more: PostgREST cuts answers at
-   * its max-rows setting, and a cut answer could hide a second holder.
+   * rows outside the recipients count too), and the tokens whose block could
+   * not be checked: the block failed, or PostgREST may have cut it at its
+   * max-rows (more rows counted than returned), which could hide a second
+   * holder. Those fail closed in the caller; the other blocks still count.
    */
-  async function holdersOf(tokens: string[]): Promise<Map<string, Set<string>>> {
+  async function holdersOf(
+    tokens: string[],
+  ): Promise<{ holders: Map<string, Set<string>>; unchecked: Set<string> }> {
     const blocks: string[][] = [];
     for (let i = 0; i < tokens.length; i += TOKEN_CHECK_CHUNK) blocks.push(tokens.slice(i, i + TOKEN_CHECK_CHUNK));
-    const found = await Promise.all(
-      blocks.map((block) => rows(db.from("users").select("id, fcm_token").in("fcm_token", block), "token holders")),
-    );
-    if (found.some((block) => block.length >= HOLDER_ROW_CAP)) throw new DbError("token holders capped");
+    const found = await Promise.all(blocks.map(holderBlock));
     const holders = new Map<string, Set<string>>();
-    for (const row of found.flat()) {
-      const id = idOf(row.id);
-      const token = row.fcm_token;
-      if (!id || typeof token !== "string") continue;
-      const ids = holders.get(token) ?? new Set<string>();
-      ids.add(id);
-      holders.set(token, ids);
+    const unchecked = new Set<string>();
+    found.forEach((rowsOfBlock, i) => {
+      if (rowsOfBlock === null) {
+        for (const token of blocks[i]) unchecked.add(token);
+        return;
+      }
+      for (const row of rowsOfBlock) {
+        const id = idOf(row.id);
+        const token = row.fcm_token;
+        if (!id || typeof token !== "string") continue;
+        const ids = holders.get(token) ?? new Set<string>();
+        ids.add(id);
+        holders.set(token, ids);
+      }
+    });
+    return { holders, unchecked };
+  }
+
+  /** The rows of one holder block, or null when it failed or may be cut. */
+  async function holderBlock(block: string[]): Promise<Record<string, unknown>[] | null> {
+    let result: DbResult;
+    try {
+      result = await db.from("users").select("id, fcm_token", { count: "exact" }).in("fcm_token", block);
+    } catch {
+      return null;
     }
-    return holders;
+    if (result.error || !Array.isArray(result.data)) return null;
+    const cut = typeof result.count === "number"
+      ? result.count > result.data.length
+      : result.data.length >= HOLDER_ROW_CAP;
+    if (cut) return null;
+    return result.data.map((row) => asRecord(row) ?? {});
   }
 
   /**
@@ -510,7 +541,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
   ): Promise<Response> {
     const counts: Counts = { sent: 0, skipped: 0, removed: 0, failed: 0, not_allowed: recipients - allowed.size };
     // Parts of skipped, logged on their own: the shared-token lock (see the header).
-    const withheld = { shared: 0, bad: 0 };
+    const withheld = { shared: 0, bad: 0, unchecked: 0 };
     const errors = new Map<string, number>();
     const report = () => {
       const codes = [...errors].sort(([a], [b]) => a.localeCompare(b)).map(([code, n]) => `${code}:${n}`).join(",");
@@ -518,6 +549,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
         `mode=${mode} recipients=${recipients} sent=${counts.sent} skipped=${counts.skipped} ` +
           `removed=${counts.removed} failed=${counts.failed} not_allowed=${counts.not_allowed} ` +
           `shared_token=${withheld.shared} bad_token=${withheld.bad}` +
+          (withheld.unchecked ? ` holder_check_failed=${withheld.unchecked}` : "") +
           (codes ? ` fcm_errors=${codes}` : ""),
       );
       return jsonResponse(counts, 200);
@@ -544,16 +576,21 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
       byToken.delete(token);
     }
     if (byToken.size > 0) {
-      // Fail closed: a failed check throws and nothing is sent.
-      const holders = await holdersOf([...byToken.keys()]);
+      // Fail closed per block: a token whose block could not be checked is not sent.
+      const { holders, unchecked } = await holdersOf([...byToken.keys()]);
       for (const [token, ids] of byToken) {
+        if (unchecked.has(token)) {
+          withheld.unchecked += ids.length;
+          byToken.delete(token);
+          continue;
+        }
         const holding = new Set([...(holders.get(token) ?? []), ...ids]);
         if (holding.size <= 1) continue;
         withheld.shared += ids.length;
         byToken.delete(token);
       }
     }
-    counts.skipped += withheld.shared + withheld.bad;
+    counts.skipped += withheld.shared + withheld.bad + withheld.unchecked;
     if (byToken.size === 0) return report();
 
     const accessToken = await fcm.accessToken();
