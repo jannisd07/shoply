@@ -20,7 +20,6 @@ import 'package:shoply/presentation/providers/price_comparison_provider.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_message_text.dart';
 import 'package:shoply/presentation/screens/lists/list_detail_screen.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_data.dart';
-import 'package:shoply/presentation/screens/lists/widgets/list_maybe_also.dart';
 import 'package:shoply/presentation/screens/lists/widgets/shopping_mode_view.dart';
 import 'package:shoply/presentation/screens/profile/settings/data/list_preferences.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
@@ -362,7 +361,6 @@ List<Override> _overrides(
   isOfflineProvider.overrideWithValue(false),
   offersAvailableProvider.overrideWithValue(false),
   listDetailActionsProvider.overrideWithValue(const _NoActions()),
-  maybeAlsoSourceProvider.overrideWithValue(const []),
   listPreferencesProvider.overrideWith(
     (ref) =>
         ListPreferencesNotifier(null)

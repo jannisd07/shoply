@@ -1183,15 +1183,18 @@ class _PlusCircle extends StatefulWidget {
 
 class _PlusCircleState extends State<_PlusCircle>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _opacity = AnimationController(
-    vsync: this,
-    value: _target(widget),
-  );
+  late final AnimationController _opacity;
 
   /// Read in build, used when the state changes.
   bool _reduceMotion = false;
 
   static double _target(_PlusCircle w) => w.dimmed ? _disabledOpacity : 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _opacity = AnimationController(vsync: this, value: _target(widget));
+  }
 
   @override
   void didUpdateWidget(covariant _PlusCircle oldWidget) {
@@ -1345,10 +1348,7 @@ class _VoiceSendButtonState extends State<_VoiceSendButton>
     with TickerProviderStateMixin {
   /// One 0..1 weight per face; the current face animates to 1, the others
   /// to 0, each on its own quick spring.
-  late final List<AnimationController> _weights = [
-    for (final face in _Face.values)
-      AnimationController(vsync: this, value: face == _faceOf(widget) ? 1 : 0),
-  ];
+  late final List<AnimationController> _weights;
 
   /// Read in build: the text can change while the element is unmounting.
   bool _reduceMotion = false;
@@ -1358,6 +1358,18 @@ class _VoiceSendButtonState extends State<_VoiceSendButton>
       : w.hasText
       ? _Face.send
       : _Face.voice;
+
+  @override
+  void initState() {
+    super.initState();
+    _weights = [
+      for (final face in _Face.values)
+        AnimationController(
+          vsync: this,
+          value: face == _faceOf(widget) ? 1 : 0,
+        ),
+    ];
+  }
 
   @override
   void didUpdateWidget(covariant _VoiceSendButton oldWidget) {

@@ -11,15 +11,11 @@ void main() {
     // (may span several lines).
     final lateField = RegExp(r'\blate\s+(?:final\s+)?[\w<>?,.\s]+?=([^;]*);');
     final ticker = RegExp(r'AnimationController|vsync\s*:|createTicker\(');
-    // Files another package has in progress (G4, 13.12.2026); the field
-    // there is created in the first build anyway. Remove once fixed.
-    const pending = {'lib/presentation/widgets/design/add_item_accessory.dart'};
     final found = <String>[];
     final files = Directory('lib')
         .listSync(recursive: true)
         .whereType<File>()
-        .where((f) => f.path.endsWith('.dart'))
-        .where((f) => !pending.contains(f.path.replaceAll('\\', '/')));
+        .where((f) => f.path.endsWith('.dart'));
     for (final file in files) {
       // Blank out comment lines but keep line numbers.
       final source = file

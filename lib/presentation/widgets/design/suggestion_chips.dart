@@ -229,9 +229,15 @@ class _SuggestionChip extends StatefulWidget {
 
 class _SuggestionChipState extends State<_SuggestionChip>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _appear = AnimationController(vsync: this);
+  late final AnimationController _appear;
   bool _started = false;
   bool _reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _appear = AnimationController(vsync: this);
+  }
 
   @override
   void didChangeDependencies() {
