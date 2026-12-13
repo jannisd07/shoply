@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
+import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/presentation/screens/lists/category_order_screen.dart';
 import 'package:shoply/presentation/screens/lists/item_editor_screen.dart';
 import 'package:shoply/presentation/screens/lists/list_settings_screen.dart';
@@ -30,13 +31,27 @@ final listDetailListProvider = Provider.family<ShoppingListModel?, String>(
   ),
 );
 
+/// `true` when the connection is back, `false` when it goes; replaced in
+/// tests.
+final listDetailOnlineChangesProvider = Provider<Stream<bool>>(
+  (ref) => ConnectivityService.instance.onStatusChanged,
+);
+
 /// Names of the other members of [listId] for the avatar stack in the
 /// header (without the signed-in person). Once read, kept for the session,
 /// so the second visit shows them at once. A failed read (offline) is not
-/// kept: the next visit of the list reads again (G10).
+/// kept: the next visit of the list reads again, and an open list reads
+/// again as soon as the connection is back (G10).
 final listDetailMembersProvider = FutureProvider.autoDispose
     .family<List<String>, String>((ref, listId) async {
       final keep = ref.keepAlive();
+      var failed = false;
+      final online = ref.read(listDetailOnlineChangesProvider).listen((
+        isOnline,
+      ) {
+        if (isOnline && failed) ref.invalidateSelf();
+      });
+      ref.onDispose(online.cancel);
       try {
         final me = ref.watch(authUserIdProvider);
         final rows = await ref
@@ -48,6 +63,7 @@ final listDetailMembersProvider = FutureProvider.autoDispose
               if (_displayName(row) case final name?) name,
         ];
       } catch (_) {
+        failed = true;
         keep.close();
         rethrow;
       }

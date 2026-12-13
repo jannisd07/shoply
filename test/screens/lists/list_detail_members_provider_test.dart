@@ -1,6 +1,8 @@
 // G10: "geteilt mit …" in the list header. A failed read (offline) is not
 // kept for the session: the next visit reads again. A good answer is kept,
 // so the second visit shows the names at once.
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -52,18 +54,47 @@ Future<AsyncValue<List<String>>> _visit(ProviderContainer container) async {
 void main() {
   late _Members repo;
   late ProviderContainer container;
+  late StreamController<bool> online;
 
   setUp(() {
     repo = _Members();
+    online = StreamController<bool>.broadcast();
     container = ProviderContainer(
       overrides: [
         authUserIdProvider.overrideWithValue('me'),
         listRepositoryProvider.overrideWithValue(repo),
+        listDetailOnlineChangesProvider.overrideWithValue(online.stream),
       ],
     );
   });
 
-  tearDown(() => container.dispose());
+  tearDown(() {
+    container.dispose();
+    return online.close();
+  });
+
+  test('offline while the list is open: back online reads again', () async {
+    final sub = container.listen(listDetailMembersProvider('l1'), (_, _) {});
+    addTearDown(sub.close);
+    await expectLater(
+      container.read(listDetailMembersProvider('l1').future),
+      throwsException,
+    );
+    expect(repo.reads, 1);
+
+    repo.failing = false;
+    online.add(false);
+    await pumpEventQueue();
+    expect(repo.reads, 1, reason: 'going offline reads nothing');
+    online.add(true);
+    await pumpEventQueue();
+    expect(repo.reads, 2);
+    expect(sub.read().valueOrNull, ['Lena']);
+
+    online.add(true);
+    await pumpEventQueue();
+    expect(repo.reads, 2, reason: 'a good answer is kept');
+  });
 
   test('offline on the first visit: the next visit reads again', () async {
     final first = await _visit(container);
