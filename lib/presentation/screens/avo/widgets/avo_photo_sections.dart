@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
@@ -15,10 +14,10 @@ import 'package:shoply/presentation/screens/avo/widgets/avo_choice_card.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_list_sections.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_record_sections.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_result_card.dart';
+import 'package:shoply/presentation/screens/avo/widgets/avo_sign_in_again.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/check_circle.dart';
 import 'package:shoply/routes/app_destinations.dart';
-import 'package:shoply/routes/route_paths.dart';
 
 // Kap. 7: a photo for Avo, its choice, the shopping note, what went wrong.
 const double _rowMinHeight = 52; // D2 selectable row
@@ -396,7 +395,14 @@ Widget avoPhotoErrorSection(
       actions: [
         AvoCardAction(
           label: context.tr('avo_sign_in_again'),
-          onPressed: () => context.push(RoutePaths.login),
+          onPressed: () => avoSignInAgain(
+            context,
+            onAskAgain: () => s.chat.retry(
+              s.turn,
+              offline: s.offline,
+              proHintAllowed: s.proHintAllowed,
+            ),
+          ),
         ),
       ],
     ),

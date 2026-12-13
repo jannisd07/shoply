@@ -493,6 +493,49 @@ void main() {
     });
   });
 
+  // G12-B: "Neu anmelden" renews first; the sign-in route alone sends a
+  // person with a local session straight back to Home.
+  group('session renewal after a 401', () {
+    test('a new token: renewed (ask again)', () async {
+      final auth = _FakeAuth(
+        _session('old', const Duration(hours: 1)),
+        () async =>
+            AuthResponse(session: _session('new', const Duration(hours: 1))),
+      );
+      expect(await ClaudeService.renewSession(auth), AvoSessionRenewal.renewed);
+      expect(auth.refreshes, 1, reason: 'also while the old token looks valid');
+    });
+
+    test('a refused refresh token: signed out (open the sign-in)', () async {
+      final auth = _FakeAuth(
+        _session('old', const Duration(hours: 1)),
+        () async =>
+            throw AuthApiException('Invalid Refresh Token', statusCode: '400'),
+      );
+      expect(
+        await ClaudeService.renewSession(auth),
+        AvoSessionRenewal.signedOut,
+      );
+    });
+
+    test('no session: signed out without asking the server', () async {
+      final auth = _FakeAuth(null, () => throw StateError('unused'));
+      expect(
+        await ClaudeService.renewSession(auth),
+        AvoSessionRenewal.signedOut,
+      );
+      expect(auth.refreshes, 0);
+    });
+
+    test('no connection: offline (asking again shows it)', () async {
+      final auth = _FakeAuth(
+        _session('old', const Duration(hours: 1)),
+        () async => throw AuthRetryableFetchException(),
+      );
+      expect(await ClaudeService.renewSession(auth), AvoSessionRenewal.offline);
+    });
+  });
+
   test('the locale the service sends is readable', () {
     expect(_service(MockClient((_) async => http.Response('', 200)),
             locale: 'de')

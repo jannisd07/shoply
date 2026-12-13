@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import 'package:shoply/core/constants/app_brand.dart';
 import 'package:shoply/core/design/design.dart';
@@ -13,11 +12,11 @@ import 'package:shoply/presentation/screens/avo/avo_suggestions.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_message_text.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_payload_sections.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_result_card.dart';
+import 'package:shoply/presentation/screens/avo/widgets/avo_sign_in_again.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_status_line.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_status_sections.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_suggestion_views.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_user_bubble.dart';
-import 'package:shoply/routes/route_paths.dart';
 
 // D2 X-Avo spacing inside one round (Kap. 3.1).
 const double _bubbleToBlock = 14; // D2
@@ -151,7 +150,17 @@ class AvoTurnView extends ConsumerWidget {
                   // All done changes of this question, earlier rounds too.
                   doneNote: avoDoneNote(context, chat, turn.doneChanges),
                 ),
-          onSignIn: () => context.push(RoutePaths.login),
+          onSignIn: () => avoSignInAgain(
+            context,
+            onAskAgain: turn.retried
+                ? null
+                : () => chat.retry(
+                    turn,
+                    offline: offline,
+                    proHintAllowed: proHintAllowed,
+                    doneNote: avoDoneNote(context, chat, turn.doneChanges),
+                  ),
+          ),
         ),
       );
       if (turn.errorCode == 'quota_exceeded' &&

@@ -322,10 +322,43 @@ class ClaudeService {
     return session.accessToken;
   }
 
+  /// After the server refused the session (`unauthorized`, Avo's "Neu
+  /// anmelden"): asks the auth server for a new token. The local session can
+  /// still look valid while the server no longer accepts it (signed out on
+  /// another device, password changed); then the sign-in route would send a
+  /// signed-in person straight back to Home.
+  ///
+  /// [AvoSessionRenewal.renewed]: ask again. [AvoSessionRenewal.signedOut]:
+  /// the refresh token is dead; gotrue has already removed the session and
+  /// announced `signedOut` (nothing else is signed out or deleted here), so
+  /// the sign-in route is open. [AvoSessionRenewal.offline]: the auth server
+  /// could not be reached; asking again shows the offline state.
+  static Future<AvoSessionRenewal> renewSession(GoTrueClient auth) async {
+    if (auth.currentSession == null) return AvoSessionRenewal.signedOut;
+    try {
+      final session = (await auth.refreshSession()).session;
+      return session == null
+          ? AvoSessionRenewal.signedOut
+          : AvoSessionRenewal.renewed;
+    } on AuthRetryableFetchException catch (e) {
+      debugPrint('⚠️ [CLAUDE] Session renewal could not reach the server: $e');
+      return AvoSessionRenewal.offline;
+    } on AuthException catch (e) {
+      debugPrint('🔵 [CLAUDE] Session renewal refused: ${e.statusCode}');
+      return AvoSessionRenewal.signedOut;
+    } catch (e) {
+      debugPrint('⚠️ [CLAUDE] Session renewal failed: $e');
+      return AvoSessionRenewal.offline;
+    }
+  }
+
   /// The app language (not the device language): what the user reads.
   static String _appLocale() =>
       AppLocalizations.currentLanguageCode == 'de' ? 'de' : 'en';
 }
+
+/// What [ClaudeService.renewSession] found.
+enum AvoSessionRenewal { renewed, signedOut, offline }
 
 /// One running `avo_chat` request: owns its client, timers and the
 /// controller the listener sees.
