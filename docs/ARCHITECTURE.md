@@ -52,6 +52,8 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   Kapsel-Rechteck unplausibel (unter 44 pt hoch, schmaler als 44 pt pro Tab, nicht in der Bar), gilt die ganze Bar als
   Kapsel (nativ `platterFallback`, Dart `NativeTabBarMetrics.isFallback`). Entsteht die View nicht binnen 4 s oder
   antwortet ihr Kanal nicht, zeigt `MainScaffold` für die Sitzung die `AppTabBar`; `TabBarGeometry` bleibt im Baum.
+  Flutters Touch-Verzögerung (`FlutterDelayingGestureRecognizer`) ist für die Bar abgeschaltet, sonst verliert iOS 27
+  kurze Tipps; dafür meldet Dart `interactive: false`, solange eine Route oder ein Dialog über der Shell liegt.
 - Erneuter Tipp auf den aktiven Tab: auf einer Unterseite zurück zur Wurzel, an der Wurzel nach oben scrollen
   (`scrollTabToTop`). Bei offener Tastatur ist die Leiste unsichtbar (`Offstage`). Kein Minimieren beim Scrollen und
   kein runder Avo-Knopf, beides gibt es nur im `UITabBarController` (Gründe in

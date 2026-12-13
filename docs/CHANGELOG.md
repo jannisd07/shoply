@@ -83,8 +83,10 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
 - Bewusst nicht: Minimieren beim Scrollen, runder Avo-Knopf (beides nur mit `UITabBarController`), eigene Haptik.
   Gründe in `docs/superpowers/specs/2026-12-13-native-tab-bar.md`.
 - Nacharbeit nach der Abnahme: unplausible Kapsel → ganze Bar als Trefferfläche; View oder Kanal tot → `AppTabBar`;
-  gescheiterte Updates und verworfene Tipps werden neu abgeglichen. Im Simulator iOS 27.0 gehen kurze Tipps auf
-  Tabs teils verloren (26.0 nicht); offen, steht in OPEN-ISSUES §3.
+  gescheiterte Updates und verworfene Tipps werden neu abgeglichen. Auf iOS 27.0 ging der erste kurze Tipp
+  nach dem Start verloren, weil Flutters Touch-Verzögerung die Bar bis zur Antwort aus Dart festhielt. Die Verzögerung
+  ist jetzt für die Bar aus; solange eine Route oder ein Dialog darüber liegt, nimmt die Bar keine Tipps (27.0: 18 von
+  18, 26.0: 8 von 8).
 
 ## 2026-12-13: G8 Server-Rechte für Listen und Profile (nicht angewendet)
 

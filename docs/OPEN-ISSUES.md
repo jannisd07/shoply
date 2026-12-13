@@ -128,9 +128,10 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   `GeneratedPluginRegistrant.m` heraus (`injectPlugins`: „iOS and macOS doesn't yet support filtering out dev
   dependencies“); der Release-Build bricht dann mit „Module 'integration_test' not found“ ab (am 13.12. so gebaut).
   Harmlos, etwa 100 KB. Wieder ansehen, wenn Flutter Dev-Abhängigkeiten auch auf iOS filtert.
-- **System-Tab-Bar (G1) auf dem Gerät prüfen** (iOS 26+). Zuerst auf iOS 27: Im Simulator 27.0 ging gut jeder dritte
-  kurze Tipp auf einen Tab verloren (26.0 nicht), Ziehen und längeres Drücken gingen immer. Auf dem Gerät zehnmal
-  schnell zwischen Tabs tippen; geht einer verloren, bleibt bis zur Lösung besser `AppTabBar` auf iOS 27. Im Simulator
+- **System-Tab-Bar (G1) auf dem Gerät prüfen** (iOS 26+). Zuerst auf iOS 27: Im Simulator 27.0 ging der erste kurze
+  Tipp nach dem Start verloren; seit dem Fix (Flutters Touch-Verzögerung für die Bar aus) kamen dort 18 von 18 an.
+  Auf dem Gerät: App neu starten, sofort einmal kurz auf einen Tab tippen, dann zehnmal schnell wechseln; dazu einen
+  Dialog über der Bar öffnen und auf die Tab-Stelle tippen (darf nichts wechseln). Im Simulator
   nicht prüfbar waren außerdem: der Großtext-Viewer (bei AX-Textgröße lange auf einen Tab drücken: Symbol und Titel groß), VoiceOver („Listen, Tab,
   2 von 5“), Reduce Transparency und die Kosten pro Frame (`flutter run --profile`, DevTools: Raster-Thread beim
   Scrollen unter der Bar). Details: `docs/superpowers/specs/2026-12-13-native-tab-bar.md`, Abschnitt „Prüfung“.

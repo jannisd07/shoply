@@ -195,17 +195,53 @@ Kein `[TabBar]`-Hinweis im Log, die Kapsel wurde also plausibel gefunden, ohne R
 | Tipp knapp über der Kapsel (Freiraum, y 789) | ok, das Rezept darunter öffnet sich |
 | **Tipp auf einen Tab** | **nicht ok: 7 von 17 Tipps gingen verloren** (siehe unten) |
 
-**Tipp-Verlust auf iOS 27.0 (wichtig, offen).** Ein kurzer Tipp auf einen Tab bleibt oft ohne Wirkung: Die Linse
-bewegt sich nicht, und Dart bekommt kein `didSelect`. Verloren gingen 3 von 5 Tipps ohne Dauer, 4 von 10 Tipps mit
-30–100 ms und keiner der zwei Tipps mit 120 und 400 ms. Das Ziehen klappte immer. Gehäuft trat es nach einer Pause
-oder nach einem Wechsel, der nicht von der Bar kam (Start, „Alle“ auf Home, Zurück aus einem Rezept), auf: dreimal
-hintereinander auf dem Profil-Tab. Derselbe Build auf iOS 26.0 (`81B02A59`): 8 von 8 Tipps ohne Dauer kamen an.
-Tipps auf den Inhalt kamen auf 27.0 immer an. Vermutung, nicht belegt: Flutter hält Berührungen einer Platform View
-zurück, bis das Framework die Geste annimmt (`FlutterPlatformViewGestureRecognizersBlockingPolicyEager`, die
-Annahme läuft über den UI-Thread). Endet der Finger vorher, verwirft die Tab-Bar von iOS 27 den Tipp offenbar, die
-von iOS 26 nicht. Nächster Schritt: ein Build mit Protokoll in `hitTest`, im `UITabBarDelegate` und beim Eintreffen
-von `didSelect`, dazu die Gesten-Erkenner der Bar unter iOS 27 auflisten. Danach entscheiden, ob ein nativer Umweg
-(eigene Erkennung der Tipps in der Kapsel) oder bis zur Lösung `AppTabBar` auf iOS 27 der richtige Weg ist.
+**Tipp-Verlust auf iOS 27.0: gelöst in der dritten Runde (unten).** Die ersten Zahlen (7 von 17 verloren, gehäuft
+nach Start und Pausen) stammen vom Build, der nach jedem Tipp ein `update` schickte.
+
+### Dritte Runde: Tipp-Verlust auf iOS 27.0 (Diagnose und Lösung)
+
+**Diagnose.** Diagnose-Build mit Protokoll in `hitTest` und `didSelect` und den Zuständen aller Gesten-Erkenner von
+der Bar bis zur `FlutterView` (sofort, nach 50, 150 und 400 ms). Die Bar hat einen `_UIContinuousSelectionGestureRecognizer`.
+Flutter legt um jede Platform View einen `FlutterTouchInterceptingView` mit `FlutterDelayingGestureRecognizer`
+(verzögert Beginn und Ende der Berührung) und `ForwardingGestureRecognizer`. Laut Engine-Quelltext 3.44.8 müssen alle
+Erkenner in der View warten, bis der Verzögerer scheitert, und das passiert erst, wenn Dart die Geste per Kanal annimmt
+(`acceptGesture`). Ein angekommener Tipp: Auswahl-Erkenner „began“, nach unter 50 ms ist der Verzögerer freigegeben,
+`didSelect` nach etwa 90 ms. Ein verlorener Tipp: Der Verzögerer bleibt bis 400 ms unberührt, der Auswahl-Erkenner
+steht schon beim Aufsetzen auf „ended“, kein `didSelect`. Sicher reproduzierbar ist **der erste Tipp nach dem Start**:
+auf 27.0 dreimal von drei verloren (auch mit `WaitUntilTouchesEnded`), in Serie danach kamen 16 von 16 an. Ein
+bekanntes Flutter-Problem genau dafür gibt es nicht; verwandt sind flutter/flutter#185126 (neue Strategie
+`doNotBlockGesture`, ab Flutter 3.47), #198280 und #190815 (Platform Views auf iOS 27 träge).
+
+**Gemessene Kandidaten (27.0, `8D683CF3`, erster Tipp nach dem Start):**
+
+| Kandidat | Ergebnis |
+|---|---|
+| `EagerGestureRecognizer` am `UiKitView` (war schon so) | 0 von 3 |
+| Registrierung mit `WaitUntilTouchesEnded` | 0 von 1, gleicher Weg über `acceptGesture`, laut Recherche dazu ein Fehler in 3.44.8 |
+| eigener nativer Tipp-Erkenner in der Kapsel | nicht weiter verfolgt: muss nach Flutters Regel ebenfalls auf den Verzögerer warten |
+| Verzögerer nur für diese View abschalten | 3 von 3 |
+
+**Entscheidung.** `PinnedTabBar.didMoveToWindow` schaltet den Verzögerer der eigenen View ab (Klassenname endet auf
+`DelayingGestureRecognizer`, nur der nächste Vorfahr). Grund: Dart nimmt jede Berührung auf der Kapsel ohnehin an
+(`EagerGestureRecognizer`), der Verzögerer bringt hier nur die Wartezeit. Damit Flutter-Inhalt über der Bar keine
+Tipps an die Bar verliert, schickt Dart `interactive: false`, solange die Route der Bar nicht oben liegt
+(`ModalRoute.isCurrent`: Vollbild-Routen, Dialoge); nativ setzt das `isUserInteractionEnabled` und blendet die Bar
+für VoiceOver aus. Kein Rückfall auf `AppTabBar` für iOS 27 nötig.
+
+**Ergebnis mit der Lösung:**
+
+| Prüfung | 27.0 (`8D683CF3`) | 26.0 (`81B02A59`) |
+|---|---|---|
+| erster Tipp nach dem Start | 3 von 3 | 1 von 1 |
+| Serie kurzer Tipps ohne Dauer | 15 von 15, Reihenfolge stimmt | 7 von 7, Reihenfolge stimmt |
+| Ziehen über die Tabs | ok | ok |
+| Tipp knapp neben und über der Kapsel | ok, geht an den Inhalt | (wie in Runde 1) |
+| Vollbild-Route (Kochmodus) über der Bar, Tipp auf die Tab-Stelle | kein Tab-Wechsel, Route bleibt | – |
+| nach dem Schließen der Route | Bar nimmt Tipps wieder | – |
+
+Risiko: Der Griff hängt am privaten Klassennamen; fehlt er, bleibt alles wie vorher (im Debug ein Hinweis
+`⚠️ [TabBar] Flutter's delaying recognizer not found`). Flutter-Inhalt über der Bar ohne eigene Route (etwa ein Overlay
+direkt auf der Kapsel) würde Tipps mit der Bar teilen; so etwas gibt es heute nicht.
 
 ## Nacharbeit nach der Abnahme (13.12.2026)
 
@@ -226,12 +262,13 @@ Abnahme durch Dirigent A: `2026-12-13-native-tab-bar-abnahme.md`, „Freigabe mi
   native Auswahl zurück, geprüft nach dem Frame, in dem die Shell neu gebaut hat. Sofort zurückzusetzen hätte während
   des Tab-Wechsels den alten Index schicken können. `accessibilityId` allein reicht jetzt für ein Update.
 - Review (Agent, „keine kritischen Funde“): Breitenregel pro Tab und Zurücksetzen nach dem Frame übernommen. Die
-  Swift-Änderung aus dem Review ist nur gegen das iOS-SDK typgeprüft (`swiftc -typecheck`), nicht neu gebaut: Die
-  Platte stand bei 12 GB. Alles davor lief im Build auf 26.0 und 27.0.
+  Swift-Änderung aus dem Review war zuerst nur typgeprüft; in der dritten Runde lief sie gebaut auf 27.0 und 26.0, ohne
+  Hinweis auf eine unplausible Kapsel.
 
 ## Offen (aus Review und Abnahme, bewusst nicht in G1)
 
-- **Tipp-Verlust auf iOS 27.0** (wichtig): siehe „Zweite Runde: iOS 27.0“. Vor einer Freigabe für TestFlight lösen.
+- **Flutter 3.47 oder neuer:** auf `UiKitView(gestureBlockingPolicy: UiKitViewGestureBlockingPolicy.doNotBlockGesture)`
+  umstellen und den Griff auf den Verzögerer in `PinnedTabBar.didMoveToWindow` entfernen (siehe „Dritte Runde“).
 - **Großtext-Viewer:** Die eigene `UILargeContentViewerInteraction` hat keinen Delegate. Auf dem Gerät prüfen, ob
   UIKit den Viewer für Tab-Buttons selbst zeigt; dann die Interaktion entfernen, sonst einen Delegate ergänzen, der
   Titel und Symbol des Tabs unter dem Finger liefert (Owner, OPEN-ISSUES §3).
