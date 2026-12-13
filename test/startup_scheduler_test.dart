@@ -445,6 +445,21 @@ void main() {
       expect(store.writes, 1);
     });
 
+    test('no write once another account (or nobody) is signed in', () async {
+      final store = _FakeTokenStore();
+      String? signedIn = 'user-2';
+      final sync = FcmTokenSync(store, () => signedIn);
+
+      expect(await sync.save(user, 'token-a'), isFalse);
+      expect(store.writes, 0);
+      signedIn = null;
+      expect(await sync.save(user, 'token-a'), isFalse);
+      expect(store.writes, 0);
+      signedIn = user;
+      expect(await sync.save(user, 'token-a'), isTrue);
+      expect(store.writes, 1);
+    });
+
     test('release clears the column only while it holds this token', () async {
       final store = _FakeTokenStore()..stored = 'token-a';
       final sync = FcmTokenSync(store);

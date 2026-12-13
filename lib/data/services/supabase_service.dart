@@ -203,14 +203,22 @@ class SupabaseService {
     }
   }
 
-  /// Signs out. First clears this account's push token with the still valid
-  /// session (at most [kPushTokenClearTimeout], failures only logged): every
-  /// sign-out path ends here, and a token left in this row would make the
-  /// push function withhold it from the next account on this device.
+  /// Signs out. First releases this device's push token from the account
+  /// with the still valid session (at most [kPushTokenClearTimeout],
+  /// failures only logged): every sign-out path ends here, and a token left
+  /// in this row would make the push function withhold it from the next
+  /// account on this device. Only while the row still holds this device's
+  /// token: another device of the account keeps its pushes.
   Future<void> signOut() => signOutReleasingPushToken(
-        clearToken: FCMService.instance.removeTokenForCurrentUser,
+        clearToken: pushTokenRelease,
         signOut: () => client.auth.signOut(),
       );
+
+  /// The push-token step of [signOut]: [FCMService.releaseDeviceToken],
+  /// never the unconditional clear (G8-Folge-Fix).
+  @visibleForTesting
+  static Future<void> Function() get pushTokenRelease =>
+      FCMService.instance.releaseDeviceToken;
 
   /// Sends a 6-digit code to [email] (Supabase OTP). With [createUser] the
   /// address may register a new account; without it only an existing

@@ -83,9 +83,15 @@ class SupabaseFcmTokenStore implements FcmTokenStore {
 /// a write only when the value differs. Saves of the same token at the same
 /// time (token refresh and the first fetch) share one round trip.
 class FcmTokenSync {
-  FcmTokenSync([this._store = const SupabaseFcmTokenStore()]);
+  FcmTokenSync([
+    this._store = const SupabaseFcmTokenStore(),
+    this._currentUserId,
+  ]);
 
   final FcmTokenStore _store;
+
+  /// Who is signed in now; null: not checked (tests of the store alone).
+  final String? Function()? _currentUserId;
   final Map<String, Future<bool>> _inFlight = {};
 
   /// Whether the server holds [token] for [userId] afterwards.
@@ -102,6 +108,14 @@ class FcmTokenSync {
     if (await _store.read(userId) == token) {
       debugPrint('🔵 [FCM] Token unchanged, no write');
       return true;
+    }
+    // Signed out or another account meanwhile (a Google confirmation that
+    // signed in the wrong account and left it again): never put this
+    // device's token on a row it no longer belongs to (G8-Folge-Fix).
+    final current = _currentUserId;
+    if (current != null && current() != userId) {
+      debugPrint('🔵 [FCM] Account changed before the write, token not saved');
+      return false;
     }
     final written = await _store.write(userId, token);
     debugPrint(
@@ -128,7 +142,10 @@ class FCMService {
 
   /// Only touched after Firebase is configured ([initialize] runs then).
   FirebaseMessaging get _fcm => FirebaseMessaging.instance;
-  final FcmTokenSync _tokens = FcmTokenSync();
+  final FcmTokenSync _tokens = FcmTokenSync(
+    const SupabaseFcmTokenStore(),
+    () => SupabaseService.instance.currentUser?.id,
+  );
   String? _fcmToken;
   bool _started = false;
 

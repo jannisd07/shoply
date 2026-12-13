@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoply/data/services/fcm_service.dart';
+import 'package:shoply/data/services/supabase_service.dart';
 
 // G8 follow-up: the push function withholds a token that sits in more than
 // one users row, so a device must give its token up before its account
@@ -46,6 +47,19 @@ void main() {
         signOut: () async => throw StateError('server down'),
       ),
       throwsStateError,
+    );
+  });
+
+  // G8-Folge-Fix: signing out releases only this device's token; the
+  // unconditional clear would take another device's pushes away.
+  test('signOut releases this device\'s token, not every token', () {
+    expect(
+      SupabaseService.pushTokenRelease,
+      FCMService.instance.releaseDeviceToken,
+    );
+    expect(
+      SupabaseService.pushTokenRelease,
+      isNot(FCMService.instance.removeTokenForCurrentUser),
     );
   });
 }
