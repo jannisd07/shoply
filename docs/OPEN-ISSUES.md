@@ -143,9 +143,9 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   2 von 5“), Reduce Transparency und die Kosten pro Frame (`flutter run --profile`, DevTools: Raster-Thread beim
   Scrollen unter der Bar). Details: `docs/superpowers/specs/2026-12-13-native-tab-bar.md`, Abschnitt „Prüfung“.
 - **Artikel hinzufügen (G4) auf dem Gerät: 10 Artikel schnell hintereinander.** Einmal mit der Bildschirmtastatur
-  (Name, Return, nächster Name), einmal mit iPad- oder Mac-Tastatur. Im Simulator kam mit Hardware-Tastatur-Eingabe
-  nach dem Hinzufügen der alte Text zurück und Teilstücke wurden gespeichert; ob das iPhone mit Bildschirmtastatur
-  betroffen ist, war dort nicht prüfbar. Details: `docs/superpowers/specs/2026-12-13-artikel-hinzufuegen.md`, Abschnitt 7.
+  (Name, Return, nächster Name), einmal mit iPad- oder Mac-Tastatur, dazu Enter auf dem Ziffernblock. Im Simulator
+  ist der Fehler (alter Text kam zurück, Teilstücke) seit der Nacharbeit behoben; das Gerät zeigt, ob UIKit dort
+  genauso schnell abgleicht. Details: `docs/superpowers/specs/2026-12-13-artikel-hinzufuegen.md`, Abschnitt 7.
 
 ## 4. Produktentscheidungen
 
@@ -155,6 +155,7 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 | Listen-Aktivitätsverlauf | Nur lokal, und es schreibt nichts mehr hinein. In eine Tabelle `list_activities` verschieben oder Feature (Screen, Route, Push-Typ) entfernen? |
 | Akzentfarbe | `accentColorProvider` wirkt nirgends. Ins Theme einbauen oder samt Avo-Tool "Akzentfarbe ändern" entfernen? |
 | Listen live bei Partner-Änderungen (G11) | `shopping_lists` steht nicht in der Realtime-Publikation; Umbenennen, Farbe oder Löschen durch Partner zeigt die Übersicht erst beim nächsten Laden (Artikel-Änderungen kommen live). Aufnehmen: `alter publication supabase_realtime add table public.shopping_lists;` (RLS gilt auch für Realtime) oder so lassen? |
+| Zeichengrenze im Hinzufügen-Feld (G4/G11) | Das Feld nimmt höchstens 200 Zeichen. Eine eingefügte Liste („Milch, Eier, …“) über 200 Zeichen wird mitten im Wort abgeschnitten, Return legt das Bruchstück an; lange Listen gehen über „Zettel importieren“. So lassen, die Grenze nur je Artikel (zwischen Kommas) zählen oder am letzten Komma abschneiden? |
 | Zuletzt geöffnete Liste beim Start öffnen | Wird jetzt pro Nutzer lokal gespeichert, aber nicht mehr automatisch geöffnet. Gewünscht? |
 | Listen-Hintergründe | Menüpunkt entfernt, weil Hintergründe nie angezeigt wurden. Im Redesign wieder einbauen? |
 | Push-Erlaubnis | Wird beim ersten Start gefragt. Lieber im Onboarding oder beim ersten Teilen fragen? |

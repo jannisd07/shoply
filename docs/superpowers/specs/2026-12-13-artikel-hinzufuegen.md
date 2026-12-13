@@ -185,22 +185,41 @@ Abstände mit Zweizeilen-Chip.
 (Listen, Angebote, State, alle Design-Bausteine, Slots, Tipps, Übersetzungen, alle Layout-Matrizen, Avo, Einstellungen);
 `flutter build ios --simulator --debug` grün.
 
+**Nacharbeit nach der Abnahme (13.12., Abnahme „freigegeben mit Auflagen“ und Gesamttest G11):**
+
+- Return mit Hardware-Tastatur (§4 Punkte 12, 13): 10 Artikel schnell hintereinander. Widget-Tests: 10 Artikel mit
+  Return, Fokus und Tastatur-Verbindung bleiben; Stoß „Kiwi/Plum/Fig“ mit spätem Plattform-Update; Autokorrektur auf
+  altem Text; spätes Update nach dem Leeren bringt nichts zurück. Simulator (27.0, 11:20–11:35): nicht aussagekräftig. Der Mac lief
+  unter Last (Load 150–390, die iOS-27-Dienste des Simulators allein 400–700 % CPU, auch nach einem Neustart),
+  Eingaben kamen mit 30 s und mehr Verzögerung und tropfenweise an (vom Stoß „Yams⏎Walnuts⏎…“ nur „Yam“). Damit
+  läuft UIKit der App nicht voraus, der Fall ist so nicht nachstellbar. Bleibt für das Gerät (OPEN-ISSUES).
+- Chips (§4 Punkt 11): zwei schnelle Tipps treffen zwei verschiedene Artikel, ein Tipp in die Bewegung fügt nichts
+  hinzu (Tests in `suggestion_chips_test.dart`, `add_item_composer_test.dart`).
+- Verwaiste Übersetzungen `offer_suggest_row_*`, `list_detail_added_one`, `list_detail_maybe_also` entfernt; die in
+  `list_detail_screen.dart` kopierten Chip-Maße ersetzt `SuggestionChipRow.restingHeight`.
+- Doppelte Zeile vor dem ersten Laden: Hinzufügen fasst jetzt auch mit wartenden Zeilen zusammen. Der Beleg-Test in
+  `items_offline_test.dart` („a write during the first load … still shows the list“) war rot, bis G10 (`0e487d8`) das
+  verworfene Laden neu anstößt; er ist grün und bleibt als Schutz drin (von G10 behoben, Test von G4).
+- G11: Leerzustand über den Chips (§4 Punkt 14, 10 Tests, 8 davon vorher rot), Feld höchstens 200 Zeichen (§4
+  Punkt 15, 5 Tests).
+- Review (opus, 0 kritisch): **wichtig 1**, die 200 Zeichen schneiden eine eingefügte Liste („Milch, Eier, …“, über 200
+  Zeichen) mitten im Wort ab, Return legt dann das Bruchstück an. Bleibt so: die Grenze war Auftrag aus G11, lange
+  Listen gehören in „Zettel importieren“, der Zähler zeigt „0“. Als Produktfrage in OPEN-ISSUES. Klein und offen:
+  bis 1 s nach einem Schnitt schneidet der Spät-Filter auch eine Änderung ab, die mit dem gesendeten Text beginnt
+  (neuer Artikel beginnt wie der alte und wird korrigiert); ein zweiter gleicher Artikel kann vor dem ersten Laden
+  doppelt entstehen, wenn der erste schon gesendet ist (Bereich G10); während der 0,7 s Halt bleibt der getippte Chip
+  antippbar, und `_composerTopOf` rechnet schon mit den neuen Chips.
+- Prüfungen: `dart analyze` 0 Fehler/0 Warnungen; design_check 315 Dateien ohne Funde; 9040 Tests grün (Design,
+  Listen, Angebote, State, Layout, Avo, Slots, Tipps) plus Übersetzungen; `flutter build ios --simulator --debug` grün.
+
 **Offen / nicht geprüft:**
 
-- **Hardware-Tastatur (neu, wichtig):** Mit Eingaben, die als Hardware-Tastatur ankommen (der Typ-Befehl des
-  Simulators), hält das Leeren nach dem Hinzufügen nicht: der nächste Buchstabe bringt den alten Text zurück
-  („ApfelBirne…“), und Return kann vor den letzten Buchstaben ankommen (Teilstücke wie „T1 Apfe“ wurden gespeichert).
-  Der Mechanismus ist älter als G4 (`_controller.clear()` direkt beim Absenden gab es schon vorher, `_onKey` seit
-  28.11.). Ob die Bildschirmtastatur auf dem iPhone betroffen ist, ließ sich nicht prüfen: der Simulator blieb im
-  Hardware-Tastatur-Modus. Damit ist „10 Artikel schnell hintereinander“ im Simulator **nicht** bestanden und nicht
-  widerlegt. Nächster Schritt: auf dem Gerät mit Bildschirmtastatur und mit iPad-Tastatur prüfen; Widget-Test, der nach
-  `clear()` ein Plattform-Update mit altem Text schickt; Kandidat für die Korrektur: Leeren erst nach dem
-  Plattform-Abgleich (`TextInput`-Zustand) und Return nur über `onSubmitted`.
+- **Hardware-Tastatur:** in der Nacharbeit behoben (siehe unten). Auf dem Gerät noch prüfen: Bildschirmtastatur
+  schnell, iPad- oder Mac-Tastatur, Enter auf dem Ziffernblock (geht auf iOS jetzt an UIKit; ob UIKit dort die Aktion
+  schickt, zeigt nur ein Gerät).
 - Offline im Simulator nicht geschaltet (Netz des Rechners); abgedeckt durch `test/state/items_offline_test.dart`.
 - `addFrequentItemNamesProvider` merkt sich ein leeres Ergebnis für die Sitzung, wenn der erste Abruf offline war
   (älter als G4).
-- In „Avo-Test“ auf 27.0 stehen von dieser Runde Testzeilen („T1 …“, „ApfelBirneR“, „Tomato“); löschen ist erlaubt,
-  wurde aus Zeitgründen nicht gemacht.
 - Glas (für G2): die Feld-Kapsel zeigt Listentext hinter dem Platzhalter durch; `LiquidGlassGroup` braucht
   änderbare Formen, damit Chips und Feld wie bei Apple verschmelzen; `isInteractive` fehlt.
 
