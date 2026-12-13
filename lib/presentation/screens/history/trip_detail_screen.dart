@@ -17,6 +17,8 @@ import 'package:shoply/data/services/trip_money_format.dart';
 import 'package:shoply/presentation/screens/history/history_actions.dart';
 import 'package:shoply/presentation/screens/history/history_format.dart';
 import 'package:shoply/presentation/screens/history/history_paths.dart';
+import 'package:shoply/presentation/screens/history/trip_amount_screen.dart'
+    show TripLoadErrorRow;
 import 'package:shoply/presentation/screens/history/widgets/savings_line.dart';
 import 'package:shoply/presentation/screens/history/widgets/store_badge.dart';
 import 'package:shoply/presentation/screens/offers/widgets/offers_page.dart';
@@ -102,6 +104,11 @@ class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
     if (trip == null) {
       final lookup = ref.watch(tripLookupProvider(tripId));
       if (lookup.isLoading) return _loading(context);
+      if (lookup.hasError && !lookup.hasValue) {
+        // Not read (offline, server error) is not gone: the frame with a
+        // retry, never "Dieser Einkauf wurde gelöscht" (G10).
+        return _loadFailed(context, tripId);
+      }
       trip = lookup.valueOrNull;
       if (trip == null) {
         // The frame stays until the history is there, never a bare page.
@@ -119,6 +126,16 @@ class _TripDetailScreenState extends ConsumerState<TripDetailScreen> {
       SkeletonSection(rows: 2, withImage: false),
       SizedBox(height: AvoSpacing.section),
       SkeletonSection(rows: 5),
+    ],
+  );
+
+  Widget _loadFailed(BuildContext context, String tripId) => OffersPage(
+    title: context.tr('hist_detail_untitled'),
+    largeTitle: false,
+    children: [
+      TripLoadErrorRow(
+        onRetry: () => ref.invalidate(tripLookupProvider(tripId)),
+      ),
     ],
   );
 

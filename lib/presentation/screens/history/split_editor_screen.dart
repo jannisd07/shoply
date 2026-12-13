@@ -14,7 +14,7 @@ import 'package:shoply/data/services/trip_split_math.dart';
 import 'package:shoply/presentation/screens/history/history_actions.dart'
     show leaveGoneTrip, tripLookupProvider;
 import 'package:shoply/presentation/screens/history/trip_amount_screen.dart'
-    show tripContextLine;
+    show TripLoadErrorRow, tripContextLine;
 import 'package:shoply/presentation/screens/history/widgets/trip_total_group.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/expense_split_provider.dart';
@@ -403,6 +403,17 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
     if (trip == null) {
       // Not in the local history: read it once; gone → the history (§1.2).
       final lookup = ref.watch(tripLookupProvider(widget.tripId));
+      // Not read (offline, server error) is not gone: say so, offer retry.
+      final failed = !lookup.isLoading && lookup.hasError && !lookup.hasValue;
+      if (failed) {
+        return FullScreenEditor(
+          title: title,
+          leading: EditorLeading.back,
+          child: TripLoadErrorRow(
+            onRetry: () => ref.invalidate(tripLookupProvider(widget.tripId)),
+          ),
+        );
+      }
       if (!_gone && !lookup.isLoading && lookup.valueOrNull == null) {
         _gone = true;
         leaveGoneTrip(context);
@@ -417,6 +428,19 @@ class _SplitEditorScreenState extends ConsumerState<SplitEditorScreen> {
       final splits = splitsAsync.valueOrNull;
       if (splits == null && splitsAsync.isLoading) {
         return FullScreenEditor(title: title, leading: EditorLeading.back, child: const SkeletonSection(rows: 3, withImage: false));
+      }
+      if (splits == null && splitsAsync.hasError && !widget.fromCheckout) {
+        // The split was not read: an empty editor would look "not split
+        // yet" and saving could overwrite the shares on the server. Retry
+        // only, no saving (G10). Straight from V1 the trip is new and has
+        // no split yet, so the editor stays open there.
+        return FullScreenEditor(
+          title: title,
+          leading: EditorLeading.back,
+          child: TripLoadErrorRow(
+            onRetry: () => ref.invalidate(tripSplitsProvider(trip.id)),
+          ),
+        );
       }
       if (splits != null && splits.isNotEmpty) {
         _init(trip, splits, members);

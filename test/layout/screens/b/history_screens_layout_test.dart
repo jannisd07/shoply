@@ -9,11 +9,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:shoply/data/models/shopping_history.dart';
+import 'package:shoply/presentation/screens/history/history_actions.dart'
+    show tripLookupProvider;
 import 'package:shoply/presentation/screens/history/history_screen.dart';
 import 'package:shoply/presentation/screens/history/open_balances_screen.dart';
 import 'package:shoply/presentation/screens/history/split_editor_screen.dart';
 import 'package:shoply/presentation/screens/history/trip_amount_screen.dart';
 import 'package:shoply/presentation/screens/history/trip_detail_screen.dart';
+import 'package:shoply/presentation/state/expense_split_provider.dart'
+    show tripSplitsProvider;
 import 'package:shoply/presentation/state/trip_history_provider.dart' show SplitMember;
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 
@@ -145,6 +149,39 @@ void main() {
       await tester.pump();
       expect(find.textContaining('Hinzufügen', skipOffstage: false), findsWidgets);
     },
+  );
+  // G10: the trip (or its split) could not be read – the retry row in each
+  // screen's frame instead of "gelöscht".
+  List<Override> notRead() => [
+    ...full,
+    tripLookupProvider.overrideWith(
+      (ref, id) async => throw Exception('offline'),
+    ),
+  ];
+  layoutMatrix(
+    'V5 Einkauf-Detail, nicht geladen',
+    (context) => _de(const TripDetailScreen(tripId: 'far'), notRead()),
+    afterPump: _shows('Erneut versuchen'),
+  );
+  layoutMatrix(
+    'V6 Betrag, nicht geladen',
+    (context) => _de(const TripAmountScreen(tripId: 'far'), notRead()),
+    afterPump: _shows('Erneut versuchen'),
+  );
+  layoutMatrix(
+    'V7 Kosten teilen, nicht geladen',
+    (context) => _de(const SplitEditorScreen(tripId: 'far'), notRead()),
+    afterPump: _shows('Erneut versuchen'),
+  );
+  layoutMatrix(
+    'V7 Kosten teilen, Aufteilung nicht geladen',
+    (context) => _de(const SplitEditorScreen(tripId: 't1'), [
+      ...full,
+      tripSplitsProvider.overrideWith(
+        (ref, id) async => throw Exception('offline'),
+      ),
+    ]),
+    afterPump: _shows('Erneut versuchen'),
   );
   layoutMatrix(
     'V8 Offene Beträge',

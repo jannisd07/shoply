@@ -7,6 +7,7 @@ import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/data/models/expense_split.dart';
 import 'package:shoply/data/models/shopping_history.dart';
+import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/data/services/expense_split_service.dart';
 import 'package:shoply/data/services/trip_split_math.dart';
 import 'package:shoply/presentation/screens/history/history_actions.dart';
@@ -18,6 +19,7 @@ import 'package:shoply/presentation/state/trip_history_provider.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/full_screen_editor.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
+import 'package:shoply/presentation/widgets/design/status_row.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 import 'package:shoply/routes/app_branch.dart';
 
@@ -32,6 +34,28 @@ String tripContextLine(BuildContext context, ShoppingHistory trip, DateTime now)
           'hist_trip_context',
           params: {'list': trip.listName, 'store': store, 'date': date},
         );
+}
+
+/// A trip or its split could not be read (no connection, server error):
+/// "Das lässt sich gerade nicht laden. · Erneut versuchen" in the screen's
+/// own frame (V5–V7, G10). Never the "gelöscht" path: that is only for a
+/// trip the server says is gone. Offline it shows the offline symbol.
+class TripLoadErrorRow extends ConsumerWidget {
+  /// Creates the row; [onRetry] reads again (`ref.invalidate`).
+  const TripLoadErrorRow({super.key, required this.onRetry});
+
+  /// Reads the trip (or its split) again.
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => StatusRow(
+    kind: ref.watch(isOfflineProvider)
+        ? StatusKind.offline
+        : StatusKind.sectionError,
+    text: context.tr('common_section_error'),
+    actionLabel: context.tr('common_try_again'),
+    onAction: onRetry,
+  );
 }
 
 /// Saves the amount of [trip] (V6): optimistic, with "Betrag gespeichert ·
@@ -163,14 +187,24 @@ class _TripAmountScreenState extends ConsumerState<TripAmountScreen> {
     if (trip == null) {
       // Not in the local history: read it once; gone → the history (§1.2).
       final lookup = ref.watch(tripLookupProvider(widget.tripId));
-      if (!_gone && !lookup.isLoading && lookup.valueOrNull == null) {
+      // Not read (offline, server error) is not gone: say so, offer retry.
+      final failed = !lookup.isLoading && lookup.hasError && !lookup.hasValue;
+      if (!failed &&
+          !_gone &&
+          !lookup.isLoading &&
+          lookup.valueOrNull == null) {
         _gone = true;
         leaveGoneTrip(context);
       }
       return FullScreenEditor(
         title: title,
         leading: EditorLeading.back,
-        child: const SkeletonSection(rows: 1, withImage: false),
+        child: failed
+            ? TripLoadErrorRow(
+                onRetry: () =>
+                    ref.invalidate(tripLookupProvider(widget.tripId)),
+              )
+            : const SkeletonSection(rows: 1, withImage: false),
       );
     }
     if (!isOwnTrip(ref, trip)) {

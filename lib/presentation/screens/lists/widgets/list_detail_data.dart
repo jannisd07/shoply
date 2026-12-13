@@ -31,20 +31,27 @@ final listDetailListProvider = Provider.family<ShoppingListModel?, String>(
 );
 
 /// Names of the other members of [listId] for the avatar stack in the
-/// header (without the signed-in person). Kept for the session, so the
-/// second visit shows them at once.
-final listDetailMembersProvider = FutureProvider.family<List<String>, String>((
-  ref,
-  listId,
-) async {
-  final me = ref.watch(authUserIdProvider);
-  final rows = await ref.watch(listRepositoryProvider).getListMembers(listId);
-  return [
-    for (final row in rows)
-      if (row['user_id'] != me)
-        if (_displayName(row) case final name?) name,
-  ];
-});
+/// header (without the signed-in person). Once read, kept for the session,
+/// so the second visit shows them at once. A failed read (offline) is not
+/// kept: the next visit of the list reads again (G10).
+final listDetailMembersProvider = FutureProvider.autoDispose
+    .family<List<String>, String>((ref, listId) async {
+      final keep = ref.keepAlive();
+      try {
+        final me = ref.watch(authUserIdProvider);
+        final rows = await ref
+            .watch(listRepositoryProvider)
+            .getListMembers(listId);
+        return [
+          for (final row in rows)
+            if (row['user_id'] != me)
+              if (_displayName(row) case final name?) name,
+        ];
+      } catch (_) {
+        keep.close();
+        rethrow;
+      }
+    });
 
 String? _displayName(Map<String, dynamic> row) {
   final user = row['user'];
