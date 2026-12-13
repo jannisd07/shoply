@@ -53,9 +53,13 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
   /// a list event, completing a trip one event per deleted row).
   static const _realtimeDebounceDelay = Duration(milliseconds: 400);
 
-  /// A load that hangs (captive portal, dead socket) gives up after this
-  /// and falls back to the cache instead of spinning forever.
+  /// A load that hangs (captive portal, dead socket) falls back to the
+  /// cache after this instead of spinning forever; its answer still counts
+  /// when it comes later and no newer load started meanwhile.
   static const _loadTimeout = Duration(seconds: 10);
+
+  /// Loads started so far: a late answer of an overtaken load is dropped.
+  int _loadsStarted = 0;
 
   /// The widget's frequently-bought suggestions change with trips, not with
   /// every list reload: one network query per this interval is enough.
@@ -141,53 +145,77 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
     if (state is! AsyncData<List<ShoppingListModel>>) {
       state = const AsyncValue.loading();
     }
+    final load = ++_loadsStarted;
+    final request = _repository.getUserLists();
+    final List<ShoppingListModel> lists;
     try {
-      final lists = await _repository.getUserLists().timeout(_loadTimeout);
-      if (!mounted) return;
-      _maybeRefreshRecentItems();
-      final shown = state;
-      if (shown is AsyncData<List<ShoppingListModel>> &&
-          listEquals(shown.value, lists)) {
-        // Nothing changed (most realtime reloads): no rebuild of every
-        // watcher, no cache write, no widget update.
-        _lastKnown = shown.value;
-        _lastKnownUserId = _userId;
-        return;
+      lists = await request.timeout(_loadTimeout);
+    } on TimeoutException catch (error, stackTrace) {
+      // No answer yet: fall back now, but keep waiting for it (G10 Abnahme 2).
+      await _loadFailed(error, stackTrace);
+      try {
+        final late = await request;
+        if (load != _loadsStarted) return; // A newer load answers instead.
+        _show(late);
+      } catch (_) {
+        // Failed after all: the fallback already shows.
       }
-      state = AsyncValue.data(lists);
-      _lastKnown = lists;
+      return;
+    } catch (error, stackTrace) {
+      await _loadFailed(error, stackTrace);
+      return;
+    }
+    _show(lists);
+  }
+
+  /// Shows the loaded [lists] (nothing when they are the same again) and
+  /// passes them on to the offline cache and the widget.
+  void _show(List<ShoppingListModel> lists) {
+    if (!mounted) return;
+    _maybeRefreshRecentItems();
+    final shown = state;
+    if (shown is AsyncData<List<ShoppingListModel>> &&
+        listEquals(shown.value, lists)) {
+      // Nothing changed (most realtime reloads): no rebuild of every
+      // watcher, no cache write, no widget update.
+      _lastKnown = shown.value;
       _lastKnownUserId = _userId;
-      // Cache for offline use
-      OfflineCacheService.instance.cacheLists(lists, userId: _userId);
-      // Pull each list's cached items into memory while the user is still
-      // looking at the overview, so tapping a list can paint its contents in
-      // the first frame instead of waiting on SharedPreferences or Supabase.
+      return;
+    }
+    state = AsyncValue.data(lists);
+    _lastKnown = lists;
+    _lastKnownUserId = _userId;
+    // Cache for offline use
+    OfflineCacheService.instance.cacheLists(lists, userId: _userId);
+    // Pull each list's cached items into memory while the user is still
+    // looking at the overview, so tapping a list can paint its contents in
+    // the first frame instead of waiting on SharedPreferences or Supabase.
+    unawaited(
+      OfflineCacheService.instance.warmListItems([for (final l in lists) l.id]),
+    );
+    // The widget's list picker only needs ids and names.
+    final pairs = [for (final l in lists) (l.id, l.name)];
+    if (!listEquals(pairs, _widgetLists)) {
+      _widgetLists = pairs;
       unawaited(
-        OfflineCacheService.instance.warmListItems([
-          for (final l in lists) l.id,
+        _updateWidgetLists([
+          for (final l in lists) {'id': l.id, 'name': l.name},
         ]),
       );
-      // The widget's list picker only needs ids and names.
-      final pairs = [for (final l in lists) (l.id, l.name)];
-      if (!listEquals(pairs, _widgetLists)) {
-        _widgetLists = pairs;
-        unawaited(
-          _updateWidgetLists([
-            for (final l in lists) {'id': l.id, 'name': l.name},
-          ]),
-        );
-      }
-    } catch (error, stackTrace) {
-      if (!mounted || state is AsyncData<List<ShoppingListModel>>) return;
-      // Try offline cache
-      final cached = await OfflineCacheService.instance.getCachedLists(
-        userId: _userId,
-      );
-      if (!mounted) return;
-      state = cached != null && cached.isNotEmpty
-          ? AsyncValue.data(cached)
-          : AsyncValue.error(error, stackTrace);
     }
+  }
+
+  /// A load that failed or got no answer in time: lists on screen stay;
+  /// an empty screen falls back to the offline cache or shows the error.
+  Future<void> _loadFailed(Object error, StackTrace stackTrace) async {
+    if (!mounted || state is AsyncData<List<ShoppingListModel>>) return;
+    final cached = await OfflineCacheService.instance.getCachedLists(
+      userId: _userId,
+    );
+    if (!mounted) return;
+    state = cached != null && cached.isNotEmpty
+        ? AsyncValue.data(cached)
+        : AsyncValue.error(error, stackTrace);
   }
 
   /// Refreshes the Quick-Add widget's suggestions at most once per

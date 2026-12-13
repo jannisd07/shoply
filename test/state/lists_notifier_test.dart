@@ -103,6 +103,36 @@ void main() {
     n.dispose();
   });
 
+  testWidgets('an answer after the time limit still shows (G10 Abnahme 2)', (
+    tester,
+  ) async {
+    final late = Completer<List<ShoppingListModel>>();
+    final repo = _Repo()..answer = () => late.future;
+    final n = notifier(repo, 'u-late');
+    await tester.pump(const Duration(seconds: 11));
+    expect(n.state, isA<AsyncError<List<ShoppingListModel>>>());
+
+    late.complete([_list(name: 'Spät')]);
+    await tester.pump();
+    expect(n.state.valueOrNull?.single.name, 'Spät');
+    n.dispose();
+  });
+
+  testWidgets('a late answer a newer load overtook is dropped', (tester) async {
+    final late = Completer<List<ShoppingListModel>>();
+    final repo = _Repo()..answer = () => late.future;
+    final n = notifier(repo, 'u-late-overtaken');
+    await tester.pump(const Duration(seconds: 11));
+    repo.lists = [_list(name: 'Neu')];
+    await n.loadLists();
+    expect(n.state.valueOrNull?.single.name, 'Neu');
+
+    late.complete([_list(name: 'Alt')]);
+    await tester.pump();
+    expect(n.state.valueOrNull?.single.name, 'Neu');
+    n.dispose();
+  });
+
   test('reloads when the connection comes back, not when it goes', () async {
     final online = StreamController<bool>.broadcast();
     final repo = _Repo();
