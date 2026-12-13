@@ -8,6 +8,8 @@ import { assert, assertEquals, assertFalse } from "@std/assert";
 
 import { FcmAuthError, type FcmSendResult, type PushData, type PushNotification } from "./fcm.ts";
 import {
+  buildRatingNotification,
+  clampRating,
   createHandler,
   type Db,
   type DbQuery,
@@ -17,7 +19,9 @@ import {
   MAX_DATA_KEYS,
   MAX_TITLE_CHARS,
   MAX_USER_IDS,
+  raterName,
   RATING_WINDOW_MS,
+  ratingLanguage,
 } from "./handler.ts";
 
 // --- Fixture: people, lists, tokens. Every value is distinctive, so a log line that leaks one is caught. ---
@@ -53,6 +57,11 @@ const L5 = "c0000005-0000-4000-8000-000000000005";
 const RECIPE = "e0000001-0000-4000-8000-000000000001";
 /** Written by the stranger. */
 const RECIPE_2 = "e0000002-0000-4000-8000-000000000002";
+/** Written by MEMBER, a list partner of the caller. */
+const RECIPE_M = "e0000003-0000-4000-8000-000000000003";
+const RATER_NAME = "Rita Rater-SECRET";
+const RECIPE_NAME = "Apfelkuchen-SECRET";
+const STARS5 = "⭐⭐⭐⭐⭐";
 
 const NOW = new Date("2026-12-13T01:00:00Z");
 /** PostgREST's timestamptz format, microseconds included. */
@@ -86,8 +95,8 @@ type Tables = Record<string, Row[]>;
 function fixture(): Tables {
   return {
     users: [
-      { id: CALLER, fcm_token: T_CALLER, email: "caller@example.com" },
-      { id: MEMBER, fcm_token: T_MEMBER },
+      { id: CALLER, fcm_token: T_CALLER, email: "caller@example.com", display_name: RATER_NAME, language: "de" },
+      { id: MEMBER, fcm_token: T_MEMBER, display_name: "Mia", language: "de" },
       { id: OWNER, fcm_token: T_OWNER },
       { id: CO_MEMBER, fcm_token: T_CO_MEMBER },
       { id: NO_TOKEN, fcm_token: null },
@@ -95,7 +104,7 @@ function fixture(): Tables {
       { id: BAD, fcm_token: T_BAD },
       { id: STRANGER, fcm_token: T_STRANGER },
       { id: L4_OWNER, fcm_token: "" },
-      { id: AUTHOR, fcm_token: T_AUTHOR },
+      { id: AUTHOR, fcm_token: T_AUTHOR, display_name: "Anna Autorin", language: "de" },
     ],
     shopping_lists: [
       { id: L1, owner_id: CALLER },
@@ -117,18 +126,22 @@ function fixture(): Tables {
       { list_id: L5, user_id: STRANGER, role: "member" },
     ],
     recipes: [
-      { id: RECIPE, author_id: AUTHOR, name: "Kuchen" },
+      { id: RECIPE, author_id: AUTHOR, name: RECIPE_NAME },
       { id: RECIPE_2, author_id: STRANGER, name: "Suppe" },
+      { id: RECIPE_M, author_id: MEMBER, name: "Linsensuppe" },
     ],
     // The caller rated RECIPE two minutes ago; the stranger rated it an hour ago.
     recipe_ratings: [
       { id: "f0000001-0000-4000-8000-000000000001", recipe_id: RECIPE, user_id: CALLER, rating: 5, created_at: minutesAgo(2) },
       { id: "f0000002-0000-4000-8000-000000000002", recipe_id: RECIPE, user_id: STRANGER, rating: 3, created_at: minutesAgo(60) },
+      { id: "f0000003-0000-4000-8000-000000000003", recipe_id: RECIPE_M, user_id: CALLER, rating: 4, created_at: minutesAgo(1) },
     ],
+    // Stage 1 creates it; tests that delete it play the time between owner steps (a) and (b).
+    recipe_rating_pushes: [],
   };
 }
 
-// --- Fake PostgREST: eq/in filters, select with columns, update. ---
+// --- Fake PostgREST: eq/in filters, select with columns, update, insert with a unique key. ---
 
 interface Filter {
   op: "eq" | "in";
@@ -138,7 +151,7 @@ interface Filter {
 
 interface Executed {
   table: string;
-  op: "select" | "update";
+  op: "select" | "update" | "insert";
   columns?: string;
   values?: Row;
   filters: Filter[];
@@ -148,6 +161,12 @@ class FakeDb implements Db {
   readonly tables: Tables;
   readonly executed: Executed[] = [];
   readonly failing = new Set<string>();
+  /** Order of database calls and FCM sends (the harness adds "fcm:send"). */
+  readonly events: string[] = [];
+  /** Primary keys that answer an insert of an existing row with 23505. */
+  readonly uniqueKeys: Record<string, string[]> = { recipe_rating_pushes: ["recipe_id", "rater_id"] };
+  /** An error for one particular query (undefined: run it). */
+  failWith?: (spec: Executed) => unknown;
   /** Runs right before an update (a write racing the cleanup). */
   beforeUpdate?: () => void;
 
@@ -159,7 +178,12 @@ class FakeDb implements Db {
     return {
       select: (columns) => this.query({ table, op: "select", columns, filters: [] }),
       update: (values) => this.query({ table, op: "update", values, filters: [] }),
+      insert: (values) => this.query({ table, op: "insert", values, filters: [] }),
     };
+  }
+
+  inserts(): Executed[] {
+    return this.executed.filter((q) => q.op === "insert");
   }
 
   user(id: string): Row | undefined {
@@ -187,9 +211,23 @@ class FakeDb implements Db {
 
   private run(spec: Executed): DbResult {
     this.executed.push(spec);
+    this.events.push(`${spec.op}:${spec.table}`);
     if (spec.op === "update") this.beforeUpdate?.();
+    const injected = this.failWith?.(spec);
+    if (injected !== undefined) return { data: null, error: injected };
     if (this.failing.has(spec.table)) return { data: null, error: { message: "relation unavailable" } };
-    const rows = this.tables[spec.table] ?? [];
+    if (!(spec.table in this.tables)) {
+      return { data: null, error: { code: "PGRST205", message: "Could not find the table in the schema cache" } };
+    }
+    const rows = this.tables[spec.table];
+    if (spec.op === "insert") {
+      const key = this.uniqueKeys[spec.table] ?? [];
+      if (key.length > 0 && rows.some((row) => key.every((c) => row[c] === spec.values?.[c]))) {
+        return { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint" } };
+      }
+      rows.push({ ...spec.values, sent_at: NOW.toISOString() });
+      return { data: null, error: null };
+    }
     const matches = (row: Row) =>
       spec.filters.every((f) => f.op === "eq" ? row[f.column] === f.value : (f.value as unknown[]).includes(row[f.column]));
     if (spec.op === "update") {
@@ -246,6 +284,7 @@ function harness(opts: HarnessOptions = {}) {
           : Promise.resolve(ACCESS_TOKEN);
       },
       send: (accessToken, token, notification, data) => {
+        db.events.push("fcm:send");
         sends.push({ accessToken, token, notification, data });
         const answer = opts.fcm?.[token] ?? { ok: true };
         return answer === "throw" ? Promise.reject(new Error(`network error for ${token}`)) : Promise.resolve(answer);
@@ -747,7 +786,7 @@ Deno.test("old form: an FCM code that is not a plain code is answered as null", 
   assertEquals(await bodyOf(res), { error: "FCM send failed", code: null });
 });
 
-// --- New form: the recipe-rating exception ---
+// --- New form: the rating path ---
 
 function ratingPush(userIds: unknown, data: Record<string, unknown> = { type: "recipe_rating", recipeId: RECIPE }) {
   return post({ user_ids: userIds, notification: { title: "New Rating!", body: TEXT }, data });
@@ -756,53 +795,185 @@ function ratingPush(userIds: unknown, data: Record<string, unknown> = { type: "r
 const ratingQueries = (h: ReturnType<typeof harness>) =>
   h.db.executed.filter((q) => q.table === "recipes" || q.table === "recipe_ratings");
 
-Deno.test("recipe rating: a fresh rating lets the caller notify the recipe's author", async () => {
+const markers = (h: ReturnType<typeof harness>) => h.db.tables.recipe_rating_pushes ?? [];
+
+const germanBody = (rater: string, recipe: string, stars: number) =>
+  `${rater} hat „${recipe}“ bewertet: ${"⭐".repeat(stars)} (${stars}/5)`;
+
+Deno.test("rating: sent once with German text from the database; client text and extra data are dropped", async () => {
   const h = harness();
-  const res = await h.handler(ratingPush([AUTHOR]));
+  const res = await h.handler(ratingPush([AUTHOR], { type: "recipe_rating", recipeId: RECIPE, extra: DATA_VALUE }));
   assertEquals(await bodyOf(res), counts(1, 0, 0, 0, 0));
   assertEquals(sentTokens(h), [T_AUTHOR]);
+  assertEquals(h.sends[0].notification, { title: "Neue Bewertung", body: germanBody(RATER_NAME, RECIPE_NAME, 5) });
   assertEquals(h.sends[0].data, { type: "recipe_rating", recipeId: RECIPE });
+  assertEquals(markers(h).map(({ recipe_id, rater_id }) => ({ recipe_id, rater_id })), [
+    { recipe_id: RECIPE, rater_id: CALLER },
+  ]);
   const [recipe, rating] = ["recipes", "recipe_ratings"].map((t) => ratingQueries(h).find((q) => q.table === t)!);
   assertEquals(recipe.filters, [{ op: "eq", column: "id", value: RECIPE }]);
   assertEquals(rating.filters, [
     { op: "eq", column: "recipe_id", value: RECIPE },
     { op: "eq", column: "user_id", value: CALLER },
   ]);
+  assert(h.logs.some((l) => l.endsWith("rating_check=allowed")));
+  assert(h.logs.some((l) => l.includes("mode=recipe_rating recipients=1 sent=1")));
 });
 
-Deno.test("recipe rating: an upper-case recipeId and recipient id work too", async () => {
+Deno.test("rating: English when the recipient's language is en", async () => {
+  for (const language of ["en", " EN "]) {
+    const h = harness();
+    h.db.user(AUTHOR)!.language = language;
+    await h.handler(ratingPush([AUTHOR]));
+    assertEquals(h.sends[0].notification, { title: "New rating", body: `${RATER_NAME} rated "${RECIPE_NAME}" ${STARS5} (5/5)` });
+  }
+  for (const language of ["fr", null, "", "english"]) {
+    const h = harness();
+    h.db.user(AUTHOR)!.language = language;
+    await h.handler(ratingPush([AUTHOR]));
+    assertEquals(h.sends[0].notification.title, "Neue Bewertung", `language ${JSON.stringify(language)}`);
+  }
+});
+
+Deno.test("rating: a second call for the same recipe and rater is not_allowed (23505)", async () => {
+  const h = harness();
+  assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR]))), counts(1, 0, 0, 0, 0));
+  assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR]))), counts(0, 0, 0, 0, 1));
+  assertEquals(h.sends.length, 1);
+  assertEquals(markers(h).length, 1);
+  assert(h.logs.some((l) => l.endsWith("rating_check=already_sent")));
+});
+
+Deno.test("rating: two calls at the same time send once", async () => {
+  const h = harness();
+  const responses = await Promise.all([h.handler(ratingPush([AUTHOR])), h.handler(ratingPush([AUTHOR]))]);
+  const bodies = await Promise.all(responses.map((r) => bodyOf(r)));
+  assertEquals(bodies.map((b) => b.sent).sort(), [0, 1]);
+  assertEquals(h.sends.length, 1);
+});
+
+Deno.test("rating: without the marker table nothing is sent and the answer is 200", async () => {
+  for (const error of [undefined, { code: "42P01", message: "relation does not exist" }]) {
+    const h = harness();
+    if (error) h.db.failWith = (q) => (q.op === "insert" ? error : undefined);
+    else delete h.db.tables.recipe_rating_pushes;
+    const res = await h.handler(ratingPush([AUTHOR]));
+    assertEquals(res.status, 200);
+    assertEquals(await bodyOf(res), counts(0, 0, 0, 0, 1));
+    assertEquals(h.sends, []);
+    assertEquals(h.state.oauthCalls, 0);
+    assert(h.logs.some((l) => l.endsWith("rating_check=failed")));
+  }
+});
+
+Deno.test("rating: the marker is written before the FCM call and stays when the send fails", async () => {
+  for (const answer of [QUOTA, "throw" as const, UNREGISTERED]) {
+    const h = harness({ fcm: { [T_AUTHOR]: answer } });
+    const res = await h.handler(ratingPush([AUTHOR]));
+    const expected = answer === UNREGISTERED ? counts(0, 0, 1, 0, 0) : counts(0, 0, 0, 1, 0);
+    assertEquals(await bodyOf(res), expected);
+    const order = h.db.events.filter((e) => e === "insert:recipe_rating_pushes" || e === "fcm:send");
+    assertEquals(order, ["insert:recipe_rating_pushes", "fcm:send"]);
+    assertEquals(markers(h).length, 1, "the marker stays");
+    // Not retried: the next call is already_sent.
+    assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR]))), counts(0, 0, 0, 0, 1));
+    assertEquals(h.sends.length, 1);
+  }
+});
+
+Deno.test("rating: an author without a token is skipped and the marker stays", async () => {
+  const h = harness();
+  h.db.user(AUTHOR)!.fcm_token = null;
+  assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR]))), counts(0, 1, 0, 0, 0));
+  assertEquals(markers(h).length, 1);
+});
+
+Deno.test("rating: a display name that is empty or an email address falls back", async () => {
+  for (const name of ["rita@example.com", "  ", "", null, 42]) {
+    const h = harness();
+    h.db.user(CALLER)!.display_name = name;
+    await h.handler(ratingPush([AUTHOR]));
+    assertEquals(h.sends[0].notification.body, germanBody("Jemand", RECIPE_NAME, 5), `name ${JSON.stringify(name)}`);
+  }
+  const h = harness();
+  h.db.user(CALLER)!.display_name = "a@b";
+  h.db.user(AUTHOR)!.language = "en";
+  await h.handler(ratingPush([AUTHOR]));
+  assertEquals(h.sends[0].notification.body, `Someone rated "${RECIPE_NAME}" ${STARS5} (5/5)`);
+});
+
+Deno.test("rating: long names are cut to 60 and 80 characters, spaces trimmed", async () => {
+  const h = harness();
+  h.db.user(CALLER)!.display_name = `  ${"R".repeat(59)} ${"x".repeat(40)}  `;
+  h.db.tables.recipes[0].name = ` ${"K".repeat(120)} `;
+  await h.handler(ratingPush([AUTHOR]));
+  assertEquals(h.sends[0].notification.body, germanBody("R".repeat(59), "K".repeat(80), 5));
+});
+
+Deno.test("rating: the rating is clamped to 1-5 stars", async () => {
+  const cases: Array<[unknown, number]> = [[9, 5], [0, 1], [-3, 1], [3.6, 4], ["2", 2], [null, 1], ["x", 1]];
+  for (const [rating, stars] of cases) {
+    const h = harness();
+    h.db.tables.recipe_ratings[0].rating = rating;
+    await h.handler(ratingPush([AUTHOR]));
+    assertEquals(h.sends[0].notification.body, germanBody(RATER_NAME, RECIPE_NAME, stars), `rating ${JSON.stringify(rating)}`);
+  }
+});
+
+Deno.test("rating: a failed name or language lookup falls back to German and still sends", async () => {
+  const h = harness();
+  h.db.user(AUTHOR)!.language = "en";
+  h.db.failWith = (q) => (q.table === "users" && q.columns?.includes("display_name") ? { message: "timeout" } : undefined);
+  const res = await h.handler(ratingPush([AUTHOR]));
+  assertEquals(await bodyOf(res), counts(1, 0, 0, 0, 0));
+  assertEquals(h.sends[0].notification, { title: "Neue Bewertung", body: germanBody("Jemand", RECIPE_NAME, 5) });
+  assert(h.logs.some((l) => l.endsWith("rating_text=fallback")));
+});
+
+Deno.test("rating: a list partner's recipe_rating also takes the rating path", async () => {
+  // MEMBER shares L1 with the caller and wrote RECIPE_M, which the caller rated a minute ago.
+  const h = harness();
+  const res = await h.handler(ratingPush([MEMBER], { type: "recipe_rating", recipeId: RECIPE_M }));
+  assertEquals(await bodyOf(res), counts(1, 0, 0, 0, 0));
+  assertEquals(h.sends[0].notification, { title: "Neue Bewertung", body: germanBody(RATER_NAME, "Linsensuppe", 4) });
+  assertEquals(h.sends[0].data, { type: "recipe_rating", recipeId: RECIPE_M });
+  assertFalse(h.db.executed.some((q) => q.table === "list_members" || q.table === "shopping_lists"));
+  // A partner who did not write the recipe gets nothing, list or not.
+  const h2 = harness();
+  assertEquals(await bodyOf(await h2.handler(ratingPush([MEMBER]))), counts(0, 0, 0, 0, 1));
+  assertEquals(h2.sends, []);
+});
+
+Deno.test("rating: upper-case recipeId and recipient id work, the marker uses lower case", async () => {
   const h = harness();
   const res = await h.handler(ratingPush([AUTHOR.toUpperCase()], { type: "recipe_rating", recipeId: RECIPE.toUpperCase() }));
   assertEquals(await bodyOf(res), counts(1, 0, 0, 0, 0));
+  assertEquals(markers(h)[0].recipe_id, RECIPE);
+  assertEquals(h.sends[0].data.recipeId, RECIPE);
 });
 
-Deno.test("recipe rating: a rating older than 10 minutes is not_allowed", async () => {
-  for (const minutes of [11, 60 * 24]) {
+Deno.test("rating: a rating older than 10 minutes, or dated in the future, is not_allowed", async () => {
+  for (const minutes of [11, 60 * 24, -5]) {
     const h = harness();
     h.db.tables.recipe_ratings[0].created_at = minutesAgo(minutes);
-    const res = await h.handler(ratingPush([AUTHOR]));
-    assertEquals(await bodyOf(res), counts(0, 0, 0, 0, 1));
+    assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR]))), counts(0, 0, 0, 0, 1), `${minutes} min`);
     assertEquals(h.sends, []);
+    assertEquals(h.db.inserts(), [], "no marker for a denied push");
   }
   const h = harness();
   h.db.tables.recipe_ratings[0].created_at = minutesAgo(RATING_WINDOW_MS / 60_000 - 0.5);
   assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR]))), counts(1, 0, 0, 0, 0));
 });
 
-Deno.test("recipe rating: a created_at set into the future is not_allowed", async () => {
-  const h = harness();
-  h.db.tables.recipe_ratings[0].created_at = minutesAgo(-5);
-  assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR]))), counts(0, 0, 0, 0, 1));
-});
-
-Deno.test("recipe rating: without the caller's own rating it is not_allowed", async () => {
+Deno.test("rating: without the caller's own rating it is not_allowed", async () => {
   const h = harness();
   h.db.tables.recipe_ratings = h.db.tables.recipe_ratings.filter((r) => r.user_id !== CALLER);
   assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR]))), counts(0, 0, 0, 0, 1));
   assertEquals(h.sends, []);
+  assertEquals(h.db.inserts(), []);
 });
 
-Deno.test("recipe rating: a recipient who is not the recipe's author is not_allowed", async () => {
+Deno.test("rating: a recipient who is not the recipe's author is not_allowed", async () => {
   const h = harness();
   assertEquals(await bodyOf(await h.handler(ratingPush([STRANGER]))), counts(0, 0, 0, 0, 1));
   // The stranger's own recipe, but the caller never rated it.
@@ -810,18 +981,22 @@ Deno.test("recipe rating: a recipient who is not the recipe's author is not_allo
   const res = await h2.handler(ratingPush([STRANGER], { type: "recipe_rating", recipeId: RECIPE_2 }));
   assertEquals(await bodyOf(res), counts(0, 0, 0, 0, 1));
   assertEquals(h.sends.concat(h2.sends), []);
+  assertEquals(h.db.inserts().concat(h2.db.inserts()), []);
 });
 
-Deno.test("recipe rating: two recipients get no exception and no rating lookup", async () => {
-  const h = harness();
-  const res = await h.handler(ratingPush([AUTHOR, MEMBER]));
-  assertEquals(res.status, 200);
-  assertEquals(await bodyOf(res), counts(1, 0, 0, 0, 1));
-  assertEquals(sentTokens(h), [T_MEMBER]);
-  assertEquals(ratingQueries(h), []);
+Deno.test("rating: two recipients or the caller as recipient are not_allowed without a lookup", async () => {
+  const cases: Array<[string[], number]> = [[[AUTHOR, MEMBER], 2], [[CALLER], 1], [[AUTHOR, CALLER], 2]];
+  for (const [userIds, notAllowed] of cases) {
+    const h = harness();
+    const res = await h.handler(ratingPush(userIds));
+    assertEquals(res.status, 200);
+    assertEquals(await bodyOf(res), counts(0, 0, 0, 0, notAllowed));
+    assertEquals(ratingQueries(h), []);
+    assertEquals(h.sends, []);
+  }
 });
 
-Deno.test("recipe rating: a missing or invalid recipeId is not_allowed without a lookup", async () => {
+Deno.test("rating: a missing or invalid recipeId is not_allowed without a lookup", async () => {
   for (const recipeId of [undefined, "", "not-a-uuid", 123, `${RECIPE} `, [RECIPE]]) {
     const h = harness();
     const res = await h.handler(ratingPush([AUTHOR], { type: "recipe_rating", recipeId }));
@@ -830,38 +1005,48 @@ Deno.test("recipe rating: a missing or invalid recipeId is not_allowed without a
   }
 });
 
-Deno.test("recipe rating: another data.type with the same rows is not_allowed", async () => {
+Deno.test("rating: another data.type with the same rows takes the normal path (author is no partner)", async () => {
   for (const data of [{ type: "item_added", recipeId: RECIPE }, { recipeId: RECIPE }, { type: "Recipe_Rating", recipeId: RECIPE }]) {
     const h = harness();
     assertEquals(await bodyOf(await h.handler(ratingPush([AUTHOR], data))), counts(0, 0, 0, 0, 1));
     assertEquals(ratingQueries(h), []);
+    assertEquals(h.db.inserts(), []);
   }
 });
 
-Deno.test("recipe rating: a failed lookup is not_allowed with 200, not 500", async () => {
+Deno.test("rating: a failed recipe or rating lookup is not_allowed with 200, not 500", async () => {
   for (const table of ["recipes", "recipe_ratings"]) {
     const h = harness({ failTables: [table] });
     const res = await h.handler(ratingPush([AUTHOR]));
     assertEquals(res.status, 200);
     assertEquals(await bodyOf(res), counts(0, 0, 0, 0, 1));
     assert(h.logs.some((l) => l.endsWith("rating_check=failed")));
+    assertEquals(h.db.inserts(), []);
   }
 });
 
-Deno.test("recipe rating: recipients already allowed cost no extra query", async () => {
-  for (const userIds of [[MEMBER], [CALLER]]) {
-    const h = harness();
-    const res = await h.handler(ratingPush(userIds));
-    assertEquals(await bodyOf(res), counts(1, 0, 0, 0, 0));
-    assertEquals(ratingQueries(h), []);
-  }
-});
-
-Deno.test("recipe rating: the old token form has no exception", async () => {
+Deno.test("rating: the old token form has no rating path", async () => {
   const h = harness();
   const res = await h.handler(post({ token: T_AUTHOR, data: { type: "recipe_rating", recipeId: RECIPE } }));
   await assertError(res, 403, "Recipient not allowed");
   assertEquals(ratingQueries(h), []);
+  assertEquals(h.db.inserts(), []);
+});
+
+Deno.test("rating text helpers: language, name, stars", () => {
+  assertEquals(ratingLanguage("en"), "en");
+  assertEquals(ratingLanguage("de"), "de");
+  assertEquals(ratingLanguage(undefined), "de");
+  assertEquals(raterName("  Rita  "), "Rita");
+  assertEquals(raterName("x@y"), null);
+  assertEquals(raterName("🙂".repeat(70)), "🙂".repeat(60));
+  assertEquals(clampRating(5), 5);
+  assertEquals(clampRating(Infinity), 1);
+  assertEquals(buildRatingNotification("de", null, null, 3), {
+    title: "Neue Bewertung",
+    body: "Jemand hat „“ bewertet: ⭐⭐⭐ (3/5)",
+  });
+  assertEquals(buildRatingNotification("en", "Rita", "Soup", 1), { title: "New rating", body: 'Rita rated "Soup" ⭐ (1/5)' });
 });
 
 // --- 500 paths ---
@@ -905,6 +1090,12 @@ const SECRETS = [
   GHOST,
   AUTHOR,
   RECIPE,
+  RECIPE_M,
+  RATER_NAME,
+  RECIPE_NAME,
+  "Anna Autorin",
+  "Linsensuppe",
+  "Neue Bewertung",
   L1,
   L2,
   T_CALLER,
@@ -971,6 +1162,8 @@ Deno.test("logs carry counts and FCM codes only: no tokens, ids, titles or texts
       [{}, ratingPush([AUTHOR])],
       [{}, ratingPush([STRANGER])],
       [{ failTables: ["recipe_ratings"] }, ratingPush([AUTHOR])],
+      [{ fcm: { [T_AUTHOR]: QUOTA } }, ratingPush([AUTHOR])],
+      [{}, ratingPush([MEMBER], { type: "recipe_rating", recipeId: RECIPE_M })],
     ];
     for (const [opts, request] of scenarios) {
       const h = harness({ ...opts, consoleLog: true });

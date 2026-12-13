@@ -25,14 +25,27 @@
 // the caller (owner via shopping_lists.owner_id or a list_members row, on
 // either side). Checked for all recipients at once with two queries.
 //
-// One narrow exception (user_ids form only): the push to a recipe's author
-// after a first rating (recipe_service.dart rateRecipe). Rater and author
-// rarely share a list. Allowed when data.type is "recipe_rating", user_ids
-// holds exactly one person, data.recipeId is a UUID, that recipe's author_id
-// is the recipient, and the caller's recipe_ratings row for it was created at
-// most 10 minutes ago (re-rating keeps the row, so it cannot repeat the push).
-// Checked only when the recipient is not already allowed; a failed check
-// counts as not_allowed (fail safe), never as 500.
+// Rating path (user_ids form only, decision D2 of G8 review round 2): every
+// request with data.type "recipe_rating" goes this way and nowhere else, even
+// when the recipient shares a list with the caller. It is the push to a
+// recipe's author after a first rating (recipe_service.dart rateRecipe):
+// 1. exactly one recipient, not the caller, and data.recipeId a UUID;
+// 2. (service role) that recipe's author_id is the recipient, and the caller's
+//    recipe_ratings row for it was created at most 10 minutes ago (not more
+//    than 60 s in the future);
+// 3. a row (recipe_id, rater_id) is inserted into recipe_rating_pushes BEFORE
+//    sending, so one rater notifies one author once per recipe, even with two
+//    calls at the same time. 23505 (already there) logs
+//    rating_check=already_sent; any other error, also the table not existing
+//    yet (42P01 / PGRST205), logs rating_check=failed. A send that fails after
+//    the insert is not retried.
+// Anything failing in 1-3 counts as not_allowed (200, never 500). Title and
+// body are built here in the recipient's users.language ('en' English, else
+// German) from the rater's display_name (trimmed, 60 chars; empty or with an
+// '@' -> "Jemand"/"Someone"), the recipe name (80 chars) and the rating
+// (clamped to 1-5 stars); the client's title and body are ignored and FCM gets
+// data {type, recipeId} only. A failed name/language lookup falls back to the
+// defaults in German and still sends.
 //
 // Cleaning: notification keeps only string title (200 code points) and body
 // (1000); data must be a flat object, every value becomes a string (numbers
@@ -52,10 +65,14 @@ export const MAX_BODY_CHARS = 1000;
 export const MAX_DATA_KEYS = 30;
 /** `data.type` of the push to a recipe's author after a first rating. */
 export const RECIPE_RATING_TYPE = "recipe_rating";
-/** A rating older than this sends nothing: re-rating keeps the row, so it cannot repeat the push. */
+/** A rating older than this sends nothing: the push belongs to the moment of rating. */
 export const RATING_WINDOW_MS = 10 * 60 * 1000;
 /** Tolerated clock difference between database and function; a later created_at is refused. */
 export const CLOCK_SKEW_MS = 60 * 1000;
+/** One row per (recipe, rater) whose rating push went out (stage 1 migration of G8). */
+export const RATING_MARKER_TABLE = "recipe_rating_pushes";
+export const MAX_RATER_CHARS = 60;
+export const MAX_RECIPE_NAME_CHARS = 80;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** FCM codes are upper-case words; anything else is logged as "other". */
@@ -76,9 +93,10 @@ export interface DbQuery extends PromiseLike<DbResult> {
 export interface DbTable {
   select(columns: string): DbQuery;
   update(values: Record<string, unknown>): DbQuery;
+  insert(values: Record<string, unknown>): DbQuery;
 }
 
-/** Service-role access (bypasses RLS): permission check, token read, token cleanup. */
+/** Service-role access (bypasses RLS): permission checks, token read and cleanup, rating marker. */
 export interface Db {
   from(table: string): DbTable;
 }
@@ -160,6 +178,44 @@ export function cleanData(value: unknown): PushData {
   return Object.fromEntries(entries);
 }
 
+export type RatingLanguage = "de" | "en";
+
+/** 'en' (any case, surrounding spaces) is English; everything else, also missing, is German. */
+export function ratingLanguage(value: unknown): RatingLanguage {
+  return typeof value === "string" && value.trim().toLowerCase() === "en" ? "en" : "de";
+}
+
+/** The rater's display name for the text, or null for the fallback (empty, or an email address). */
+export function raterName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  if (name.length === 0 || name.includes("@")) return null;
+  return truncate(name, MAX_RATER_CHARS).trimEnd();
+}
+
+/** Whole stars from 1 to 5; a value that is not a number counts as 1. */
+export function clampRating(value: unknown): number {
+  const rating = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(rating)) return 1;
+  return Math.min(5, Math.max(1, Math.round(rating)));
+}
+
+/** Title and body of the rating push, built only from database values. */
+export function buildRatingNotification(
+  language: RatingLanguage,
+  rater: string | null,
+  recipeName: unknown,
+  rating: unknown,
+): PushNotification {
+  const recipe = typeof recipeName === "string" ? truncate(recipeName.trim(), MAX_RECIPE_NAME_CHARS).trimEnd() : "";
+  const stars = clampRating(rating);
+  const starText = "⭐".repeat(stars);
+  if (language === "en") {
+    return { title: "New rating", body: `${rater ?? "Someone"} rated "${recipe}" ${starText} (${stars}/5)` };
+  }
+  return { title: "Neue Bewertung", body: `${rater ?? "Jemand"} hat „${recipe}“ bewertet: ${starText} (${stars}/5)` };
+}
+
 /** Distinct lower-case ids, or null when the list breaks the contract. */
 function parseUserIds(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_USER_IDS) return null;
@@ -226,36 +282,92 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
   const now = deps.now ?? (() => new Date());
   const { db, fcm } = deps;
 
+  /** True for a created_at within the rating window (a date in the future beyond the skew is refused). */
+  function isFreshRating(createdAt: unknown): boolean {
+    const created = typeof createdAt === "string" ? Date.parse(createdAt) : NaN;
+    const at = now().getTime();
+    return Number.isFinite(created) && at - created <= RATING_WINDOW_MS && created - at <= CLOCK_SKEW_MS;
+  }
+
   /**
-   * The recipe-rating exception (see the header): the single recipient when
-   * the caller rated that person's recipe within the last 10 minutes, else
-   * null. Never throws: a failed lookup means not allowed.
+   * Step 2 of the rating path: the recipe's name and the caller's rating when
+   * the recipient wrote the recipe and the rating is fresh, else null. Throws
+   * DbError when a query fails.
    */
-  async function ratedRecipeAuthor(callerId: string, userIds: string[], data: PushData): Promise<string | null> {
-    if (data.type !== RECIPE_RATING_TYPE || userIds.length !== 1) return null;
+  async function checkRating(
+    callerId: string,
+    recipient: string,
+    recipeId: string,
+  ): Promise<{ recipeName: unknown; rating: unknown } | null> {
+    const [recipes, ratings] = await Promise.all([
+      rows(db.from("recipes").select("name, author_id").eq("id", recipeId), "recipe"),
+      rows(db.from("recipe_ratings").select("rating, created_at").eq("recipe_id", recipeId).eq("user_id", callerId), "rating"),
+    ]);
+    const recipe = recipes.find((row) => idOf(row.author_id) === recipient);
+    const rating = ratings.find((row) => isFreshRating(row.created_at));
+    return recipe && rating ? { recipeName: recipe.name, rating: rating.rating } : null;
+  }
+
+  /** Step 3: claims the one push per (recipe, rater). Never throws. */
+  async function claimRatingPush(recipeId: string, callerId: string): Promise<"ok" | "already_sent" | "failed"> {
+    try {
+      const { error } = await db.from(RATING_MARKER_TABLE).insert({ recipe_id: recipeId, rater_id: callerId });
+      if (!error) return "ok";
+      // 23505: the row exists, this rater already notified this author.
+      return asRecord(error)?.code === "23505" ? "already_sent" : "failed";
+    } catch {
+      return "failed";
+    }
+  }
+
+  /** Step 4: the text in the recipient's language; lookups are cosmetic, so failures fall back. */
+  async function ratingText(callerId: string, recipient: string, recipeName: unknown, rating: unknown) {
+    let language: RatingLanguage = "de";
+    let rater: string | null = null;
+    try {
+      const users = await rows(
+        db.from("users").select("id, display_name, language").in("id", [callerId, recipient]),
+        "names",
+      );
+      rater = raterName(users.find((row) => idOf(row.id) === callerId)?.display_name);
+      language = ratingLanguage(users.find((row) => idOf(row.id) === recipient)?.language);
+    } catch {
+      say("rating_text=fallback");
+    }
+    return buildRatingNotification(language, rater, recipeName, rating);
+  }
+
+  /** The rating path (see the header). Answers like the user_ids form; only a failed token read or OAuth is 500. */
+  async function sendRatingPush(callerId: string, userIds: string[], data: PushData): Promise<Response> {
+    const denied = (reason: "denied" | "already_sent" | "failed") => {
+      say(`rating_check=${reason}`);
+      return deliverTo("recipe_rating", userIds.length, new Set(), {}, {});
+    };
     const recipient = userIds[0];
     const recipeId = data.recipeId;
-    if (recipient === callerId || typeof recipeId !== "string" || !UUID.test(recipeId)) return null;
-    const recipe = recipeId.toLowerCase();
-    try {
-      const [recipes, ratings] = await Promise.all([
-        rows(db.from("recipes").select("author_id").eq("id", recipe), "recipe"),
-        rows(db.from("recipe_ratings").select("created_at").eq("recipe_id", recipe).eq("user_id", callerId), "rating"),
-      ]);
-      const isAuthor = recipes.some((row) => idOf(row.author_id) === recipient);
-      const at = now().getTime();
-      const fresh = ratings.some((row) => {
-        const created = typeof row.created_at === "string" ? Date.parse(row.created_at) : NaN;
-        // A created_at in the future is refused too, so a hand-set date cannot stay "fresh".
-        return Number.isFinite(created) && at - created <= RATING_WINDOW_MS && created - at <= CLOCK_SKEW_MS;
-      });
-      const allowed = isAuthor && fresh;
-      say(`rating_check=${allowed ? "allowed" : "denied"}`);
-      return allowed ? recipient : null;
-    } catch {
-      say("rating_check=failed");
-      return null;
+    if (userIds.length !== 1 || recipient === callerId || typeof recipeId !== "string" || !UUID.test(recipeId)) {
+      return denied("denied");
     }
+    const recipe = recipeId.toLowerCase();
+
+    let checked: Awaited<ReturnType<typeof checkRating>>;
+    try {
+      checked = await checkRating(callerId, recipient, recipe);
+    } catch {
+      return denied("failed");
+    }
+    if (!checked) return denied("denied");
+
+    // Before sending: of two calls at the same time only one gets the row.
+    const claim = await claimRatingPush(recipe, callerId);
+    if (claim !== "ok") return denied(claim);
+    say("rating_check=allowed");
+
+    const notification = await ratingText(callerId, recipient, checked.recipeName, checked.rating);
+    return deliverTo("recipe_rating", 1, new Set([recipient]), notification, {
+      type: RECIPE_RATING_TYPE,
+      recipeId: recipe,
+    });
   }
 
   /** The ids among `others` that share at least one list with the caller (two queries, run together). */
@@ -322,21 +434,30 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
 
   async function sendToUsers(callerId: string, request: Extract<PushRequest, { kind: "user_ids" }>) {
     const { userIds, notification, data } = request;
+    if (data.type === RECIPE_RATING_TYPE) return await sendRatingPush(callerId, userIds, data);
     const others = userIds.filter((id) => id !== callerId);
     const allowed = new Set(await sharingWith(callerId, others));
     if (others.length < userIds.length) allowed.add(callerId);
-    // Only for a recipient not allowed yet, so the usual push costs no extra query.
-    if (allowed.size < userIds.length) {
-      const author = await ratedRecipeAuthor(callerId, userIds, data);
-      if (author) allowed.add(author);
-    }
+    return await deliverTo("user_ids", userIds.length, allowed, notification, data);
+  }
 
-    const counts: Counts = { sent: 0, skipped: 0, removed: 0, failed: 0, not_allowed: userIds.length - allowed.size };
+  /**
+   * Reads the tokens of `allowed`, sends once per device and answers with the
+   * counts; everyone of the `recipients` outside `allowed` is not_allowed.
+   */
+  async function deliverTo(
+    mode: string,
+    recipients: number,
+    allowed: Set<string>,
+    notification: PushNotification,
+    data: PushData,
+  ): Promise<Response> {
+    const counts: Counts = { sent: 0, skipped: 0, removed: 0, failed: 0, not_allowed: recipients - allowed.size };
     const errors = new Map<string, number>();
     const report = () => {
       const codes = [...errors].sort(([a], [b]) => a.localeCompare(b)).map(([code, n]) => `${code}:${n}`).join(",");
       say(
-        `mode=user_ids recipients=${userIds.length} sent=${counts.sent} skipped=${counts.skipped} ` +
+        `mode=${mode} recipients=${recipients} sent=${counts.sent} skipped=${counts.skipped} ` +
           `removed=${counts.removed} failed=${counts.failed} not_allowed=${counts.not_allowed}` +
           (codes ? ` fcm_errors=${codes}` : ""),
       );

@@ -1,5 +1,6 @@
 // Supabase Edge Function `send-push-notification` (package G8): sends FCM
-// pushes to people the caller shares a list with. Contract, permission rule
+// pushes to people the caller shares a list with, and to a recipe's author
+// after the caller's first rating of it. Contract, permission rule
 // and cleaning: handler.ts. Google OAuth and the FCM message: fcm.ts. This
 // file only wires them up.
 //
@@ -9,13 +10,20 @@
 //   checks every recipient (the caller, or someone sharing a list with them),
 //   reads the FCM tokens with the service role and deletes a token FCM reports
 //   as UNREGISTERED (only while it is still the stored one).
-//   One narrow exception (controller ruling, G8 review round 1): the push to a
-//   recipe's author after a first rating (data.type "recipe_rating", exactly
-//   one recipient, data.recipeId a UUID) is allowed when that recipe's
-//   author_id is the recipient and the caller's recipe_ratings row for it was
-//   created at most 10 minutes ago. Rater and author rarely share a list, and
-//   the window keeps re-rating from repeating the push. A failed check counts
-//   as not_allowed, never as 500. The old form below has no such exception.
+//   Rating rule (G8 review rounds 1-2, decision D2): a request with
+//   data.type "recipe_rating" only ever takes the rating path, even between
+//   list partners. It needs exactly one recipient (not the caller), a UUID in
+//   data.recipeId, that recipe's author_id = the recipient, and the caller's
+//   recipe_ratings row for it created at most 10 minutes ago. Then a row
+//   (recipe_id, rater_id) goes into recipe_rating_pushes before sending, so a
+//   rater notifies an author once per recipe; a row already there, or any
+//   other failure, counts as not_allowed (200, never 500). Title and body are
+//   built here from database values in the recipient's users.language (en or
+//   de, German by default); the client's title and body are ignored and FCM
+//   gets data {type, recipeId} only. The old form below has no rating path.
+//   Between owner step (a) (deploying this function) and stage 1 (b) (the
+//   migration that creates recipe_rating_pushes), rating pushes do not go out
+//   because the marker table is missing; everything else works.
 // - Old, builds before G8: {"token": "<FCM token>", "notification", "data"}
 //   -> 200 {"success": true}, 403 "Recipient not allowed", 410 {"error":
 //   "Token invalid", "shouldRemove": true}. Same permission rule.
@@ -30,7 +38,8 @@
 // the Firebase project; literal "\n" in the key are turned into line breaks),
 // optional FIREBASE_PROJECT_ID (default shoply-92f28). SUPABASE_URL,
 // SUPABASE_ANON_KEY (caller check via auth.getUser) and
-// SUPABASE_SERVICE_ROLE_KEY (lists, members, tokens) are injected by Supabase.
+// SUPABASE_SERVICE_ROLE_KEY (lists, members, tokens, recipes, ratings, the
+// rating marker) are injected by Supabase.
 // Missing Firebase secrets show up as 500 on the first send, not at boot.
 //
 // Deploy (owner only; before stage 1 of the G8 migrations, see the spec
@@ -87,13 +96,14 @@ function wrap(builder: Builder): DbQuery {
 }
 
 // supabase-js's builder types are too deep for TypeScript to compare with Db
-// (TS2589), so the builders are narrowed to the three calls the handler uses.
+// (TS2589), so the builders are narrowed to the calls the handler uses.
 const db: Db = {
   from: (table) => {
     const query = admin().from(table);
     return {
       select: (columns) => wrap(query.select(columns) as unknown as Builder),
       update: (values) => wrap(query.update(values) as unknown as Builder),
+      insert: (values) => wrap(query.insert(values) as unknown as Builder),
     };
   },
 };
