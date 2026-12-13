@@ -97,7 +97,10 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
 
 - `ListRepository.getUserLists()` holt alle Listen **in einer Abfrage** samt Artikelzahl und offenen Artikeln
   (PostgREST-Count-Embeds). Früher war das 1+1+N.
-- `ListsNotifier` hört per Realtime auf Änderungen, **entprellt mit 400 ms**.
+- `ListsNotifier` hört per Realtime auf Änderungen, **entprellt mit 400 ms**. Laden mit 10 s Frist, neu laden nach
+  dem Wiederverbinden (`ConnectivityService.onStatusChanged`); eine gleiche Liste setzt keinen neuen Zustand. Das
+  Home-Widget bekommt die Listenauswahl nur bei geänderten Namen, die Häufig-gekauft-Vorschläge höchstens alle 10 min
+  (G10).
 - `ItemsNotifier` (pro Liste) ändert den Zustand **optimistisch**; Hinzufügen, Abhaken, Bearbeiten und Löschen
   gehen **alle** über die `ItemWriteQueue` (`data/services/item_write_queue.dart`, `itemWriteQueueProvider`):
   erst in SharedPreferences gespeichert (ein Schlüssel je Konto, Speichern gebündelt), dann sofort gesendet
@@ -137,7 +140,13 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   (`ItemWriteSent`). Wer sofort reagieren will (Liste scrollt und hebt hervor), nutzt `onShown`, das direkt nach dem
   optimistischen Zustand kommt; das Ergebnis des Futures kann danach noch die `id` wechseln.
 - Der Realtime-Kanal einer Liste ist nur offen, solange jemand `itemsNotifierProvider(listId)` beobachtet.
-  Wer den Notifier nur liest (Avo, Scanner), prüft vorher `ref.exists`.
+  Wer den Notifier nur liest (Avo, Scanner), prüft vorher `ref.exists`. Laden mit 10 s Frist; mit offenem Kanal lädt
+  die Liste nach dem Wiederverbinden neu (G10).
+- **Echo eigener Schreibvorgänge** (G10): `ItemRepository` merkt sich 30 s lang die Zeilen, die es für die
+  Warteschlange, Preise und `restoreItem` geschrieben bzw. gelöscht hat (`RealtimeEchoFilter`); deren Realtime-Echo
+  meldet es nicht weiter, denn die Liste zeigt die Serverzeile schon. Direktaufrufer (`addItems`,
+  `toggleItemChecked`, `updateItemKeepingEcho`) und ein Umzug in eine andere Liste (`list_id`) behalten das Echo, im
+  Zweifel wird wie bisher neu geladen.
 - Push an Mitglieder läuft im Hintergrund (`unawaited`) und blockiert keine Eingabe mehr.
 - Neuer Artikel: Menge und Einheit liest `parseIngredient` auf dem Gerät, nur wenn der Text eine Ziffer enthält
   ("2 Liter Milch"). Die Kategorie kommt sofort aus `AiCategorizationService.categorizeLocal` (gelernt, Claude-Cache,
@@ -366,6 +375,14 @@ mit Fokus und leerem Feld ist es gedimmt (nur Haptik), mit Text fügt es hinzu.
 ## Offline und Cache
 
 - `OfflineCacheService`: Schlüssel mit Präfix `offline_cache_v2_`, wird bei Account-Wechsel und Logout geleert.
+  Darin liegt auch die ganze Profilzeile (`getCachedUserModel`): scheitert der Abruf, liefert `currentUserProvider`
+  sie, damit Allergien und Ernährung offline warnen. Solange nur diese Kopie da ist, lehnt
+  `UserService.updateUserProfile` das Schreiben ab (`profileIsFresh`), damit sie nichts Neueres überschreibt (G10).
+- **Fehler im Build** (G10, `core/utils/app_error_handling.dart`, in `main()`): Release zeigt statt Flutters grauer Box
+  eine leere Fläche; `FlutterError.onError` und `PlatformDispatcher.onError` loggen nur den Typ und rufen die
+  vorherigen Handler. Ein Crash-Reporter fehlt.
+- **Controller in `initState`:** `AnimationController` und `Ticker` werden nie als `late final … = …` angelegt
+  (`test/core/no_lazy_ticker_controllers_test.dart`).
 - `UserCategoryPreferences`: pro Nutzer unter `user_category_prefs_v1_<uid>`.
 - Externe Preis-/Angebotsdienste teilen sich `core/utils/request_throttle.dart` und cachen keine Fehler.
 - Angebote einer Liste: 6-h-Schnappschuss pro Liste und Markt (`ListOfferSync`, SharedPreferences

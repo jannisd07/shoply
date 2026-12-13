@@ -2,6 +2,22 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-12-13: G10 Leistung und Stabilität
+
+- Einkaufsmodus: Beim Abhaken werden nur noch die geänderten Zeilen neu gebaut (30 Haken bei 60 Artikeln:
+  `ItemRow`-Builds 1261 → 105, Widget-Builds 53 478 → 21 213); Gänge werden nur neu berechnet, wenn sich etwas
+  geändert hat. Artikelbilder rechnen ihre Kandidaten einmal und gecacht (Liste scrollen: halb so viele Aufrufe).
+- Ein eigener Haken lädt die Liste nicht mehr komplett neu (Realtime-Echo eigener Schreibvorgänge wird erkannt);
+  die Listen-Übersicht setzt bei gleichem Stand keinen neuen Zustand und fragt die Widget-Vorschläge höchstens alle
+  10 min ab. Die Liste baut sich pro Haken nicht mehr wegen der geänderten Zähler neu.
+- Offline: Listen und Artikel geben nach 10 s auf und zeigen den Cache, nach dem Wiederverbinden laden sie neu.
+  Allergien und Ernährung warnen auch offline (ganzes Profil im Cache, aus der Kopie wird nichts zurückgeschrieben).
+  Verlauf zeigt bei Netzfehler „Erneut versuchen“ statt „Dieser Einkauf wurde gelöscht“.
+- Release zeigt bei einem Fehler im Aufbau eine leere Fläche statt der grauen Box. 19 lazy angelegte
+  AnimationController/Ticker entstehen jetzt in `initState` (ein Test wacht darüber).
+- Benchmarks: `AVO_BENCH=1 flutter test test/perf/g10_bench_test.dart`. Spec:
+  `docs/superpowers/specs/2026-12-13-leistung.md`.
+
 ## 2026-12-13: G4 Artikel hinzufügen neu, Plus-Fehler
 
 - Plus im Eingabefeld: Bei fokussiertem, leerem Feld tat es nichts (auf iOS 26 und 27 nachgestellt). Jetzt hat es drei
