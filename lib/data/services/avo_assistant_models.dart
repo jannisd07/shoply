@@ -155,6 +155,34 @@ class AvoListChange {
   /// This change once the server refused a waiting write of it.
   AvoListChange refused() => _settled(undo: null, notSaved: true);
 
+  /// A move whose waiting writes went through except those of
+  /// [refusedItemIds]: the card names what moved and counts the rest as
+  /// "nicht verschoben" instead of "Nicht gespeichert" for all (G12-B). No
+  /// undo and no retry (the server refused them; an undo would find the
+  /// items split). Other kinds, or nothing moved: [refused].
+  AvoListChange partlyRefused(Set<String> refusedItemIds) {
+    final kept = [
+      for (final i in items)
+        if (!refusedItemIds.contains(i.id)) i,
+    ];
+    final refusedCount = items.length - kept.length;
+    if (kind != AvoListChangeKind.moved ||
+        refusedCount == 0 ||
+        kept.isEmpty ||
+        count - refusedCount <= 0) {
+      return refused();
+    }
+    return AvoListChange(
+      kind: kind,
+      listId: listId,
+      listName: listName,
+      items: kept,
+      count: count - refusedCount,
+      fromListName: fromListName,
+      failedCount: failedCount + refusedCount,
+    );
+  }
+
   AvoListChange _settled({
     required Future<AvoUndoResult> Function()? undo,
     bool notSaved = false,

@@ -89,6 +89,10 @@ mixin _AvoCardActions on ChangeNotifier {
   /// another id (the undo would not find the row), or it had left the
   /// queue before the card could follow it (sent or refused, nobody knows).
   final Set<Object> _queueLostUndo = {};
+
+  /// Move cards whose waiting writes were partly refused: the refused
+  /// items, by card. The card settles once the other writes are through.
+  final Map<Object, Set<String>> _queueRefusedItems = {};
   StreamSubscription<ItemWriteEvent>? _queueEvents;
   ItemWriteQueue? _followedQueue;
 
@@ -100,6 +104,7 @@ mixin _AvoCardActions on ChangeNotifier {
       cards.remove(key);
     }
     _queuedCards.removeWhere((_, cards) => cards.isEmpty);
+    _queueRefusedItems.remove(key);
   }
 
   /// Follows the waiting writes of [change], shown on the card [key], until
@@ -145,11 +150,13 @@ mixin _AvoCardActions on ChangeNotifier {
 
   void _onQueueEvent(ItemWriteEvent event) {
     if (_cardsGone || _queuedCards.isEmpty) return;
-    final ids = [
-      event.write.id,
-      if (event is ItemWriteRejected) ...event.dropped.map((w) => w.id),
-    ];
-    for (final id in ids) {
+    // Queue entry → the item it writes.
+    final writes = {
+      event.write.id: event.write.itemId,
+      if (event is ItemWriteRejected)
+        for (final w in event.dropped) w.id: w.itemId,
+    };
+    for (final MapEntry(key: id, value: itemId) in writes.entries) {
       final cards = _queuedCards.remove(id);
       if (cards == null) continue;
       for (final key in cards) {
@@ -161,8 +168,14 @@ mixin _AvoCardActions on ChangeNotifier {
             }
             if (!_waitsInQueue(key)) _settle(key, sent: true);
           case ItemWriteRejected() || ItemWriteCancelled():
-            _unfollow(key);
-            _settle(key, sent: false);
+            // A move goes on with its other items (G12-B: "2 von 3").
+            if (_isMoveCard(key)) {
+              (_queueRefusedItems[key] ??= {}).add(itemId);
+              if (!_waitsInQueue(key)) _settle(key, sent: true);
+            } else {
+              _unfollow(key);
+              _settle(key, sent: false);
+            }
         }
       }
     }
@@ -191,13 +204,25 @@ mixin _AvoCardActions on ChangeNotifier {
     }
   }
 
-  /// The card [key] once its waiting writes are through ([sent]) or one of
-  /// them was refused.
+  /// The change the card [key] shows now.
+  AvoListChange? _cardChange(Object key) =>
+      key is AvoWidgetPayload ? changeOf(key) : _rowChanges[key];
+
+  bool _isMoveCard(Object key) =>
+      _cardChange(key)?.kind == AvoListChangeKind.moved;
+
+  /// The card [key] once its waiting writes are through ([sent]; a move may
+  /// have some refused) or one of them was refused.
   void _settle(Object key, {required bool sent}) {
-    final current = key is AvoWidgetPayload ? changeOf(key) : _rowChanges[key];
+    final current = _cardChange(key);
     final lostUndo = _queueLostUndo.remove(key);
+    final refusedItems = _queueRefusedItems.remove(key);
     if (current == null || !current.pendingOffline) return;
-    final next = sent ? current.sent(undoable: !lostUndo) : current.refused();
+    final next = !sent
+        ? current.refused()
+        : refusedItems != null && refusedItems.isNotEmpty
+        ? current.partlyRefused(refusedItems)
+        : current.sent(undoable: !lostUndo);
     if (key is AvoWidgetPayload) {
       _replaced[key] = next;
     } else if (key is (AvoWidgetPayload, int)) {
@@ -209,6 +234,7 @@ mixin _AvoCardActions on ChangeNotifier {
   void _stopFollowingQueue() {
     _queuedCards.clear();
     _queueLostUndo.clear();
+    _queueRefusedItems.clear();
     final events = _queueEvents;
     _queueEvents = null;
     _followedQueue = null;

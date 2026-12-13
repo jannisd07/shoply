@@ -366,12 +366,19 @@ void main() {
     late bool online;
     late List<String> sent;
     Object? refuse;
+    String? refuseOnly;
 
     ItemWriteQueue queue() {
       final q = ItemWriteQueue(
         send: (write) async {
           final error = refuse;
           if (error != null) throw error;
+          if (write.itemId == refuseOnly) {
+            throw const PostgrestException(
+              message: 'new row violates row-level security policy',
+              code: '42501',
+            );
+          }
           sent.add(write.itemId);
           return sampleItem(write.itemId, 'Milch');
         },
@@ -386,6 +393,7 @@ void main() {
       online = false;
       sent = [];
       refuse = null;
+      refuseOnly = null;
     });
 
     Future<(ItemWriteQueue, ItemWrite)> waiting(WidgetTester tester) async {
@@ -460,6 +468,63 @@ void main() {
       expect(find.text('Not saved'), findsOneWidget);
       expect(find.text(_pending), findsNothing);
       expect(find.text('Undo'), findsNothing);
+    });
+
+    testWidgets('a move with one item refused: "1 item not moved", the '
+        'rest done, not "Not saved" for all (G12-B)', (tester) async {
+      final q = queue();
+      final writes = [
+        for (final id in ['a', 'b'])
+          ItemWrite.update(
+            listId: 'w',
+            itemId: id,
+            columns: const {'list_id': 'd'},
+          ),
+      ];
+      for (final w in writes) {
+        unawaited(q.enqueue(w));
+      }
+      await tester.pump();
+      final backend = FakeAvoBackend([
+        AvoScript(
+          payloads: [
+            AvoWidgetPayload.listChange(
+              AvoListChange(
+                kind: AvoListChangeKind.moved,
+                listId: 'd',
+                listName: 'Drogerie',
+                fromListName: 'Wocheneinkauf',
+                count: 2,
+                items: [sampleItem('a', 'Seife'), sampleItem('b', 'Zahnpasta')],
+                pendingOffline: true,
+                queuedWriteIds: [for (final w in writes) w.id],
+                undoOnceSent: () async => AvoUndoResult.undone,
+              ),
+            ),
+          ],
+        ),
+      ]);
+      await _pump(
+        tester,
+        backend,
+        extra: [itemWriteQueueProvider.overrideWithValue(q)],
+      );
+      await _ask(tester, 'Seife und Zahnpasta in die Drogerie');
+      expect(find.text(_pending), findsOneWidget);
+
+      // Only "b" is refused by the server.
+      online = true;
+      refuseOnly = 'b';
+      unawaited(q.retryAll());
+      await settle(tester);
+      expect(q.writes, isEmpty);
+      expect(sent, ['a']);
+      expect(find.text('Not saved'), findsNothing);
+      expect(find.text(_pending), findsNothing);
+      expect(find.text('1 item not moved'), findsOneWidget);
+      expect(find.text('Undo'), findsNothing);
+      expect(find.text('Zahnpasta'), findsNothing);
+      expect(find.text('Seife'), findsOneWidget);
     });
 
     testWidgets('gone from the queue before its card came: done, without '
@@ -762,5 +827,38 @@ void main() {
     expect(waiting.sent().undo, isNotNull);
     expect(waiting.sent().items.single.id, 'local-1');
     expect(waiting.refused().notSaved, isTrue);
+  });
+
+  test('partly refused: a move keeps what moved, other kinds are not saved '
+      '(model, G12-B)', () {
+    AvoListChange change(AvoListChangeKind kind) => AvoListChange(
+      kind: kind,
+      listId: 'd',
+      listName: 'Drogerie',
+      count: 3,
+      items: [
+        sampleItem('a', 'Seife'),
+        sampleItem('b', 'Zahnpasta'),
+        sampleItem('c', 'Duschgel'),
+      ],
+      pendingOffline: true,
+      queuedWriteIds: const ['q1', 'q2', 'q3'],
+      undoOnceSent: () async => AvoUndoResult.undone,
+    );
+    final moved = change(AvoListChangeKind.moved).partlyRefused({'b'});
+    expect(moved.count, 2);
+    expect(moved.failedCount, 1);
+    expect(moved.items.map((i) => i.id), ['a', 'c']);
+    expect(moved.notSaved, isFalse);
+    expect(moved.pendingOffline, isFalse);
+    expect(moved.undo, isNull);
+    expect(moved.retryFailed, isNull);
+
+    final all = change(AvoListChangeKind.moved).partlyRefused({'a', 'b', 'c'});
+    expect(all.notSaved, isTrue);
+    expect(
+      change(AvoListChangeKind.checked).partlyRefused({'b'}).notSaved,
+      isTrue,
+    );
   });
 }
