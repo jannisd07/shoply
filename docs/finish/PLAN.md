@@ -91,7 +91,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 |---|---|---|---|
 | iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | **g4-hinzufuegen (13.12. 03:28, Nacharbeit: 10 Artikel per Hardware-Tastatur)** |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | nein (am 27./28.11. nie angemeldet) | frei |
-| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | ja (Dominik, Pro aktiv; 27.11.2026) | frei (g10-leistung hatte ihn 13.12. 02:49–02:56 für Kaltstart-Messungen; installiert ist der G10-Build, Stand `d537460`; nur angesehen, nichts geändert) |
+| iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | ja (Dominik, Pro aktiv; 27.11.2026) | **g11-gesamttest (13.12. 03:52, Gesamttest wie die Mutter, nur Liste „Avo-Test“, Schriftgröße wird am Ende zurückgestellt)** |
 | iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | frei |
 | Avo Vorschau (iPhone 17 Pro) `CE628BBB-C9DB-4545-9ED1-318B894D5346` | 26.5 | offen | **reserviert für den Owner**: die Hauptsitzung installiert dort nach jedem fertigen Paket den aktuellen `main`. Sitzungen benutzen ihn nicht. |
 
