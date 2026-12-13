@@ -767,12 +767,21 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   }
 
   /// Puts [name] on the list, or raises the open row of the same name and
-  /// unit by [quantity]. Returns the row the add became, as the list shows
-  /// it once the first try is answered: the new row or the joined one with
-  /// its raised amount (the server's row once sent, the optimistic one
-  /// while it waits offline). A joined row keeps its id; a new row's id was
-  /// not on the list before the call. Null only when nothing was added.
-  /// Rethrows when the server refuses the add.
+  /// unit by [quantity].
+  ///
+  /// [onShown] gets the row as the list shows it at once, before anything is
+  /// sent: the new row, or the joined one with its raised amount. It runs
+  /// synchronously, inside this call, so a screen can light the row up and
+  /// announce it without waiting for the connection.
+  ///
+  /// Completes once the first try is answered with the row the add became:
+  /// the server's row once sent, the row the list shows while it waits
+  /// offline. A joined row keeps its id; a new row's id was not on the list
+  /// before the call. Its id differs from the one [onShown] got only when
+  /// the server picked its own id or the joined row was gone and the add
+  /// became a row of its own. This notifier never completes with null (the
+  /// type is nullable for stand-ins that add without a row). Rethrows when
+  /// the server refuses the add; the shown row is then gone again.
   Future<ShoppingItemModel?> addItem({
     required String name,
     double quantity = 1.0,
@@ -787,6 +796,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     String? priceUnit,
     double? priceOldValue,
     bool autoParse = true,
+    void Function(ShoppingItemModel shown)? onShown,
   }) => _add(
     name: name,
     quantity: quantity,
@@ -802,6 +812,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     priceOldValue: priceOldValue,
     autoParse: autoParse,
     push: ItemWritePush.added,
+    onShown: onShown,
   );
 
   Future<ShoppingItemModel> _add({
@@ -820,6 +831,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     required bool autoParse,
     required ItemWritePush push,
     bool merge = true,
+    void Function(ShoppingItemModel shown)? onShown,
   }) async {
     final now = DateTime.now();
     final priceColumns = <String, dynamic>{
@@ -897,6 +909,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
           'quantity': target.quantity + quantity,
           ...priceColumns,
         }),
+        onShown: onShown,
       );
     }
 
@@ -912,6 +925,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       ),
       optimistic: (items) => [...items, placeholder],
       shown: placeholder,
+      onShown: onShown,
     );
   }
 
@@ -919,11 +933,13 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   /// server's row once sent (its id may be the server's own), else the row
   /// the list shows (raised, or its own row when the raised one is gone),
   /// else [shown], the optimistic row (list not loaded, or left meanwhile).
+  /// [onShown] hears the row as shown right away, before the first try.
   Future<ShoppingItemModel> _queuedAdd({
     required ItemWrite write,
     required List<ShoppingItemModel> Function(List<ShoppingItemModel> items)
     optimistic,
     required ShoppingItemModel shown,
+    void Function(ShoppingItemModel shown)? onShown,
   }) async {
     ShoppingItemModel? saved;
     // Sync broadcast: the answer arrives before the first try's waiter.
@@ -933,7 +949,17 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       }
     });
     try {
-      await _queued(itemId: write.itemId, write: write, optimistic: optimistic);
+      // [_queued] shows the row before its first wait: it is on the list
+      // once this call returns, so [onShown] hears it at once.
+      final waiting = _queued(
+        itemId: write.itemId,
+        write: write,
+        optimistic: optimistic,
+      );
+      if (onShown != null) {
+        _tellShown(onShown, (mounted ? _row(write.itemId) : null) ?? shown);
+      }
+      await waiting;
     } finally {
       unawaited(sent.cancel());
     }
@@ -946,6 +972,19 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       }
     }
     return shown;
+  }
+
+  /// Hands [row] to a caller's [onShown]; its failure never turns the add,
+  /// which is on its way already, into an error.
+  static void _tellShown(
+    void Function(ShoppingItemModel shown) onShown,
+    ShoppingItemModel row,
+  ) {
+    try {
+      onShown(row);
+    } catch (e) {
+      debugPrint('⚠️ [ITEMS_PROVIDER] onShown failed (${e.runtimeType})');
+    }
   }
 
   /// Puts reviewed items (photo import) on the list one after the other,

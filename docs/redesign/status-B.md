@@ -248,6 +248,13 @@ nutzen beide direkt.
 
 ## Erledigte Anfragen von Teil A
 
+- **G4 (13.12.2026, Nachtschicht, Commit mit dieser Zeile):** `OfferSuggestionsBar` ist gelöscht. Statt der Karte
+  exportiert `b_slots.dart` aus `offer_suggestions_bar.dart`: `TypedOfferMatch` (`offer`, `name`, `quantity`, `unit`,
+  `badge`, `semanticBadge`), `typedOfferFor(ref, listId:, typed:)`, `addTypedOffer(...)` → `Future<bool>`,
+  `openTypedOffer(...)`, `postcodeHintVisible(ref, listId, typed:)` (einmal pro App-Sitzung) und
+  `openPostcodeHint(context, ref)`. Das Angebot erscheint als Preisschild am getippten Chip über dem Eingabefeld
+  (Spec `docs/superpowers/specs/2026-12-13-artikel-hinzufuegen.md` §4.6). `addOfferToList` erkennt „zusammengeführt“
+  jetzt an der Zeile, die `ItemsNotifier.addItem` liefert, statt zu raten.
 - **AB2 und A12 „Von Teil B“** (Commit mit dieser Zeile): `/settings/siri` und `/settings/widgets` liegen in
   `systemSettingsRoutes`; Siri zeigt einen Hinweis, wenn `openUrl` `false` meldet; Kommentar über `offersRootRoutes`
   korrigiert, `offer_paths.dart` nimmt die Muster aus `RoutePaths`. `b_slots.dart` exportiert zusätzlich

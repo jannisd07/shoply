@@ -116,7 +116,7 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   eigene Zeile angelegt. Pushes schickt die Queue nach dem Erfolg ihres Versuchs (`onSent`), nur solange die Änderung
   frisch ist (2 min). Gespeichert unter `item_write_queue_v1_<uid>` (geht beim bewussten Abmelden mit
   `clearAccountBoundPreferences`). **Nicht** über die Queue (ohne Netz scheitern sie wie früher): Preise,
-  Umsortieren, Mehrfach-Hinzufügen („Milch, Eier“), „Vielleicht auch“, Zettel-Import und die Wege von Avo und
+  Umsortieren, Mehrfach-Hinzufügen („Milch, Eier“), Zettel-Import und die Wege von Avo und
   Rezepten über `ItemRepository.addItems`/`toggleItemChecked`. Vor solchen `addItems` gibt die Liste gehaltene
   Löschungen gleichen Namens frei und wartet darauf (`ItemsNotifier.releaseHeldDeletes`), sonst führte der Server
   den neuen Artikel in die gleich gelöschte Zeile zusammen. „Einkauf abschließen“ sendet vorher, was wartet
@@ -131,6 +131,11 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   raus; ein nie gesendetes Hinzufügen fällt mit ihm weg. `undoDelete` bringt dieselbe Zeile (gleiche ID, alle Felder)
   zurück, auch nach dem Verlassen der Liste. Kommt das Widerrufen zu spät, schreibt `ItemRepository.restoreItem` die
   Zeile mit ihrer ID zurück (Rückfall: neu anlegen, ohne Push).
+- `ItemsNotifier.addItem` liefert die Zeile, die daraus wurde (`Future<ShoppingItemModel?>`, G4): die neue Zeile,
+  bei gleichem Namen und gleicher Einheit die erhöhte bestehende, nach dem Senden die Zeile des Servers (auch mit
+  dessen eigener `id`), ohne Netz die wartende. Den Event dafür nimmt `_queuedAdd` aus `ItemWriteQueue.events`
+  (`ItemWriteSent`). Wer sofort reagieren will (Liste scrollt und hebt hervor), nutzt `onShown`, das direkt nach dem
+  optimistischen Zustand kommt; das Ergebnis des Futures kann danach noch die `id` wechseln.
 - Der Realtime-Kanal einer Liste ist nur offen, solange jemand `itemsNotifierProvider(listId)` beobachtet.
   Wer den Notifier nur liest (Avo, Scanner), prüft vorher `ref.exists`.
 - Push an Mitglieder läuft im Hintergrund (`unawaited`) und blockiert keine Eingabe mehr.
@@ -179,6 +184,22 @@ Migration können zwei gleichzeitige Abschlüsse zwei Einträge ergeben (bekannt
 lokalen Providern: `/history` (V4, Monatsrückblick), `/history/:tripId` (V5), `/history/:tripId/amount` und
 `/split` (V6, V7, Vollbild), `/splits` (V8); Ableitungen und der Home-Schnappschuss in
 `presentation/state/history_view_provider.dart`, die Home-Abschnitte in `widgets/home_sections/home_history.dart`.
+
+**Artikel hinzufügen (G4, Spec `docs/superpowers/specs/2026-12-13-artikel-hinzufuegen.md`):** Das Eingabefeld ist
+`AddItemAccessory` (Glas-Kapsel, bündig mit der Tab-Bar-Kapsel über `ShellInsets.tabBarSide`) mit dem Composer
+`widgets/list_detail_composer.dart`. Solange das Feld Fokus hat, liegt darüber genau eine Reihe Glas-Chips
+(`SuggestionChipRow`, `widgets/design/suggestion_chips.dart`), nichts Deckendes über der Liste. Die Daten kommen
+synchron aus `widgets/add_suggestions.dart`: vor dem ersten Buchstaben Rhythmus-Artikel (`addRestockNamesProvider`,
+nur mit der Einstellung „Vorschläge“), meist gekaufte (`addFrequentItemNamesProvider`), unter fünf eigenen die festen
+Vorschläge, ohne offene und ohne ausgeblendete (`maybeAlsoHiddenProvider`, 30 Tage, langer Druck „Nicht mehr
+vorschlagen“); beim Tippen Chip 1 = der getippte Text, dahinter höchstens zwei lokale Ergänzungen (meist gekauft,
+erledigt auf dieser Liste, letzte Einkäufe aus `TripHistoryCache`, Kategorie-Stichwörter), Menge bleibt. Chips mit
+bekanntem Namen werden nicht neu zerlegt (nur die getippte Menge wird gelesen). Ein Angebot des Listen-Markts zum
+getippten Text hängt als Preisschild am ersten Chip (`typedOfferFor`/`addTypedOffer` in
+`offer_suggestions_bar.dart`), fehlt die PLZ, kommt einmal pro Sitzung der Chip „PLZ für Angebote“. Nach einem
+einzelnen Hinzufügen scrollt die Liste die Zeile über das Eingabefeld und hebt sie kurz hervor (`HighlightableRow`),
+VoiceOver sagt „{Name} hinzugefügt“; Fokus und Tastatur bleiben. Das Plus hat drei Zustände: ohne Fokus fokussiert es,
+mit Fokus und leerem Feld ist es gedimmt (nur Haptik), mit Text fügt es hinzu.
 
 ## Rezepte
 

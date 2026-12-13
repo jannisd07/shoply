@@ -417,7 +417,10 @@ List<Override> listScreenOverrides(PerfImageServer images) => [
   isOfflineProvider.overrideWithValue(false),
   offersAvailableProvider.overrideWithValue(false),
   listDetailActionsProvider.overrideWithValue(const _NoActions()),
+  // The add field's suggestions: no Supabase, no local trip cache.
   addRestockNamesProvider.overrideWithValue(const []),
+  addFrequentItemNamesProvider.overrideWith((ref) async => const []),
+  addTripCandidatesProvider.overrideWithValue(const []),
   listPreferencesProvider.overrideWith(
     (ref) =>
         ListPreferencesNotifier(null)

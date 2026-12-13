@@ -128,6 +128,7 @@ class _FakeItems extends ItemsNotifier {
     String? priceUnit,
     double? priceOldValue,
     bool autoParse = true,
+    void Function(ShoppingItemModel shown)? onShown,
   }) async {
     if (fail) throw Exception('offline');
     added.add((

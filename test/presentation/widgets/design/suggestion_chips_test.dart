@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/presentation/widgets/common/liquid_glass_container.dart';
@@ -309,6 +310,62 @@ void main() {
       expect(find.bySemanticsLabel('0,79 €'), findsNothing);
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      handle.dispose();
+    });
+
+    testWidgets('VoiceOver lists the long press as a named action', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final calls = <String>[];
+      await _pump(tester, [
+        SuggestionChipData(
+          label: 'Gurke',
+          semanticLabel: 'Gurke hinzufügen',
+          onTap: () => calls.add('tap'),
+          onLongPress: () => calls.add('long'),
+          longPressLabel: 'Angebot zeigen',
+        ),
+        // A long press without a label: no named action.
+        _chip('Tee', onLongPress: () {}),
+        // A label without a long press: nothing to offer.
+        SuggestionChipData(
+          label: 'Ei',
+          semanticLabel: 'Ei hinzufügen',
+          onTap: () {},
+          longPressLabel: 'Angebot zeigen',
+        ),
+      ]);
+
+      List<String> actionsOf(String label) => [
+        for (final id
+            in tester
+                    .getSemantics(find.bySemanticsLabel(label))
+                    .getSemanticsData()
+                    .customSemanticsActionIds ??
+                const <int>[])
+          CustomSemanticsAction.getAction(id)!.label!,
+      ];
+      expect(actionsOf('Gurke hinzufügen'), ['Angebot zeigen']);
+      expect(actionsOf('Tee hinzufügen'), isEmpty);
+      expect(actionsOf('Ei hinzufügen'), isEmpty);
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Gurke hinzufügen')),
+        isSemantics(hasTapAction: true, hasLongPressAction: true),
+      );
+
+      final node = tester.getSemantics(
+        find.bySemanticsLabel('Gurke hinzufügen'),
+      );
+      node.owner!.performAction(
+        node.id,
+        SemanticsAction.customAction,
+        CustomSemanticsAction.getIdentifier(
+          const CustomSemanticsAction(label: 'Angebot zeigen'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(calls, ['long']);
       handle.dispose();
     });
 

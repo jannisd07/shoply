@@ -567,6 +567,93 @@ void main() {
     });
   });
 
+  // G4 review: the list lights the row up when it shows, not when the
+  // server answered (up to 16 s on a weak connection).
+  group('G4: onShown hears the shown row at once', () {
+    test('a new item: during the call, before the server answers', () async {
+      final n = await notifier();
+      final answer = Completer<void>();
+      server.slow = answer.future;
+      ShoppingItemModel? shown;
+      final adding = n.addItem(
+        name: 'Tofu',
+        autoParse: false,
+        onShown: (row) => shown = row,
+      );
+      expect(shown, isNotNull, reason: 'synchronously, inside the call');
+      expect(shown!.name, 'Tofu');
+      expect(ids(n), contains(shown!.id), reason: 'on the list already');
+      expect(server.rows.values.where((r) => r.name == 'Tofu'), isEmpty);
+
+      answer.complete();
+      final row = await adding;
+      expect(row!.id, shown!.id, reason: 'the same row once saved');
+    });
+
+    test('a join: the open row with its raised amount', () async {
+      final n = await notifier();
+      server.offline = true;
+      final shown = <ShoppingItemModel>[];
+      final row = await n.addItem(
+        name: 'Milch',
+        autoParse: false,
+        onShown: shown.add,
+      );
+      expect(shown.single.id, 'm');
+      expect(shown.single.quantity, 2);
+      expect(row!.id, 'm');
+    });
+
+    test('offline: shown and handed back as the same waiting row', () async {
+      final n = await notifier();
+      online = false;
+      final shown = <ShoppingItemModel>[];
+      final row = await n.addItem(
+        name: 'Hafermilch',
+        autoParse: false,
+        onShown: shown.add,
+      );
+      expect(shown.single.id, row!.id);
+    });
+
+    test('the server picks its own id: the answer is another row', () async {
+      final n = await notifier();
+      server.refuseOwnIds = true;
+      final shown = <ShoppingItemModel>[];
+      final row = await n.addItem(
+        name: 'Tofu',
+        autoParse: false,
+        onShown: shown.add,
+      );
+      expect(row!.id, startsWith('srv-'));
+      expect(shown.single.id, isNot(row.id));
+      expect(named(n, 'Tofu').single.id, row.id);
+    });
+
+    test('a refusal: shown first, then gone again with the error', () async {
+      final n = await notifier();
+      server.refuse = true;
+      final shown = <ShoppingItemModel>[];
+      await expectLater(
+        n.addItem(name: 'Tofu', autoParse: false, onShown: shown.add),
+        throwsA(_refused),
+      );
+      expect(shown.single.name, 'Tofu');
+      expect(named(n, 'Tofu'), isEmpty);
+    });
+
+    test('a failing onShown does not fail the add', () async {
+      final n = await notifier();
+      final row = await n.addItem(
+        name: 'Tofu',
+        autoParse: false,
+        onShown: (_) => throw StateError('screen gone'),
+      );
+      expect(row!.name, 'Tofu');
+      expect(server.rows.containsKey(row.id), isTrue);
+    });
+  });
+
   group('N2: joining an open row', () {
     test("a partner's change to the amount in between is kept", () async {
       final n = await notifier();

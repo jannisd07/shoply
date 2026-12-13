@@ -73,7 +73,7 @@ const int _composerMaxLines = 5;
 double _composerHeight(BuildContext context, String text) =>
     AddItemAccessory.restingHeight(
       context,
-      width: MediaQuery.sizeOf(context).width - 2 * AvoSpacing.screen,
+      width: AccessoryDock.widthOf(context),
       text: text,
       hasDictate: true,
       maxLines: _composerMaxLines,

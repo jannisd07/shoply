@@ -175,6 +175,7 @@ class RecordingItemsNotifier extends ItemsNotifier {
     String? priceUnit,
     double? priceOldValue,
     bool autoParse = true,
+    void Function(ShoppingItemModel shown)? onShown,
   }) async {
     added.add((
       name: name,

@@ -23,10 +23,20 @@ class RowHighlightScope extends InheritedWidget {
 /// Wraps one row. When its [id] is the scope's row, it scrolls into view and
 /// shows the pressed fill (`fill`) that fades out after 1 s.
 class HighlightableRow extends StatefulWidget {
-  const HighlightableRow({super.key, required this.id, required this.child});
+  const HighlightableRow({
+    super.key,
+    required this.id,
+    required this.child,
+    this.scrollIntoView = true,
+  });
 
   final String id;
   final Widget child;
+
+  /// True (default): the row scrolls to a third of the screen when it
+  /// lights up. False: only the fill; the host moves the row itself (the
+  /// list after an add, only when the row is not in view).
+  final bool scrollIntoView;
 
   @override
   State<HighlightableRow> createState() => _HighlightableRowState();
@@ -49,11 +59,15 @@ class _HighlightableRowState extends State<HighlightableRow>
     _fade.value = 1;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      await Scrollable.ensureVisible(
-        context,
-        alignment: 0.3,
-        duration: context.reduceMotion ? Duration.zero : AvoMotion.fadeReduced,
-      );
+      if (widget.scrollIntoView) {
+        await Scrollable.ensureVisible(
+          context,
+          alignment: 0.3,
+          duration: context.reduceMotion
+              ? Duration.zero
+              : AvoMotion.fadeReduced,
+        );
+      }
       await Future<void>.delayed(const Duration(seconds: 1));
       if (mounted) await _fade.reverse();
     });

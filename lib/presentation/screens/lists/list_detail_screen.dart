@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -76,10 +77,6 @@ const String _doneExpandedKey = 'list_done_expanded_';
 /// built yet (its aisle is off screen): a guess, then one retry.
 const int _revealJumps = 2;
 
-/// The highlight's own scroll is waited for at most this many frames before
-/// a revealed row is lifted above the add field.
-const int _revealSettleFrames = 30;
-
 /// One list (D2-Liste, Konzept 11 §1, §2, §11.1): glass toolbar with back,
 /// "Teilen" + "Mehr" and the tinted cart for shopping mode; large title,
 /// members, progress and Teil B's market chip; the aisles of open items;
@@ -95,9 +92,12 @@ const int _revealSettleFrames = 30;
 ///   shows "Hat nicht geklappt".
 /// - The add field reads "2 Milch", "500 g Mehl" and "Milch, Eier, Butter"
 ///   locally: one item goes through the items provider, several in one
-///   batch with "Widerrufen". After one item (Return, plus, a chip) the list
-///   scrolls its row (new, or the one the add joined) above the add field
-///   and lights it up once; VoiceOver hears "Milch hinzugefügt".
+///   batch with "Widerrufen"; a start chip or a completion is one item as
+///   the chip names it. After one item (Return, plus, a chip) its row (new,
+///   or the one the add joined) lights up once as soon as the list shows it
+///   and VoiceOver hears "Milch hinzugefügt"; the list moves only when the
+///   row is not between the toolbar and the add field, never under a
+///   finger.
 /// - `?focus=add` (deep link `list:<id>:add`) focuses the add field.
 /// - `?arrival=` after the onboarding (Konzept 17 §3.12): `new` focuses the
 ///   add field with tip T1, `joined` shows tip T5, `existing` a one-time
@@ -206,12 +206,26 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   /// Counts reveals; a newer add stops the scrolling of an older one.
   int _reveal = 0;
 
+  /// Single adds in the order they were made, and the newest one that lit
+  /// its row up: answers that come back out of order never take the
+  /// highlight from a newer add.
+  int _adds = 0;
+  int _revealedAdd = 0;
+
   /// Top edge of the add field (and its chips) above the screen bottom, as
   /// last laid out; the bottom of the room a revealed row may use.
   double _composerTopNow = 0;
 
   /// Bottom edge of the toolbar, as last built.
   double _toolbarBottom = 0;
+
+  /// Fingers on the list right now: a reveal never moves it under them.
+  int _fingersOnList = 0;
+
+  /// [_composerTopNow] for the end of the list ([_BottomInset]), set after
+  /// the frame that computed it (a sibling may not be rebuilt during build).
+  final _composerTop = ValueNotifier<double>(0);
+  double _composerTopNext = 0;
 
   String get _listId => widget.listId;
 
@@ -346,6 +360,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     _focus.dispose();
     _inlineTitle.dispose();
     _highlightId.dispose();
+    _composerTop.dispose();
     super.dispose();
   }
 
@@ -582,46 +597,107 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
         DietChecker.checkDietWarning(name, user.dietPreferences);
   }
 
-  /// Return, the plus or a chip in the add field: "2 Milch" is one item with
-  /// quantity 2, shown and lit up in the list ([_revealAdded]); "Milch,
-  /// Eier" two items in one batch with "Widerrufen" (its toast says it, no
-  /// row is lit up).
+  /// Return, the plus or the typed chip: "2 Milch" is one item with
+  /// quantity 2 ([_addOne]); "Milch, Eier" two items in one batch with
+  /// "Widerrufen" (its toast says it, no row is lit up).
   Future<void> _submit(String text) async {
     final language = Localizations.localeOf(context).languageCode;
     final parsed = parseItemInput(text, lang: language);
     if (parsed.isEmpty) return;
+    if (parsed.length == 1) {
+      final item = parsed.single;
+      return _addOne(
+        name: item.name,
+        quantity: item.quantity,
+        unit: item.unit,
+        note: item.note,
+        typed: text,
+      );
+    }
     _controller.clear();
     try {
-      if (parsed.length == 1) {
-        final item = parsed.single;
-        final row = await _items.addItem(
-          name: item.name,
-          quantity: item.quantity,
-          unit: item.unit,
-          notes: item.note,
-          isDietWarning: _dietWarningFor(item.name),
-          // Parsed here already; never rewrite the name in the background.
-          autoParse: false,
-        );
-        if (row != null) _revealAdded(row);
-      } else {
-        await _addBatch([
-          for (final item in parsed)
-            NewItem(
-              name: item.name,
-              quantity: item.quantity,
-              unit: item.unit,
-              notes: item.note,
-            ),
-        ]);
+      await _addBatch([
+        for (final item in parsed)
+          NewItem(
+            name: item.name,
+            quantity: item.quantity,
+            unit: item.unit,
+            notes: item.note,
+          ),
+      ]);
+    } catch (e) {
+      debugPrint('❌ [LIST_DETAIL] Add failed: ${e.runtimeType}');
+      _addFailed(text);
+    }
+  }
+
+  /// A start chip or a completion: the item as the chip names it, never
+  /// parsed again ("Zwiebel, fein gehackt" stays one item).
+  void _addChip(ComposerItem item) => unawaited(
+    _addOne(
+      name: item.name,
+      quantity: item.quantity,
+      unit: item.unit,
+      note: item.note,
+      typed: _controller.text,
+    ),
+  );
+
+  /// One item, split into its parts already (so never parsed again in the
+  /// background). Its row lights up and VoiceOver hears it as soon as the
+  /// list shows it ([ItemsNotifier.addItem]'s `onShown`), not when the
+  /// server answered; should the answer be another row (the server's own
+  /// id, or the joined row was gone) the highlight moves to it quietly.
+  /// [typed] is what the field held; it comes back when the add fails.
+  Future<void> _addOne({
+    required String name,
+    required double quantity,
+    String? unit,
+    String? note,
+    required String typed,
+  }) async {
+    final add = ++_adds;
+    _controller.clear();
+    ShoppingItemModel? shown;
+    try {
+      final row = await _items.addItem(
+        name: name,
+        quantity: quantity,
+        unit: unit,
+        notes: note,
+        isDietWarning: _dietWarningFor(name),
+        // Parsed here already; never rewrite the name in the background.
+        autoParse: false,
+        onShown: (row) {
+          shown = row;
+          _revealAdded(row, add: add);
+        },
+      );
+      if (row == null) return;
+      final first = shown;
+      if (first == null) {
+        // A stand-in that does not report the shown row.
+        _revealAdded(row, add: add);
+      } else if (row.id != first.id) {
+        _revealAdded(row, add: add, announce: false);
       }
     } catch (e) {
       debugPrint('❌ [LIST_DETAIL] Add failed: ${e.runtimeType}');
-      if (!mounted || _disposed) return;
-      // Nothing typed is lost.
-      if (_controller.text.isEmpty) _controller.text = text;
-      AvoToast.show(context, message: context.tr('list_detail_add_failed'));
+      _addFailed(typed);
     }
+  }
+
+  /// "Konnte nicht hinzugefügt werden"; nothing typed is lost: [typed] comes
+  /// back unless the person typed on meanwhile.
+  void _addFailed(String typed) {
+    if (!_alive) return;
+    if (typed.isNotEmpty && _controller.text.isEmpty) {
+      _controller.value = TextEditingValue(
+        text: typed,
+        selection: TextSelection.collapsed(offset: typed.length),
+      );
+    }
+    AvoToast.show(context, message: context.tr('list_detail_add_failed'));
   }
 
   /// Several typed items at once ("Milch, Eier") with "Widerrufen".
@@ -656,15 +732,24 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   // ---------------------------------------------------------------- reveal
 
   /// After a single add (spec G4 §4.8): VoiceOver hears "Milch hinzugefügt"
-  /// and [row] (new, or the open row the add joined) is lit up once by its
-  /// [HighlightableRow], which also scrolls it to a third of the screen;
-  /// [_bringIntoView] makes sure it is built first and ends up above the add
-  /// field and its chips. Focus and keyboard stay.
-  void _revealAdded(ShoppingItemModel row) {
-    if (!_alive) return;
-    _announce(
-      context.tr('item_added_announcement', params: {'name': row.name}),
-    );
+  /// (unless not [announce]) and [row] (new, or the open row the add joined)
+  /// is lit up once by its [HighlightableRow]. [_bringIntoView] makes sure
+  /// it is built and stands between the toolbar and the add field with its
+  /// chips; a row already there does not move the list. Focus and keyboard
+  /// stay. [add] is the add's place in [_adds]: an older one never takes
+  /// the highlight from a newer one.
+  void _revealAdded(
+    ShoppingItemModel row, {
+    required int add,
+    bool announce = true,
+  }) {
+    if (!_alive || add < _revealedAdd) return;
+    _revealedAdd = add;
+    if (announce) {
+      _announce(
+        context.tr('item_added_announcement', params: {'name': row.name}),
+      );
+    }
     final request = ++_reveal;
     setState(() => _highlighted = (id: row.id, round: ++_highlightRound));
     _highlightId.value = row.id;
@@ -686,19 +771,21 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   }
 
   /// Runs after the frame that built the highlight. A built row has taken
-  /// it (and scrolls itself); then it only has to clear the add field
-  /// ([_clearOfComposer]). The row of an aisle off screen is not built:
-  /// the list jumps near it ([_guessOffset]) and looks again on the next
-  /// frame, at most [_revealJumps] times.
+  /// it; [_clearOfComposer] then moves it into view if it is not. The row
+  /// of an aisle off screen is not built: the list jumps near it
+  /// ([_guessOffset]) and looks again on the next frame, at most
+  /// [_revealJumps] times, never while the person moves the list.
   void _bringIntoView(String id, int request, {required int jumps}) {
     if (!_alive || request != _reveal) return;
     final row = _builtRows[id];
     if (row != null && row.mounted) {
       _highlightId.value = null;
-      unawaited(_clearOfComposer(id, request));
+      unawaited(_clearOfComposer(id));
       return;
     }
-    final offset = jumps < _revealJumps ? _guessOffset(id) : null;
+    final offset = jumps < _revealJumps && !_personMovesList
+        ? _guessOffset(id)
+        : null;
     if (offset == null) {
       _highlightId.value = null;
       return;
@@ -763,20 +850,16 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     )?.getOffsetToReveal(box, 0).offset;
   }
 
-  /// Once the highlight's own scroll has run (counted in frames, no timer):
-  /// lifts the row of [id] above the add field and its chips (large text,
-  /// small screens, keyboard), or down below the toolbar, whichever it
-  /// misses; its top wins. Reduce Motion jumps.
-  Future<void> _clearOfComposer(String id, int request) async {
+  /// Moves the row of [id] up above the add field and its chips (large
+  /// text, small screens, keyboard), or down below the toolbar, whichever it
+  /// misses; its top wins. A row fully between them does not move the list.
+  /// While the person holds, drags or flings the list: nothing, never
+  /// against the finger (the list settling from the screen's own jump is
+  /// not theirs and is replaced). Runs after a frame, so the row's place is
+  /// laid out. Reduce Motion jumps.
+  Future<void> _clearOfComposer(String id) async {
     final reduce = context.reduceMotion;
-    final binding = WidgetsBinding.instance;
-    for (var i = 0; i < _revealSettleFrames; i++) {
-      binding.ensureVisualUpdate();
-      await binding.endOfFrame;
-      if (!_alive || request != _reveal || !_scroll.hasClients) return;
-      if (!_scroll.position.isScrollingNotifier.value) break;
-    }
-    if (!mounted) return;
+    if (!_alive || !_scroll.hasClients || _personMovesList) return;
     final row = _builtRows[id];
     final box = row != null && row.mounted ? row.findRenderObject() : null;
     final screen = context.findRenderObject();
@@ -803,6 +886,23 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
         curve: AvoMotion.standardCurve,
       );
     }
+  }
+
+  void _liftFinger() => _fingersOnList = math.max(0, _fingersOnList - 1);
+
+  /// Whether the person holds the list or it moves from their drag or fling.
+  bool get _personMovesList =>
+      _fingersOnList > 0 ||
+      (_scroll.hasClients &&
+          _scroll.position.userScrollDirection != ScrollDirection.idle);
+
+  /// Hands [top] to [_BottomInset] after this frame, only when it changed.
+  void _noteComposerTop(double top) {
+    if (top == _composerTopNext) return;
+    _composerTopNext = top;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_alive) _composerTop.value = _composerTopNext;
+    });
   }
 
   // ---------------------------------------------------------------- menu
@@ -1048,7 +1148,9 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
         ),
       ),
       ..._content(itemsAsync, view, images),
-      SliverToBoxAdapter(child: _BottomInset(focus: _focus)),
+      SliverToBoxAdapter(
+        child: _BottomInset(focus: _focus, composerTop: _composerTop),
+      ),
     ];
 
     return ColoredBox(
@@ -1057,7 +1159,12 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
         children: [
           Positioned.fill(
             child: Listener(
-              onPointerDown: (_) => _dismissKeyboard(),
+              onPointerDown: (_) {
+                _fingersOnList++;
+                _dismissKeyboard();
+              },
+              onPointerUp: (_) => _liftFinger(),
+              onPointerCancel: (_) => _liftFinger(),
               // The row an add just made lights up once (`_revealAdded`).
               child: ValueListenableBuilder<String?>(
                 valueListenable: _highlightId,
@@ -1105,45 +1212,56 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
             // While the field has focus, the suggestion chips stand above it
             // (`ListDetailComposer`: the start chips while it is empty, the
             // typed text and completions while typing): then the toast
-            // rests above the chip row, so neither it nor its guard covers
-            // a chip.
-            child: Consumer(
-              builder: (context, ref, composer) {
-                final starts = startSuggestionsFor(
-                  ref,
-                  _listId,
-                  defaults: defaultStartSuggestions(context),
-                );
-                final firstStart = starts.isEmpty ? null : starts.first;
-                return ListenableBuilder(
-                  listenable: Listenable.merge([_controller, _focus]),
-                  builder: (context, _) {
-                    final text = _controller.text;
-                    final typed = text.trim();
-                    final top = _composerTop(
-                      context,
-                      text: text.isEmpty
-                          ? context.tr('list_detail_add_placeholder')
-                          : text,
-                      totalText: totalText,
-                      // The first chip: the typed text, else a start chip.
-                      firstChip: !_focus.hasFocus
-                          ? null
-                          : typed.isNotEmpty
-                          ? typed
-                          : firstStart,
+            // rests above the chip row and the price badge on it, so neither
+            // it nor its guard covers a chip.
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_controller, _focus]),
+              builder: (context, composer) => Consumer(
+                builder: (context, ref, composer) {
+                  final text = _controller.text;
+                  final typed = text.trim();
+                  final focused = _focus.hasFocus;
+                  // The first chip: the typed text, else a start chip.
+                  String? firstChip;
+                  var badge = false;
+                  if (focused && typed.isNotEmpty) {
+                    firstChip = typed;
+                    badge =
+                        typedOfferFor(ref, listId: _listId, typed: typed) !=
+                        null;
+                  } else if (focused) {
+                    final starts = startSuggestionsFor(
+                      ref,
+                      _listId,
+                      defaults: defaultStartSuggestions(context),
                     );
-                    // A revealed row stops above it (`_clearOfComposer`).
-                    _composerTopNow = top;
-                    return AvoToastClearance(top: (_) => top, child: composer!);
-                  },
-                );
-              },
+                    firstChip = starts.isEmpty ? null : starts.first;
+                  }
+                  final top = _composerTopOf(
+                    context,
+                    // The dock's real width (its sides follow the tab bar).
+                    width: AccessoryDock.widthOf(context),
+                    text: text.isEmpty
+                        ? context.tr('list_detail_add_placeholder')
+                        : text,
+                    totalText: totalText,
+                    firstChip: firstChip,
+                    badge: badge,
+                  );
+                  // A revealed row stops above it (`_clearOfComposer`),
+                  // the list's end leaves room for it (`_BottomInset`).
+                  _composerTopNow = top;
+                  _noteComposerTop(top);
+                  return AvoToastClearance(top: (_) => top, child: composer!);
+                },
+                child: composer,
+              ),
               child: ListDetailComposer(
                 listId: _listId,
                 controller: _controller,
                 focusNode: _focus,
                 onSubmitted: _submit,
+                onAddItem: _addChip,
                 refocusAllowed: _refocusAllowed,
                 totalText: totalText,
               ),
@@ -1271,25 +1389,33 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
 }
 
 /// Top edge of the add field as a distance from the screen bottom, above the
-/// tab bar or the keyboard, showing [text] (entry or placeholder) with the
-/// sum in its row or below it, plus the suggestion chip row while chips
-/// show above it ([firstChip] is the first one's label, null without
-/// chips): the undo toast rests 8 pt above that, a revealed row stops above
-/// it. Computed like the field's own layout, never measured.
-double _composerTop(
+/// tab bar or the keyboard, [width] wide (the accessory's real width),
+/// showing [text] (entry or placeholder) with the sum in its row or below
+/// it, plus the suggestion chip row while chips show above it ([firstChip]
+/// is the first one's label, null without chips) and the price [badge]
+/// reaching above that row: the undo toast rests 8 pt above it, a revealed
+/// row stops above it. Computed like the field's own layout, never
+/// measured.
+double _composerTopOf(
   BuildContext context, {
+  required double width,
   required String text,
   String? totalText,
   String? firstChip,
+  bool badge = false,
 }) =>
     AccessoryDock.bottomOffset(context) +
     AddItemAccessory.restingHeight(
       context,
-      width: MediaQuery.sizeOf(context).width - 2 * AvoSpacing.screen,
+      width: width,
       text: text,
       trailingText: totalText,
     ) +
-    (firstChip == null ? 0 : _chipGap + _chipRowHeight(context, firstChip));
+    (firstChip == null
+        ? 0
+        : _chipGap +
+              _chipRowHeight(context, firstChip, width) +
+              (badge ? _badgeReach(context) : 0));
 
 /// Gap between the add field and the chip row above it (`AddItemAccessory`
 /// `above`: 8 pt).
@@ -1303,24 +1429,39 @@ const double _chipTextInset = AvoSpacing.s;
 /// (up to 19 pt at large sizes) and its 6 pt gap stay under 60 pt.
 const double _chipChrome = AvoSizes.hitTarget + 2 * AvoSpacing.s;
 
-/// Height of the suggestion chip row, computed like `SuggestionChipRow` lays
-/// out a chip: at least 44 pt, else the body line plus 8 pt above and below.
-/// A first chip ([first]) wider than the row stands alone and wraps to two
-/// lines; at accessibility sizes two lines are counted anyway (the
-/// conservative value), so nothing rests on a chip.
-double _chipRowHeight(BuildContext context, [String? first]) {
+/// The price badge on the typed chip, as `SuggestionChipRow` draws it: a
+/// caption2 pill, 3 pt above and below its line, following Dynamic Type up
+/// to AX2, centred on the chip's top edge.
+const double _badgeTextInset = 3; // D2 offer pill
+const double _badgeMaxScale = 33 / 17; // D2 AX2 cap (Konzept 00 §6.4)
+
+/// How far the price badge reaches above the chip row: half its height.
+double _badgeReach(BuildContext context) {
+  final factor = MediaQuery.textScalerOf(context).scale(17) / 17;
+  final line = AvoTypography.forFactor(
+    math.min(factor, _badgeMaxScale),
+  ).lineHeightOf(AvoTextStyle.caption2);
+  return (line + 2 * _badgeTextInset) / 2;
+}
+
+/// Height of the suggestion chip row in a [width] wide accessory, computed
+/// like `SuggestionChipRow` lays out a chip: at least 44 pt, else the body
+/// line plus 8 pt above and below. A first chip ([first]) wider than the
+/// row stands alone and wraps to two lines; at accessibility sizes two
+/// lines are counted anyway (the conservative value), so nothing rests on
+/// a chip.
+double _chipRowHeight(BuildContext context, String first, double width) {
   final wraps =
-      context.isAccessibilityText ||
-      (first != null && _chipWraps(context, first));
+      context.isAccessibilityText || _chipWraps(context, first, width);
   final chip =
       (wraps ? 2 : 1) * context.typography.lineHeightOf(AvoTextStyle.body) +
       2 * _chipTextInset;
   return math.max(AvoSizes.hitTarget, chip);
 }
 
-/// Whether a chip with [label] is wider than the chip row on one line,
-/// measured like its Text (Bold Text, text size).
-bool _chipWraps(BuildContext context, String label) {
+/// Whether a chip with [label] is wider than a [width] wide chip row on one
+/// line, measured like its Text (Bold Text, text size).
+bool _chipWraps(BuildContext context, String label, double width) {
   final style = context.text(AvoTextStyle.body);
   final painter = TextPainter(
     text: TextSpan(
@@ -1333,26 +1474,31 @@ bool _chipWraps(BuildContext context, String label) {
     textScaler: MediaQuery.textScalerOf(context),
     maxLines: 1,
   )..layout();
-  final width = painter.width;
+  final labelWidth = painter.width;
   painter.dispose();
-  final room = MediaQuery.sizeOf(context).width - 2 * AvoSpacing.screen;
-  return width + _chipChrome > room;
+  return labelWidth + _chipChrome > width;
 }
 
 /// Room at the end of the list so the last rows clear the add field and the
 /// tab bar, or the add field on the keyboard, and the suggestion chips above
-/// the focused field. Only this box reads the keyboard inset and the focus,
-/// so typing does not rebuild the list.
+/// the focused field. Reads the keyboard inset and the focus at once (one
+/// chip line), and [composerTop], the add field's top as the dock computed
+/// it (chips on one or two lines, the price badge, a taller field), one
+/// frame later. Only this box listens, so typing does not rebuild the list.
 class _BottomInset extends StatelessWidget {
-  const _BottomInset({required this.focus});
+  const _BottomInset({required this.focus, required this.composerTop});
 
   /// The add field's focus: the chips show while it has it.
   final FocusNode focus;
 
+  /// Distance of the add field's top (with its chips) from the screen
+  /// bottom.
+  final ValueListenable<double> composerTop;
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: focus,
+      listenable: Listenable.merge([focus, composerTop]),
       builder: (context, _) {
         final typography = context.typography;
         // The add field grows with the text size; reserve its real height.
@@ -1362,14 +1508,22 @@ class _BottomInset extends StatelessWidget {
         final grow = field > AvoSizes.accessoryHeight
             ? field - AvoSizes.accessoryHeight
             : 0.0;
-        final chips = focus.hasFocus ? _chipGap + _chipRowHeight(context) : 0.0;
+        final chips = focus.hasFocus
+            ? _chipGap +
+                  math.max(
+                    AvoSizes.hitTarget,
+                    typography.lineHeightOf(AvoTextStyle.body) +
+                        2 * _chipTextInset,
+                  )
+            : 0.0;
         final resting =
             ShellInsets.bottom(context, withAccessory: true) + grow + chips;
         final keyboard = MediaQuery.viewInsetsOf(context).bottom;
         final typing = keyboard > 0
             ? keyboard + AvoSizes.accessoryGap + field + chips + AvoSpacing.l
             : 0.0;
-        return SizedBox(height: resting > typing ? resting : typing);
+        final measured = composerTop.value + AvoSpacing.l;
+        return SizedBox(height: math.max(math.max(resting, typing), measured));
       },
     );
   }
@@ -1443,6 +1597,9 @@ class _ListRowState extends State<_ListRow> {
               child: HighlightableRow(
                 key: ValueKey<int>(round),
                 id: widget.id,
+                // The screen moves the row only when it is not in view
+                // (`_clearOfComposer`): ten quick adds do not jump.
+                scrollIntoView: false,
                 child: const SizedBox.expand(),
               ),
             ),

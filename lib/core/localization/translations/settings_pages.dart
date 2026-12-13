@@ -71,9 +71,9 @@ const Map<String, String> settingsPagesEn = {
       'Symbols and product photos next to the name. Turns off by itself at very large text sizes.',
   'setp_lists_images_ax':
       'Hidden at your text size. Applies again at smaller sizes.',
-  'setp_lists_suggestions': 'Maybe also',
+  'setp_lists_suggestions': 'Restock suggestions',
   'setp_lists_suggestions_sub':
-      'Suggestions for what you\'ll need again soon, at the end of the list',
+      'When adding items, show what you buy regularly and will need again soon',
   'setp_lists_on_open': 'When opening',
   'setp_lists_start': 'List at start',
   'setp_lists_start_last': 'Last used list',
@@ -218,7 +218,8 @@ const Map<String, String> settingsPagesEn = {
   'setp_kw_personal_gender': 'gender, sex',
   'setp_kw_lists': 'lists, shopping list',
   'setp_kw_lists_images': 'pictures, photos, images, symbols',
-  'setp_kw_lists_suggestions': 'suggestions, maybe also, recommendations',
+  'setp_kw_lists_suggestions':
+      'suggestions, maybe also, recommendations, restock, buy again, rhythm',
   'setp_kw_lists_start': 'start, open, launch, pin, default list',
   'setp_kw_lists_screen_on': 'screen on, display, lock, sleep',
   'setp_kw_lists_presence': 'presence, shopping now, privacy, others see',
@@ -331,9 +332,9 @@ const Map<String, String> settingsPagesDe = {
       'Symbole und Produktfotos neben dem Namen. Bei sehr großer Schrift automatisch aus.',
   'setp_lists_images_ax':
       'Bei deiner Schriftgröße ausgeblendet. Gilt wieder bei kleinerer Schrift.',
-  'setp_lists_suggestions': 'Vielleicht auch',
+  'setp_lists_suggestions': 'Nachkauf-Vorschläge',
   'setp_lists_suggestions_sub':
-      'Vorschläge, was du bald wieder brauchst, am Ende der Liste',
+      'Beim Hinzufügen zeigen, was du regelmäßig kaufst und bald wieder brauchst',
   'setp_lists_on_open': 'Beim Öffnen',
   'setp_lists_start': 'Liste beim Start',
   'setp_lists_start_last': 'Zuletzt benutzte Liste',
@@ -481,7 +482,8 @@ const Map<String, String> settingsPagesDe = {
   'setp_kw_personal_gender': 'Geschlecht',
   'setp_kw_lists': 'Listen, Einkaufsliste',
   'setp_kw_lists_images': 'Bilder, Fotos, Artikelbilder, Symbole',
-  'setp_kw_lists_suggestions': 'Vorschläge, Vielleicht auch, Empfehlungen',
+  'setp_kw_lists_suggestions':
+      'Vorschläge, Vielleicht auch, Empfehlungen, Nachkauf, nachkaufen, Kaufrhythmus, Rhythmus',
   'setp_kw_lists_start': 'Start, öffnen, Startliste, anheften, Standardliste',
   'setp_kw_lists_screen_on': 'Bildschirm an, Display, Sperre, anlassen',
   'setp_kw_lists_presence':

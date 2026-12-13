@@ -72,6 +72,7 @@ const Map<String, String> listsDetailEn = {
   'add_suggestion_semantic': 'Add {name}',
   'add_suggestion_hide': 'Don’t suggest again',
   'add_suggestion_postcode': 'Postcode for offers',
+  'add_suggestion_open_offer': 'View offer',
   'item_added_announcement': '{name} added',
   // "Maybe also" (Konzept 11 §1.1 item 9)
   'list_detail_maybe_also': 'Maybe also',
@@ -150,6 +151,7 @@ const Map<String, String> listsDetailDe = {
   'add_suggestion_semantic': '{name} hinzufügen',
   'add_suggestion_hide': 'Nicht mehr vorschlagen',
   'add_suggestion_postcode': 'PLZ für Angebote',
+  'add_suggestion_open_offer': 'Angebot ansehen',
   'item_added_announcement': '{name} hinzugefügt',
   // "Vielleicht auch" (Konzept 11 §1.1 Punkt 9)
   'list_detail_maybe_also': 'Vielleicht auch',

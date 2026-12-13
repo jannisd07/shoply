@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/physics.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
@@ -44,6 +45,7 @@ class SuggestionChipData {
     required this.semanticLabel,
     required this.onTap,
     this.onLongPress,
+    this.longPressLabel,
     this.primary = false,
     this.badge,
     this.semanticBadge,
@@ -62,6 +64,11 @@ class SuggestionChipData {
 
   /// Called on a long press (a menu, the offer). Null: no long press.
   final VoidCallback? onLongPress;
+
+  /// Names what [onLongPress] does, for example "Angebot zeigen" (localised
+  /// by the caller). With [onLongPress] set, VoiceOver lists it in the
+  /// Actions rotor, because a long press is not discoverable there.
+  final String? longPressLabel;
 
   /// Tinted accent glass: the chip with exactly the typed text, the same
   /// action as Return.
@@ -322,6 +329,8 @@ class _SuggestionChipState extends State<_SuggestionChip>
       ],
     );
 
+    final onLongPress = data.onLongPress;
+    final longPressLabel = data.longPressLabel;
     return Semantics(
       container: true,
       button: true,
@@ -329,7 +338,10 @@ class _SuggestionChipState extends State<_SuggestionChip>
           ? data.semanticLabel
           : '${data.semanticLabel}, ${data.semanticBadge ?? badge}',
       onTap: data.onTap,
-      onLongPress: data.onLongPress,
+      onLongPress: onLongPress,
+      customSemanticsActions: onLongPress != null && longPressLabel != null
+          ? {CustomSemanticsAction(label: longPressLabel): onLongPress}
+          : null,
       excludeSemantics: true,
       child: AnimatedBuilder(
         animation: _appear,

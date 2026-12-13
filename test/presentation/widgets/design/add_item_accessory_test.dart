@@ -580,14 +580,42 @@ void main() {
   });
 
   group('AccessoryDock', () {
-    Future<Rect> dock(
+    /// The docked box and the width [AccessoryDock.widthOf] computes for it.
+    Future<(Rect, double)> dock(
       WidgetTester tester, {
       double keyboard = 0,
       bool aboveTabBar = true,
+      double? systemBarSide,
     }) async {
       tester.view.physicalSize = const Size(390 * 3, 844 * 3);
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
+      var computed = 0.0;
+      Widget stack = Stack(
+        children: [
+          AccessoryDock(
+            aboveTabBar: aboveTabBar,
+            child: Builder(
+              builder: (context) {
+                computed = AccessoryDock.widthOf(
+                  context,
+                  aboveTabBar: aboveTabBar,
+                );
+                return const SizedBox(key: Key('acc'), height: 52);
+              },
+            ),
+          ),
+        ],
+      );
+      if (systemBarSide != null) {
+        // The shell with the iOS 26 system bar, as UIKit measured it.
+        stack = TabBarGeometry(
+          capsuleBottom: 21,
+          capsuleHeight: 62,
+          capsuleSide: systemBarSide,
+          child: stack,
+        );
+      }
       await tester.pumpWidget(
         MediaQuery(
           data: MediaQueryData(
@@ -596,41 +624,53 @@ void main() {
             viewPadding: const EdgeInsets.only(top: 47, bottom: 34),
             viewInsets: EdgeInsets.only(bottom: keyboard),
           ),
-          child: Directionality(
-            textDirection: TextDirection.ltr,
-            child: Stack(
-              children: [
-                AccessoryDock(
-                  aboveTabBar: aboveTabBar,
-                  child: const SizedBox(key: Key('acc'), height: 52),
-                ),
-              ],
-            ),
-          ),
+          child: Directionality(textDirection: TextDirection.ltr, child: stack),
         ),
       );
-      return tester.getRect(find.byKey(const Key('acc')));
+      return (tester.getRect(find.byKey(const Key('acc'))), computed);
     }
 
-    testWidgets('above the tab bar: bottom at 96 pt, 16 pt sides (D2)', (
-      tester,
-    ) async {
-      final rect = await dock(tester);
+    testWidgets('above the D2 tab bar: bottom at 96 pt, flush with its '
+        'capsule (12 pt sides)', (tester) async {
+      final (rect, width) = await dock(tester);
       expect(844 - rect.bottom, 96);
-      expect(rect.left, 16);
-      expect(rect.right, 390 - 16);
+      expect(rect.left, AvoSizes.tabBarSide);
+      expect(rect.right, 390 - AvoSizes.tabBarSide);
+      expect(width, rect.width);
     });
 
-    testWidgets('8 pt above the keyboard while it is open', (tester) async {
-      final rect = await dock(tester, keyboard: 336);
-      expect(844 - rect.bottom, 344);
-    });
-
-    testWidgets('without tab bar: 8 pt above the home indicator', (
+    testWidgets('above the system tab bar: flush with the measured capsule', (
       tester,
     ) async {
-      final rect = await dock(tester, aboveTabBar: false);
+      final (rect, width) = await dock(tester, systemBarSide: 21);
+      expect(844 - rect.bottom, 21 + 62 + AvoSizes.accessoryGap);
+      expect(rect.left, 21);
+      expect(rect.right, 390 - 21);
+      expect(width, rect.width);
+    });
+
+    testWidgets('8 pt above the keyboard with the 16 pt screen margin', (
+      tester,
+    ) async {
+      for (final side in [null, 21.0]) {
+        final (rect, width) = await dock(
+          tester,
+          keyboard: 336,
+          systemBarSide: side,
+        );
+        expect(844 - rect.bottom, 344);
+        expect(rect.left, AvoSpacing.screen);
+        expect(rect.right, 390 - AvoSpacing.screen);
+        expect(width, rect.width);
+      }
+    });
+
+    testWidgets('without tab bar: 8 pt above the home indicator, 16 pt '
+        'sides', (tester) async {
+      final (rect, width) = await dock(tester, aboveTabBar: false);
       expect(844 - rect.bottom, 42);
+      expect(rect.left, AvoSpacing.screen);
+      expect(width, rect.width);
     });
   });
 

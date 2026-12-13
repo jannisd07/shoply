@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -31,6 +33,11 @@ const int kStartSuggestionsMax = 8;
 /// At most this many completions behind the typed text (spec §4.5).
 const int kCompletionsMax = 2;
 
+/// How long the decoded trip candidates stay after the field last asked for
+/// them. The field empties after every add and stops listening, so without
+/// this the next item's first letter would decode the 92-day cache again.
+const Duration kTripCandidatesLinger = Duration(minutes: 1);
+
 /// Number of fixed starters (`list_detail_start_1..5`).
 const int _defaultStartCount = 5;
 
@@ -53,7 +60,9 @@ final addFrequentItemNamesProvider = FutureProvider<List<String>>((ref) async {
         if (s.itemName.trim().isNotEmpty) _capitalize(s.itemName.trim()),
     ];
   } catch (e) {
-    debugPrint('⚠️ [ADD_SUGGESTIONS] Frequent items not read: $e');
+    debugPrint(
+      '⚠️ [ADD_SUGGESTIONS] Frequent items not read: ${e.runtimeType}',
+    );
     return const [];
   }
 });
@@ -71,13 +80,23 @@ final addRestockNamesProvider = Provider.autoDispose<List<String>>((ref) {
 });
 
 /// Items of the person's recent trips from the local history cache (no
-/// network), newest first, one per name. Read once per use of the add
-/// field. Overridden in tests.
+/// network), newest first, one per name. Decoded once and kept for
+/// [kTripCandidatesLinger] after the last listener left, so adding several
+/// items in a row decodes the cache once; a new account rebuilds it.
+/// Overridden in tests.
 final addTripCandidatesProvider =
     Provider.autoDispose<List<CompletionCandidate>>((ref) {
       final userId = ref.watch(authUserIdProvider);
       final cache = ref.watch(tripHistoryCacheProvider);
       if (userId == null || cache == null) return const [];
+      final link = ref.keepAlive();
+      Timer? release;
+      ref.onCancel(() {
+        release?.cancel();
+        release = Timer(kTripCandidatesLinger, link.close);
+      });
+      ref.onResume(() => release?.cancel());
+      ref.onDispose(() => release?.cancel());
       final byKey = <String, CompletionCandidate>{};
       for (final trip in cache.readTrips(userId)) {
         final at = trip.completedAt.millisecondsSinceEpoch;
@@ -273,8 +292,8 @@ final Map<String, List<CompletionCandidate>> _keywordCandidates = {};
 // ------------------------------------------------------- ref-level helpers
 
 /// The start suggestions for [listId] before the first letter (spec §4.4):
-/// due rhythm items (only while Einstellungen › Listen › "Vorschläge" is
-/// on), the most bought items, then [defaults] while there are fewer than
+/// due rhythm items (only while Einstellungen › Listen ›
+/// "Nachkauf-Vorschläge" is on), the most bought items, then [defaults] while there are fewer than
 /// [kOwnStartSuggestionsFrom] own ones. Never an item open on the list or
 /// one hidden for 30 days. Synchronous; empty sources while loading.
 List<String> startSuggestionsFor(

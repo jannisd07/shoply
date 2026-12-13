@@ -67,7 +67,7 @@ const double _minFieldWidth = 160;
 const int _axMaxLines = 2;
 
 /// Gap between the accessory and the keyboard, and between the suggestion
-/// panel and the accessory (Konzept 11 §2.2).
+/// chips (`SuggestionChipRow`) and the capsule (spec G4 §4.1).
 const double _dockGap = AvoSpacing.s;
 
 // D2 `.glass-tint` on the small circles: 0 6px 18px rgba(31,122,58,.30).
@@ -108,7 +108,8 @@ const AvoIconData _sendIcon = AvoIconData([
 ///   the text field keeps its keyboard connection (a rebuilt field lost it:
 ///   typing and Return went nowhere, F1 T4).
 /// - Tapping anywhere on the capsule focuses the field, without haptics.
-/// - [above] holds the suggestion panel, 8 pt above the capsule.
+/// - [above] holds the suggestion chips (`SuggestionChipRow`), 8 pt above
+///   the capsule.
 ///
 /// Place it with [AccessoryDock], which keeps it above the tab bar or the
 /// keyboard. It lives on the floating layer only.
@@ -170,8 +171,8 @@ class AddItemAccessory extends StatelessWidget {
   /// less than 160 pt.
   final String? trailingText;
 
-  /// The suggestion panel above the capsule (Konzept 11 §2.2, filled by the
-  /// screen, for example with `OfferSuggestionsBar`). 8 pt gap.
+  /// What stands above the capsule, filled by the screen: the suggestion
+  /// chips (`SuggestionChipRow`, spec G4 §4). 8 pt gap.
   final Widget? above;
 
   /// Lines shown before the field scrolls; at most two from AX3.
@@ -615,8 +616,9 @@ class AvoComposerField extends StatelessWidget {
 }
 
 /// Places a floating accessory ([AddItemAccessory], [AvoComposerField]) in
-/// a [Stack]: 16 pt from the sides and [ShellInsets.aboveTabBar] above the
-/// bottom edge, or 8 pt above the keyboard while it is open.
+/// a [Stack]: [ShellInsets.aboveTabBar] above the bottom edge and flush with
+/// the tab bar's capsule at the sides, or 8 pt above the keyboard with the
+/// 16 pt screen margin while it is open ([sideInset]).
 ///
 /// Must be a direct child of the screen's [Stack]. Only this widget reads
 /// the keyboard inset, so typing does not rebuild the screen. The screen must
@@ -646,13 +648,34 @@ class AccessoryDock extends StatelessWidget {
     return MediaQuery.viewPaddingOf(context).bottom + _dockGap;
   }
 
+  /// Distance of the accessory from the left and right screen edges. Resting
+  /// above the tab bar it lines up with the bar's capsule, like the mini
+  /// player above an iOS 26 tab bar ([ShellInsets.tabBarSide]: 21 pt on the
+  /// system bar, the D2 12 pt on `AppTabBar`); above the keyboard (the bar is
+  /// hidden) or without a tab bar the 16 pt screen margin.
+  static double sideInset(BuildContext context, {bool aboveTabBar = true}) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    if (aboveTabBar && keyboard <= 0) return ShellInsets.tabBarSide(context);
+    return AvoSpacing.screen;
+  }
+
+  /// Width of the docked accessory: the screen width minus [sideInset] on
+  /// both sides. For its computed height
+  /// ([AddItemAccessory.restingHeight]), never measured.
+  static double widthOf(BuildContext context, {bool aboveTabBar = true}) =>
+      MediaQuery.sizeOf(context).width -
+      2 * sideInset(context, aboveTabBar: aboveTabBar);
+
   @override
-  Widget build(BuildContext context) => Positioned(
-    left: AvoSpacing.screen,
-    right: AvoSpacing.screen,
-    bottom: bottomOffset(context, aboveTabBar: aboveTabBar),
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final side = sideInset(context, aboveTabBar: aboveTabBar);
+    return Positioned(
+      left: side,
+      right: side,
+      bottom: bottomOffset(context, aboveTabBar: aboveTabBar),
+      child: child,
+    );
+  }
 }
 
 // ------------------------------------------------------------------- shared

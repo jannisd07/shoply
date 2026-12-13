@@ -27,6 +27,7 @@ import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 import 'package:shoply/presentation/widgets/tips/tip_slot.dart';
 
 import '../../layout/layout_matrix.dart';
+import '../offers/offer_test_harness.dart';
 
 const _listId = 'l1';
 final _today = DateTime(2026, 11, 27, 10);
@@ -68,6 +69,7 @@ Future<void> _pump(
   WidgetTester tester, {
   required bool focused,
   LayoutCase layout = const LayoutCase(width: 390, scale: 1),
+  bool offers = false,
 }) async {
   await loadLayoutFonts();
   SharedPreferences.setMockInitialValues({});
@@ -80,11 +82,22 @@ Future<void> _pump(
     ProviderScope(
       overrides: [
         tipServiceProvider.overrideWithValue(tips),
-        itemsNotifierProvider.overrideWith(
-          (ref, id) => _FakeItems([
-            for (var i = 0; i < 6; i++) _item('i$i', 'Artikel $i'),
-          ]),
-        ),
+        if (offers)
+          // Teil B with a market and an offer for "Milch" (the badge).
+          ...offersOn(
+            items: [for (var i = 0; i < 6; i++) _item('i$i', 'Artikel $i')],
+            suggestions: [testOffer()],
+          )
+        else ...[
+          itemsNotifierProvider.overrideWith(
+            (ref, id) => _FakeItems([
+              for (var i = 0; i < 6; i++) _item('i$i', 'Artikel $i'),
+            ]),
+          ),
+          isOfflineProvider.overrideWithValue(false),
+          offersAvailableProvider.overrideWithValue(false),
+          moduleEnabledProvider.overrideWith((ref, module) => true),
+        ],
         listDetailListProvider.overrideWith(
           (ref, id) => ShoppingListModel(
             id: _listId,
@@ -107,9 +120,6 @@ Future<void> _pump(
         addFrequentItemNamesProvider.overrideWith((ref) async => const []),
         addRestockNamesProvider.overrideWithValue(const []),
         addTripCandidatesProvider.overrideWithValue(const []),
-        isOfflineProvider.overrideWithValue(false),
-        offersAvailableProvider.overrideWithValue(false),
-        moduleEnabledProvider.overrideWith((ref, module) => true),
         listDetailActionsProvider.overrideWithValue(_Actions()),
       ],
       child: layoutHarness(
@@ -222,6 +232,37 @@ void main() {
     final chips = tester.getRect(find.byType(SuggestionChipRow));
     final toast = await _showToast(tester);
     expect(toast.bottom, lessThanOrEqualTo(chips.top - 7.5));
+    await _settle(tester);
+  });
+
+  testWidgets('the price badge on the typed chip: the toast clears it too', (
+    tester,
+  ) async {
+    await _pump(tester, focused: true, offers: true);
+    await _type(tester, 'Milch');
+    // Past the offer search's typing pause.
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    final row = tester.widget<SuggestionChipRow>(
+      find.byType(SuggestionChipRow),
+    );
+    final badge = row.chips.first.badge;
+    expect(badge, isNotNull, reason: 'an offer for "Milch"');
+    final pill = tester.getRect(
+      find
+          .ancestor(
+            of: find.descendant(
+              of: find.byType(SuggestionChipRow),
+              matching: find.text(badge!),
+            ),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+    final chips = tester.getRect(find.byType(SuggestionChipRow));
+    expect(pill.top, lessThan(chips.top), reason: 'it reaches above the row');
+    final toast = await _showToast(tester);
+    expect(toast.bottom, closeTo(pill.top - 8, 0.5));
     await _settle(tester);
   });
 }

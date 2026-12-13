@@ -43,6 +43,17 @@ Vollbild, Komponenten-Blatt mit Tokens). Die Komponenten-Seite ist die Vorlage f
   Nachricht/Ersparnis, nachdenken = Tipp, feiern = Ziel erreicht. Ausnahme: Avo-Tab-Icon (Funkeln).
   **Höchstens eine Avo-Figur pro Bildschirmhöhe**, nie zwei Karten mit Avo direkt untereinander.
 
+## Artikel hinzufügen (G4, 13.12.2026)
+
+- **Eingabefeld:** Glas-Kapsel über der Tab-Bar, seitlich bündig mit deren Kapsel (`ShellInsets.tabBarSide`); mit
+  Tastatur 16 pt Rand. Das Plus hat drei Zustände: ohne Fokus voll (holt Fokus), fokussiert und leer 40 % (nur
+  Haptik, VoiceOver ignoriert es), mit Text der Knopf „Hinzufügen“.
+- **Vorschläge:** genau eine Reihe Glas-Chips (`SuggestionChipRow`) 8 pt über der Kapsel, nur bei Fokus. Jeder Chip
+  ist eine eigene Glas-Kapsel (mind. 44 pt hoch, Plus + Name, Textstil `body`), es zeigen sich nur Chips, die ganz in
+  die Zeile passen, kein Scrollen. Der Chip mit dem getippten Text ist getönt; ein Angebot hängt als kleines
+  Preisschild oben an seiner Ecke (schiebt nichts). Nichts Deckendes über der Liste, keine Sheets. Transparenz
+  reduzieren macht die Chips deckend, Bewegung reduzieren macht das Erscheinen zur Überblendung.
+
 ## Hinweis-Toast (`AvoToast`)
 
 Stand 27.11.2026 (F1), `lib/presentation/widgets/design/undo_toast.dart`:

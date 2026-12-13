@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,6 +41,7 @@ Future<void> _pump(
   TextEditingController? controller,
   FocusNode? focus,
   ValueChanged<String>? onSubmitted,
+  ValueChanged<ComposerItem>? onAddItem,
   List<Override>? chips,
   bool Function()? refocusAllowed,
 }) async {
@@ -69,6 +72,7 @@ Future<void> _pump(
                 controller: field,
                 focusNode: node,
                 onSubmitted: onSubmitted ?? (_) {},
+                onAddItem: onAddItem,
                 totalText: sum,
                 refocusAllowed: refocusAllowed,
               ),
@@ -112,6 +116,45 @@ class _RecordingHidden extends MaybeAlsoHiddenNotifier {
   void hide(String name) {
     log.add(name);
     super.hide(name);
+  }
+}
+
+/// Teil B's recording list whose adds answer only on [release] (a slow
+/// save), failing then when [fail] is set.
+class _HeldItems extends RecordingItemsNotifier {
+  _HeldItems({super.fail}) : super(const []);
+
+  final _answer = Completer<void>();
+
+  void release() => _answer.complete();
+
+  @override
+  Future<ShoppingItemModel?> addItem({
+    required String name,
+    double quantity = 1.0,
+    String? unit,
+    String? category,
+    String? notes,
+    bool isDietWarning = false,
+    String? barcode,
+    double? price,
+    String? priceCurrency,
+    String? priceRetailer,
+    String? priceUnit,
+    double? priceOldValue,
+    bool autoParse = true,
+    void Function(ShoppingItemModel shown)? onShown,
+  }) async {
+    await _answer.future;
+    return super.addItem(
+      name: name,
+      quantity: quantity,
+      unit: unit,
+      price: price,
+      priceCurrency: priceCurrency,
+      priceRetailer: priceRetailer,
+      autoParse: autoParse,
+    );
   }
 }
 
@@ -334,6 +377,11 @@ void main() {
       expect(first.semanticLabel, 'Add Tofu');
       expect(first.onLongPress, isNotNull);
       expect(
+        first.longPressLabel,
+        'Don’t suggest again',
+        reason: 'VoiceOver lists the long press as an action',
+      );
+      expect(
         tester
             .widget<SuggestionChipRow>(find.byType(SuggestionChipRow))
             .semanticLabel,
@@ -400,6 +448,7 @@ void main() {
         expect(first.semanticLabel, 'Add $typed');
         expect(first.badge, isNull, reason: 'no offers');
         expect(first.onLongPress, isNull, reason: 'no offer to open');
+        expect(first.longPressLabel, isNull);
       }
       expect(_labels(tester), ['2 Mil', '2 Milchreis', '2 Milchschnitte']);
       expect(_chips(tester).skip(1).any((c) => c.primary), isFalse);
@@ -420,6 +469,69 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byType(SuggestionChipRow), findsNothing);
+    });
+
+    testWidgets('a start chip is one item with its name as shown, never '
+        'parsed ("Zwiebel, fein gehackt" stays one)', (tester) async {
+      final submitted = <String>[];
+      final items = <ComposerItem>[];
+      final focus = FocusNode();
+      final controller = TextEditingController();
+      addTearDown(focus.dispose);
+      addTearDown(controller.dispose);
+      await _pump(
+        tester,
+        layout: layout,
+        focus: focus,
+        controller: controller,
+        onSubmitted: submitted.add,
+        onAddItem: items.add,
+        chips: _chipOverrides(frequent: ['Zwiebel, fein gehackt']),
+      );
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(_labels(tester).first, 'Zwiebel, fein gehackt');
+
+      await tester.tap(_chip('Zwiebel, fein gehackt'));
+      await tester.pump();
+      expect(items, [
+        (name: 'Zwiebel, fein gehackt', quantity: 1.0, unit: null, note: null),
+      ]);
+      expect(submitted, isEmpty, reason: 'not typed text');
+      expect(focus.hasFocus, isTrue);
+    });
+
+    testWidgets('a completion keeps the typed quantity and takes its name as '
+        'it is; the typed chip stays typed text', (tester) async {
+      final submitted = <String>[];
+      final items = <ComposerItem>[];
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await _pump(
+        tester,
+        layout: layout,
+        focus: focus,
+        onSubmitted: submitted.add,
+        onAddItem: items.add,
+        chips: _chipOverrides(frequent: ['Tomaten, passiert']),
+      );
+      focus.requestFocus();
+      await tester.pump();
+      await tester.enterText(find.byType(CupertinoTextField), '2 Tom');
+      await tester.pumpAndSettle();
+      expect(_labels(tester).take(2), ['2 Tom', '2 Tomaten, passiert']);
+
+      await tester.tap(_chip('2 Tomaten, passiert'));
+      await tester.pump();
+      expect(items, [
+        (name: 'Tomaten, passiert', quantity: 2.0, unit: null, note: null),
+      ]);
+      expect(submitted, isEmpty);
+
+      await tester.tap(_chip('2 Tom'));
+      await tester.pump();
+      expect(submitted, ['2 Tom'], reason: 'the typed chip is like Return');
+      expect(items, hasLength(1));
     });
 
     testWidgets('long press on a start chip: "Don’t suggest again" hides it', (
@@ -539,12 +651,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(_chips(tester).first.badge, '0,99 €');
       expect(_chips(tester).first.onLongPress, isNotNull);
+      expect(_chips(tester).first.longPressLabel, 'Angebot ansehen');
 
       // Only for an offer of this text.
       await tester.enterText(input, 'Brot');
       await tester.pumpAndSettle();
       expect(_chips(tester).first.label, 'Brot');
       expect(_chips(tester).first.badge, isNull);
+      expect(_chips(tester).first.longPressLabel, isNull);
 
       await tester.enterText(input, '2 Milch');
       await tester.pumpAndSettle();
@@ -559,6 +673,62 @@ void main() {
       expect(added.price, 0.99);
       expect(field.submitted, isEmpty, reason: 'added by Teil B, not Return');
       expect(field.controller.text, isEmpty);
+    });
+
+    for (final fail in [false, true]) {
+      testWidgets(
+        'the typed chip with an offer empties the field at once; '
+        '${fail ? 'nothing added: the text comes back' : 'added: it stays empty'}',
+        (tester) async {
+          final notifier = _HeldItems(fail: fail);
+          final field = await _pumpWithOffers(
+            tester,
+            offersOn(notifier: notifier, suggestions: [offer]),
+          );
+          await tester.enterText(find.byType(CupertinoTextField), '2 Milch');
+          await tester.pumpAndSettle();
+          expect(_chips(tester).first.badge, '0,99 €');
+
+          await tester.tap(_chip('2 Milch'));
+          await tester.pump();
+          expect(field.controller.text, isEmpty, reason: 'before the save');
+          expect(field.focus.hasFocus, isTrue, reason: 'the keyboard stays');
+
+          notifier.release();
+          await tester.pumpAndSettle();
+          expect(notifier.added.single.name, 'Milch');
+          expect(
+            field.controller.text,
+            fail ? '2 Milch' : isEmpty,
+            reason: 'nothing typed is lost',
+          );
+          expect(field.focus.hasFocus, isTrue);
+          // The toast runs out.
+          await tester.pump(const Duration(seconds: 11));
+          await tester.pumpAndSettle();
+        },
+      );
+    }
+
+    testWidgets('typed on while the offer saves: a failure keeps the new '
+        'text', (tester) async {
+      final notifier = _HeldItems(fail: true);
+      final field = await _pumpWithOffers(
+        tester,
+        offersOn(notifier: notifier, suggestions: [offer]),
+      );
+      final input = find.byType(CupertinoTextField);
+      await tester.enterText(input, 'Milch');
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('Milch'));
+      await tester.pump();
+      await tester.enterText(input, 'Brot');
+      await tester.pump();
+      notifier.release();
+      await tester.pumpAndSettle();
+      expect(field.controller.text, 'Brot');
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('a long press on the typed chip opens the offer', (

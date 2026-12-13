@@ -68,6 +68,7 @@ class _FakeItems extends ItemsNotifier {
     String? priceUnit,
     double? priceOldValue,
     bool autoParse = true,
+    void Function(ShoppingItemModel shown)? onShown,
   }) async {
     final row = _item(
       'n${state.valueOrNull?.length ?? 0}',

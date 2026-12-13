@@ -2,12 +2,15 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shoply/data/models/shopping_history.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
+import 'package:shoply/data/services/trip_history_cache.dart';
 import 'package:shoply/presentation/screens/lists/widgets/add_suggestions.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_maybe_also.dart';
 import 'package:shoply/presentation/screens/profile/settings/data/list_preferences.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
+import 'package:shoply/presentation/state/trip_history_provider.dart';
 
 CompletionCandidate _c(
   String name,
@@ -83,6 +86,30 @@ Future<List<String>> _read(
   );
   await tester.pump();
   return out;
+}
+
+/// The history cache with one trip; counts how often it is decoded.
+class _CountingCache extends TripHistoryCache {
+  _CountingCache(super.prefs);
+
+  int reads = 0;
+
+  @override
+  List<ShoppingHistory> readTrips(String userId) {
+    reads++;
+    return [
+      ShoppingHistory(
+        id: 't1',
+        userId: userId,
+        listName: 'Wocheneinkauf',
+        totalItems: 1,
+        completedAt: _at,
+        items: const [
+          ShoppingHistoryItem(id: 'i1', historyId: 't1', name: 'Milchreis'),
+        ],
+      ),
+    ];
+  }
 }
 
 void main() {
@@ -487,6 +514,39 @@ void main() {
         (ref) => completionsFor(ref, 'l1', '500 g', languageCode: 'de'),
       );
       expect(names, isEmpty);
+    });
+
+    testWidgets('trip candidates: decoded once while adding item after '
+        'item, released a minute after the field stops asking', (tester) async {
+      final cache = _CountingCache(await SharedPreferences.getInstance());
+      final container = ProviderContainer(
+        overrides: [
+          authUserIdProvider.overrideWithValue('u1'),
+          tripHistoryCacheProvider.overrideWithValue(cache),
+        ],
+      );
+
+      // Typing: the field listens; after the add it empties and stops.
+      var sub = container.listen(addTripCandidatesProvider, (_, _) {});
+      expect(sub.read().map((c) => c.name), ['Milchreis']);
+      sub.close();
+      await tester.pump(const Duration(seconds: 30));
+
+      // The next item's first letter: still decoded.
+      sub = container.listen(addTripCandidatesProvider, (_, _) {});
+      expect(sub.read().map((c) => c.name), ['Milchreis']);
+      expect(cache.reads, 1);
+      sub.close();
+
+      // A minute without the field asking: released, decoded anew.
+      await tester.pump(kTripCandidatesLinger + const Duration(seconds: 1));
+      sub = container.listen(addTripCandidatesProvider, (_, _) {});
+      expect(sub.read(), hasLength(1));
+      expect(cache.reads, 2);
+      sub.close();
+
+      // Disposing cancels the pending release: no timer outlives it.
+      container.dispose();
     });
   });
 }

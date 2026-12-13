@@ -2,6 +2,24 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-12-13: G4 Artikel hinzufügen neu, Plus-Fehler
+
+- Plus im Eingabefeld: Bei fokussiertem, leerem Feld tat es nichts (auf iOS 26 und 27 nachgestellt). Jetzt hat es drei
+  klare Zustände: ohne Fokus holt es Fokus und Tastatur, mit Fokus und leerem Feld ist es gedimmt (40 %) und gibt nur
+  eine leichte Haptik, mit Text fügt es hinzu. Spec: `docs/superpowers/specs/2026-12-13-artikel-hinzufuegen.md`.
+- Vorschläge liegen jetzt als **eine Reihe Glas-Chips** direkt über dem Eingabefeld (`SuggestionChipRow`), nicht mehr
+  in einer deckenden weißen Karte; die Liste bleibt beim Tippen sichtbar. Vor dem ersten Buchstaben: Rhythmus-Artikel,
+  meist gekaufte, sonst feste Vorschläge (ohne offene und ausgeblendete); langer Druck „Nicht mehr vorschlagen“.
+  Beim Tippen: Chip 1 ist genau der getippte Text, dahinter höchstens zwei lokale Ergänzungen mit Menge
+  („2 Mil“ → „2 Milchreis“), ohne Netz und ohne KI (`add_suggestions.dart`).
+- Angebote: keine eigene Angebotskarte mehr. Passt ein Angebot des Listen-Markts zum getippten Text, trägt der
+  getippte Chip ein Preisschild; Tipp fügt mit Angebot hinzu, langer Druck öffnet es. Fehlt die PLZ, einmal pro
+  Sitzung ein Chip „PLZ für Angebote“. `OfferSuggestionsBar` und `add_suggestion_panel.dart` sind gelöscht.
+- „Vielleicht auch“ in der Liste entfällt (die Quelle steckt in den Start-Chips; Ausblenden 30 Tage bleibt).
+- Nach dem Hinzufügen scrollt die Liste zur neuen (oder erhöhten) Zeile über dem Eingabefeld und hebt sie kurz hervor;
+  VoiceOver sagt „Gurke hinzugefügt“. Fokus und Tastatur bleiben.
+- `ItemsNotifier.addItem` liefert die gespeicherte Zeile (`Future<ShoppingItemModel?>`); `offer_actions` rät nicht mehr.
+
 ## 2026-12-13: G7 KI fertig (ohne Schlüssel, nicht deployt)
 
 - Jeder KI-Einstieg (Avo-Chat, Kategorie, Kalorien-Schätzung, Essensfoto, Zettel lesen, Avo-Foto) zeigt bei

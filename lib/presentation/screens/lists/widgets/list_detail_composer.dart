@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
+import 'package:shoply/core/utils/item_input_parser.dart';
 import 'package:shoply/presentation/screens/lists/widgets/add_suggestions.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_maybe_also.dart'
     show maybeAlsoHiddenProvider;
@@ -13,6 +14,16 @@ import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 import 'package:shoply/presentation/widgets/design/suggestion_chips.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
+
+/// One item a chip adds, already split into its parts: the host adds it as
+/// it is and never parses [name] again ("Zwiebel, fein gehackt" stays one
+/// item). [quantity] is always > 0.
+typedef ComposerItem = ({
+  String name,
+  double quantity,
+  String? unit,
+  String? note,
+});
 
 /// The field gets the focus back after a route only when it lost it this
 /// shortly before the route opened (the postcode chip or a chip's menu
@@ -33,10 +44,14 @@ const Duration _refocusWindow = Duration(seconds: 1);
 ///   per app session, then up to two local completions ("2 Mil" →
 ///   "2 Milchreis").
 ///
-/// Return, the plus circle, a start chip, the typed chip without an offer
-/// and a completion hand their text to [onSubmitted]; the screen parses it
-/// ("2 Milch", "Milch, Eier") and clears the field. The typed chip with an
-/// offer is added by Teil B, then the field is cleared here. Every chip tap
+/// Return, the plus circle and the typed chip without an offer hand the
+/// typed text to [onSubmitted]; the screen parses it ("2 Milch", "Milch,
+/// Eier") and clears the field. A start chip and a completion are not
+/// typed text: they go to [onAddItem] as one item (a start chip's name with
+/// quantity 1; a completion's name with the quantity, unit and note of what
+/// was typed: "2 Tom" + "Tomaten, passiert" is 2 × "Tomaten, passiert").
+/// The typed chip with an offer is added by Teil B; the field empties at
+/// once and gets its text back only when nothing was added. Every chip tap
 /// gives a light haptic; the keyboard stays. When a route opened while the
 /// field had the keyboard (offer, region setting, a chip's menu), the field
 /// gets the focus back on return, unless [refocusAllowed] says no (the
@@ -49,6 +64,7 @@ class ListDetailComposer extends ConsumerStatefulWidget {
     required this.controller,
     required this.focusNode,
     required this.onSubmitted,
+    this.onAddItem,
     this.totalText,
     this.refocusAllowed,
   });
@@ -57,6 +73,11 @@ class ListDetailComposer extends ConsumerStatefulWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
   final ValueChanged<String> onSubmitted;
+
+  /// A start chip or a completion, as one item that must not be parsed
+  /// again; the host clears the field. Null: their label goes to
+  /// [onSubmitted] like typed text.
+  final ValueChanged<ComposerItem>? onAddItem;
 
   /// "≈ 23,80 €", or null to show nothing.
   final String? totalText;
@@ -146,25 +167,45 @@ class _ListDetailComposerState extends ConsumerState<ListDetailComposer> {
     if (blank != _blank && mounted) setState(() => _blank = blank);
   }
 
-  /// A start chip, the typed chip without an offer or a completion: added
-  /// like Return (the screen clears the field).
+  /// The typed chip without an offer: added like Return (the screen parses
+  /// the text and clears the field).
   void _submit(String text) {
     unawaited(AvoHaptics.light());
     widget.onSubmitted(text);
   }
 
-  /// The typed chip with an offer: Teil B adds it, then the field empties,
-  /// unless the person typed on meanwhile.
-  Future<void> _addOffer(TypedOfferMatch match, String typed) async {
+  /// A start chip or a completion: [item] as it is ([label], the chip's
+  /// text, to [ListDetailComposer.onSubmitted] when the host takes no
+  /// items).
+  void _addItem(ComposerItem item, String label) {
     unawaited(AvoHaptics.light());
+    final add = widget.onAddItem;
+    if (add != null) {
+      add(item);
+    } else {
+      widget.onSubmitted(label);
+    }
+  }
+
+  /// The typed chip with an offer: the field empties at once (the keyboard
+  /// stays) and Teil B adds it; when nothing was added the text comes back,
+  /// unless the person typed on meanwhile.
+  Future<void> _addOffer(TypedOfferMatch match) async {
+    unawaited(AvoHaptics.light());
+    final controller = widget.controller;
+    final text = controller.text;
+    controller.clear();
     final added = await addTypedOffer(
       context,
       ref,
       listId: widget.listId,
       match: match,
     );
-    if (!added || !mounted) return;
-    if (widget.controller.text.trim() == typed) widget.controller.clear();
+    if (added || !mounted || controller.text.isNotEmpty) return;
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
   }
 
   void _openOffer(TypedOfferMatch match) =>
@@ -216,6 +257,7 @@ class _ListDetailComposerState extends ConsumerState<ListDetailComposer> {
               controller: widget.controller,
               starts: starts,
               onSubmit: _submit,
+              onAddItem: _addItem,
               onAddOffer: _addOffer,
               onOpenOffer: _openOffer,
               onPostcode: _openPostcode,
@@ -236,6 +278,7 @@ class _SuggestionChips extends ConsumerStatefulWidget {
     required this.controller,
     required this.starts,
     required this.onSubmit,
+    required this.onAddItem,
     required this.onAddOffer,
     required this.onOpenOffer,
     required this.onPostcode,
@@ -246,7 +289,8 @@ class _SuggestionChips extends ConsumerStatefulWidget {
   final TextEditingController controller;
   final List<String> starts;
   final ValueChanged<String> onSubmit;
-  final void Function(TypedOfferMatch match, String typed) onAddOffer;
+  final void Function(ComposerItem item, String label) onAddItem;
+  final ValueChanged<TypedOfferMatch> onAddOffer;
   final ValueChanged<TypedOfferMatch> onOpenOffer;
   final VoidCallback onPostcode;
   final void Function(String name, Rect anchor) onHideMenu;
@@ -307,8 +351,15 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
       SuggestionChipData(
         label: name,
         semanticLabel: _addLabel(context, name),
-        onTap: () => widget.onSubmit(name),
+        // The name exactly as shown, never parsed.
+        onTap: () => widget.onAddItem((
+          name: name,
+          quantity: 1,
+          unit: null,
+          note: null,
+        ), name),
         onLongPress: () => widget.onHideMenu(name, _anchor()),
+        longPressLabel: context.tr('add_suggestion_hide'),
       ),
   ];
 
@@ -320,6 +371,9 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
     // stale answers, so a match always belongs to this text.
     final match = typedOfferFor(ref, listId: widget.listId, typed: text);
     final postcode = postcodeHintVisible(ref, widget.listId, typed: text);
+    // Quantity, unit and note come from what was typed only; the completed
+    // name is taken as it is ("Tomaten, passiert" is one item).
+    final typedItem = parseSingleItem(text, lang: language);
     final completions = [
       for (final name in completionsFor(
         ref,
@@ -327,7 +381,15 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
         text,
         languageCode: language,
       ))
-        applyCompletion(text, name, languageCode: language),
+        (
+          label: applyCompletion(text, name, languageCode: language),
+          item: (
+            name: name.trim(),
+            quantity: typedItem?.quantity ?? 1.0,
+            unit: typedItem?.unit,
+            note: typedItem?.note,
+          ),
+        ),
     ];
     return [
       // Slot 0 stays the typed text while typing: nothing moves under the
@@ -340,8 +402,11 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
         semanticBadge: match?.semanticBadge,
         onTap: match == null
             ? () => widget.onSubmit(text)
-            : () => widget.onAddOffer(match, text),
+            : () => widget.onAddOffer(match),
         onLongPress: match == null ? null : () => widget.onOpenOffer(match),
+        longPressLabel: match == null
+            ? null
+            : context.tr('add_suggestion_open_offer'),
       ),
       // Right after the typed chip, so it is never the one dropped for
       // lack of room: it shows only once per app session.
@@ -353,11 +418,11 @@ class _SuggestionChipsState extends ConsumerState<_SuggestionChips> {
           onTap: widget.onPostcode,
         ),
       for (final completion in completions)
-        if (completion != text)
+        if (completion.label != text)
           SuggestionChipData(
-            label: completion,
-            semanticLabel: _addLabel(context, completion),
-            onTap: () => widget.onSubmit(completion),
+            label: completion.label,
+            semanticLabel: _addLabel(context, completion.label),
+            onTap: () => widget.onAddItem(completion.item, completion.label),
           ),
     ];
   }
