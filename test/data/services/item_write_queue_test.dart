@@ -755,16 +755,44 @@ void main() {
     });
   });
 
+  // The writes carry the test clock's time: with the real clock they would
+  // be younger than the cutoff once the real date passes the test date.
   test('writes older than seven days are dropped when loading', () async {
     final offline = _Server([_offline]);
     final first = queue(offline);
-    await first.enqueueAndWait(_check('a'));
+    await first.enqueueAndWait(
+      ItemWrite.update(
+        listId: 'l1',
+        itemId: 'a',
+        columns: {'is_checked': true},
+        now: clock.now,
+      ),
+    );
     first.dispose();
 
     clock.advance(const Duration(days: 8));
     final later = queue(_Server());
     await later.ready;
     expect(later.writes, isEmpty);
+  });
+
+  test('writes younger than seven days survive loading', () async {
+    final offline = _Server([_offline]);
+    final first = queue(offline);
+    await first.enqueueAndWait(
+      ItemWrite.update(
+        listId: 'l1',
+        itemId: 'a',
+        columns: {'is_checked': true},
+        now: clock.now,
+      ),
+    );
+    first.dispose();
+
+    clock.advance(const Duration(days: 6));
+    final later = queue(_Server([_offline]));
+    await later.ready;
+    expect(later.writes.map((w) => w.itemId), ['a']);
   });
 
   test('a send that hangs counts as no connection', () async {

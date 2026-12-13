@@ -343,8 +343,8 @@ Wer die Übernahme aus Apple Health baut, muss Leserechte in `HealthKitChannel.s
 
 - `test/layout/screens/b/history_checkout_layout_test.dart`: seit F3 grün (Ursache `SpringCollapse` legte den
   Controller erst in `dispose` an). `test/avo/avo_tab_root_test.dart`: seit F5 grün.
-- `test/data/services/item_write_queue_test.dart` „writes older than seven days are dropped when loading“ (F1): am
-  28.11. mittags im F3-Lauf rot (7060 grün, nur dieser rot); F3 berührt die Datei nicht, vermutlich datumsabhängig.
+- `test/data/services/item_write_queue_test.dart` „writes older than seven days are dropped when loading“ (F1): seit
+  G9 (13.12.) grün; der Eintrag kam von der echten Uhr, die Test-Uhr steht auf dem 27.11. (Fix im Test).
 - `test/layout/screens/b/avo_tab_layout_test.dart` und `calories_layout_test.dart` waren am 27.11. abends rot (Ticker
   in `dispose`, `avo_tab_screen.dart`, `calories_diary_screen.dart`); nach F5/F6 nicht erneut geprüft.
 
