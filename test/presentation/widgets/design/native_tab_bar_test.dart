@@ -577,8 +577,8 @@ void main() {
         Object? lastInteractive() =>
             (native.updates.last.arguments as Map)['interactive'];
 
-        // A full-screen route or a dialog on top: Flutter's touch delay is
-        // off natively, so the bar must stop taking taps.
+        // A full-screen route on top (dialogs are routes too): Flutter's
+        // touch delay is off natively, so the bar must stop taking taps.
         unawaited(
           navigator.currentState!.push(
             MaterialPageRoute<void>(builder: (_) => const SizedBox()),

@@ -122,14 +122,17 @@ private final class PinnedTabBar: UITabBar {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
+        // Only Flutter's interceptor around this view (the container's
+        // superview), never anything further up.
         var view = superview
         while let current = view {
-            let delaying = (current.gestureRecognizers ?? []).filter {
-                NSStringFromClass(type(of: $0)).hasSuffix("DelayingGestureRecognizer")
-            }
-            if !delaying.isEmpty {
+            if NSStringFromClass(type(of: current)).hasSuffix("TouchInterceptingView") {
+                let delaying = (current.gestureRecognizers ?? []).filter {
+                    NSStringFromClass(type(of: $0)).hasSuffix("DelayingGestureRecognizer")
+                }
                 delaying.forEach { $0.isEnabled = false }
-                return
+                if !delaying.isEmpty { return }
+                break
             }
             view = current.superview
         }
