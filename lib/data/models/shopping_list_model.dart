@@ -15,7 +15,7 @@ class ShoppingListModel extends Equatable {
   final int? itemCount;
   final int? uncheckedCount;
   final int? orderIndex;
-  
+
   // Background System (Prompt 5)
   final String? backgroundGradient; // DEPRECATED: Use backgroundValue instead
   final String backgroundType; // 'color', 'gradient', 'image'
@@ -43,6 +43,20 @@ class ShoppingListModel extends Equatable {
     this.backgroundImageUrl,
   });
 
+  /// A time from the server as a local [DateTime] (G11).
+  ///
+  /// `shopping_lists` keeps `created_at`/`updated_at` as `timestamp` without
+  /// a zone, filled by `now()` in UTC, so the text has no offset and
+  /// [DateTime.parse] took it as local time: a list made a minute ago said
+  /// "vor 1 Std." in Germany. Text without an offset is UTC; text with one
+  /// (timestamptz, the offline cache) keeps it.
+  static DateTime serverTime(String text) {
+    final hasZone = RegExp(
+      r'[ T]\d\d:\d\d.*(Z|[+-]\d\d(:?\d\d)?)$',
+    ).hasMatch(text.trim());
+    return DateTime.parse(hasZone ? text : '${text}Z').toLocal();
+  }
+
   factory ShoppingListModel.fromJson(Map<String, dynamic> json) {
     // Extract item count from the items array if present
     int? itemCount = json['item_count'] as int?;
@@ -62,10 +76,10 @@ class ShoppingListModel extends Equatable {
       shareLink: json['share_link'] as String?,
       isShared: json['is_shared'] as bool? ?? false,
       sortMode: json['sort_mode'] as String? ?? 'category',
-      createdAt: DateTime.parse(json['created_at'] as String),
-      updatedAt: DateTime.parse(json['updated_at'] as String),
+      createdAt: serverTime(json['created_at'] as String),
+      updatedAt: serverTime(json['updated_at'] as String),
       lastAccessedAt: json['last_accessed_at'] != null
-          ? DateTime.parse(json['last_accessed_at'] as String)
+          ? serverTime(json['last_accessed_at'] as String)
           : null,
       itemCount: itemCount,
       uncheckedCount: json['unchecked_count'] as int?,
@@ -87,9 +101,10 @@ class ShoppingListModel extends Equatable {
       'share_link': shareLink,
       'is_shared': isShared,
       'sort_mode': sortMode,
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt.toIso8601String(),
-      'last_accessed_at': lastAccessedAt?.toIso8601String(),
+      // UTC with "Z": [serverTime] reads it back as the same moment.
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+      'last_accessed_at': lastAccessedAt?.toUtc().toIso8601String(),
       'order_index': orderIndex,
       // Not DB columns: kept so the offline cache restores list counts.
       'item_count': itemCount,
@@ -145,26 +160,26 @@ class ShoppingListModel extends Equatable {
 
   @override
   List<Object?> get props => [
-        id,
-        name,
-        ownerId,
-        shareCode,
-        qrCodeData,
-        shareLink,
-        isShared,
-        sortMode,
-        createdAt,
-        updatedAt,
-        lastAccessedAt,
-        itemCount,
-        uncheckedCount,
-        orderIndex,
-        backgroundGradient,
-        backgroundType,
-        backgroundValue,
-        backgroundImageUrl,
-      ];
-  
+    id,
+    name,
+    ownerId,
+    shareCode,
+    qrCodeData,
+    shareLink,
+    isShared,
+    sortMode,
+    createdAt,
+    updatedAt,
+    lastAccessedAt,
+    itemCount,
+    uncheckedCount,
+    orderIndex,
+    backgroundGradient,
+    backgroundType,
+    backgroundValue,
+    backgroundImageUrl,
+  ];
+
   /// Helper method to get the effective background for rendering
   /// Handles migration from old backgroundGradient to new system
   String getBackgroundType() {
@@ -179,7 +194,7 @@ class ShoppingListModel extends Equatable {
     // Default to black color
     return 'color';
   }
-  
+
   String? getBackgroundValue() {
     // New system takes priority
     if (backgroundValue != null) {

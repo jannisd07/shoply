@@ -22,7 +22,7 @@ class ListRepository {
   static final ListRepository instance = ListRepository();
   final SupabaseService _supabase;
   final PublicProfileService _profiles;
-  RealtimeChannel? _itemsChannel;
+  final List<RealtimeChannel> _overviewChannels = [];
 
   /// Set once `join_list_with_code` turned out to be missing (the G8
   /// migration is not applied yet); kept until the app restarts so no join
@@ -477,32 +477,43 @@ class ListRepository {
     return code;
   }
 
+  /// Realtime channels of the list overview: one table per channel (G11).
+  ///
+  /// A `postgres_changes` binding to a table outside the `supabase_realtime`
+  /// publication fails the join of its whole channel (realtime_client
+  /// unsubscribes on the mismatch). `shopping_lists` is not in it (checked
+  /// 13.12.2026), and while both tables shared one channel no item change
+  /// ever reached the overview: a new list stayed "Leer" until pulled.
+  static const Map<String, String> overviewRealtimeTables = {
+    'db_changes': 'shopping_items',
+    'db_changes_lists': 'shopping_lists',
+  };
+
   /// Subscribe to shopping items AND lists changes for realtime updates
   void subscribeToItemChanges(Function() onUpdate) {
-    _itemsChannel = _supabase.client
-        .channel('db_changes')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'shopping_items',
-          callback: (payload) {
-            onUpdate();
-          },
-        )
-        .onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'shopping_lists',
-          callback: (payload) {
-            onUpdate();
-          },
-        )
-        .subscribe();
+    unsubscribeFromItemChanges();
+    overviewRealtimeTables.forEach((name, table) {
+      _overviewChannels.add(
+        _supabase.client
+            .channel(name)
+            .onPostgresChanges(
+              event: PostgresChangeEvent.all,
+              schema: 'public',
+              table: table,
+              callback: (payload) {
+                onUpdate();
+              },
+            )
+            .subscribe(),
+      );
+    });
   }
 
   /// Unsubscribe from shopping items changes
   void unsubscribeFromItemChanges() {
-    _itemsChannel?.unsubscribe();
-    _itemsChannel = null;
+    for (final channel in _overviewChannels) {
+      channel.unsubscribe();
+    }
+    _overviewChannels.clear();
   }
 }
