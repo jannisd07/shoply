@@ -134,6 +134,10 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   nicht prüfbar waren außerdem: der Großtext-Viewer (bei AX-Textgröße lange auf einen Tab drücken: Symbol und Titel groß), VoiceOver („Listen, Tab,
   2 von 5“), Reduce Transparency und die Kosten pro Frame (`flutter run --profile`, DevTools: Raster-Thread beim
   Scrollen unter der Bar). Details: `docs/superpowers/specs/2026-12-13-native-tab-bar.md`, Abschnitt „Prüfung“.
+- **Artikel hinzufügen (G4) auf dem Gerät: 10 Artikel schnell hintereinander.** Einmal mit der Bildschirmtastatur
+  (Name, Return, nächster Name), einmal mit iPad- oder Mac-Tastatur. Im Simulator kam mit Hardware-Tastatur-Eingabe
+  nach dem Hinzufügen der alte Text zurück und Teilstücke wurden gespeichert; ob das iPhone mit Bildschirmtastatur
+  betroffen ist, war dort nicht prüfbar. Details: `docs/superpowers/specs/2026-12-13-artikel-hinzufuegen.md`, Abschnitt 7.
 
 ## 4. Produktentscheidungen
 

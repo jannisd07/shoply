@@ -120,4 +120,50 @@ nicht schaltbar: Offline über die Warteschlangen-Tests in `items_provider` und 
 
 ## 7. Ergebnis
 
-(wird am Ende ergänzt)
+**Was jetzt geht (Simulator iOS 27.0, Liste „Avo-Test“, Bilder `nachher-*` im Unterordner):**
+
+- Plus: ohne Fokus holt es Fokus und Tastatur; mit Fokus und leerem Feld ist es auf 40 % gedimmt und gibt nur einen
+  Auswahl-Tick; mit Text fügt es hinzu. Auf iOS 26.0 war der Fehler vorher derselbe (Teil 1); die Korrektur ist reiner
+  Dart-Code und läuft dort gleich, eine zweite Runde auf 26.0 gab es nicht.
+- Mit Fokus liegen höchstens so viele Glas-Chips über dem Feld, wie in eine Zeile passen (`nachher-1`): eigene Käufe,
+  danach Grundvorrat, ohne was schon offen auf der Liste steht. Beim Tippen: der getippte Chip getönt vorn, dahinter bis
+  zu zwei Ergänzungen mit Menge („2 To“ → „2 Toast“, „2 Tomato“, `nachher-2`). Ein Ergänzungs-Chip legt „Tomato · 2 pcs“
+  an, die Zeile ist sofort sichtbar, das Feld leer, die Tastatur bleibt.
+- Die Liste bleibt sichtbar, nichts Deckendes liegt über ihr; dunkel (`nachher-3`) und AX5 mit „Kontrast erhöhen“
+  (`nachher-4`: Chips deckend, zwei passen, nichts abgeschnitten) sehen richtig aus. Das Feld steht bündig mit der
+  System-Kapsel der Tab-Bar (`ShellInsets.tabBarSide`).
+
+**Abweichungen vom Konzept (Entscheidungen der Nacht):** Postleitzahl-Hinweis als Chip in Slot 1 statt eigener Zeile;
+Chips nur mit Fokus (ohne Fokus gehört der Platz der Liste); hinzufügen über den Angebots-Chip leuchtet die Zeile
+nicht auf (der Angebotsweg hat keine `onShown`-Rückmeldung); `AccessoryDock` hält 16 pt Rand mit Tastatur oder ohne
+Tab-Bar.
+
+**Review (opus, 0 kritisch, 3 wichtig, alle behoben in `c5e4905`):** Aufleuchten wartete auf den Server (jetzt
+`onShown`), Chip-Namen wurden neu zerlegt (jetzt strukturiert über `onAddItem`), Einstellungstext stimmte nicht mehr
+(„Nachkauf-Vorschläge“). Dazu klein: kein Scrollen gegen den Finger, VoiceOver-Aktion fürs lange Drücken,
+Abstände mit Zweizeilen-Chip.
+
+**Prüfungen:** `dart analyze` 0 Fehler/0 Warnungen; design_check 313 Dateien ohne Funde; 9372 betroffene Tests grün
+(Listen, Angebote, State, alle Design-Bausteine, Slots, Tipps, Übersetzungen, alle Layout-Matrizen, Avo, Einstellungen);
+`flutter build ios --simulator --debug` grün.
+
+**Offen / nicht geprüft:**
+
+- **Hardware-Tastatur (neu, wichtig):** Mit Eingaben, die als Hardware-Tastatur ankommen (der Typ-Befehl des
+  Simulators), hält das Leeren nach dem Hinzufügen nicht: der nächste Buchstabe bringt den alten Text zurück
+  („ApfelBirne…“), und Return kann vor den letzten Buchstaben ankommen (Teilstücke wie „T1 Apfe“ wurden gespeichert).
+  Der Mechanismus ist älter als G4 (`_controller.clear()` direkt beim Absenden gab es schon vorher, `_onKey` seit
+  28.11.). Ob die Bildschirmtastatur auf dem iPhone betroffen ist, ließ sich nicht prüfen: der Simulator blieb im
+  Hardware-Tastatur-Modus. Damit ist „10 Artikel schnell hintereinander“ im Simulator **nicht** bestanden und nicht
+  widerlegt. Nächster Schritt: auf dem Gerät mit Bildschirmtastatur und mit iPad-Tastatur prüfen; Widget-Test, der nach
+  `clear()` ein Plattform-Update mit altem Text schickt; Kandidat für die Korrektur: Leeren erst nach dem
+  Plattform-Abgleich (`TextInput`-Zustand) und Return nur über `onSubmitted`.
+- Offline im Simulator nicht geschaltet (Netz des Rechners); abgedeckt durch `test/state/items_offline_test.dart`.
+- `addFrequentItemNamesProvider` merkt sich ein leeres Ergebnis für die Sitzung, wenn der erste Abruf offline war
+  (älter als G4).
+- Übersetzungen `list_detail_added_one` und `list_detail_maybe_also` werden nur noch von Tests benutzt.
+- In „Avo-Test“ auf 27.0 stehen von dieser Runde Testzeilen („T1 …“, „ApfelBirneR“, „Tomato“); löschen ist erlaubt,
+  wurde aus Zeitgründen nicht gemacht.
+- Glas (für G2): die Feld-Kapsel zeigt Listentext hinter dem Platzhalter durch; `LiquidGlassGroup` braucht
+  änderbare Formen, damit Chips und Feld wie bei Apple verschmelzen; `isInteractive` fehlt.
+
