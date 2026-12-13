@@ -2,6 +2,14 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-12-13: G11 Gesamttest wie die Mutter, Version 1.3.0 (33)
+
+- Listen-Übersicht zeigt neue und geänderte Artikel sofort (der Realtime-Kanal scheiterte, weil `shopping_lists` nicht
+  in der Publikation steht; jetzt eine Tabelle je Kanal, Artikel nur INSERT/UPDATE).
+- Zeiten von Listen und Artikeln stimmen („gerade eben“ statt „vor 1 Std.“, „heute, 4:01“ statt „3:01“): Server-Zeiten
+  ohne Zone gelten als UTC.
+- Neue Teilen-Codes ohne die leicht verwechselbaren Zeichen 0/O und 1/I.
+
 ## 2026-12-13: G12-B Rest der Familie B
 
 - Avo-Karten: Eine offline wartende Mengen-Erhöhung zeigt „Menge 3, vorher 1“ statt „1 hinzugefügt“; ein Verschieben,
