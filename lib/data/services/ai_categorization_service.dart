@@ -23,17 +23,22 @@ import 'package:shoply/data/services/smart_categorization_service.dart';
 /// answers are kept in an LRU cache keyed by the normalized name (no
 /// language), loaded from storage on first use, not at app start, and
 /// forgotten when the account signs out. Quota and throttling live in the
-/// edge function; this service only stops asking for a while when it says
-/// so.
+/// edge function; this service only stops asking for a while: as long as the
+/// server says so (quota, rate limit, switched off) and, growing from 30
+/// seconds to 5 minutes, after failures that name no end (see
+/// [failureBackoff]), so a server without a key or a lost connection is not
+/// asked again for every item.
 class AiCategorizationService {
   AiCategorizationService._({
     ClaudeService? claude,
     SmartCategorizationService? local,
     int cacheCapacity = defaultCacheCapacity,
     Stream<void>? signedOut,
+    DateTime Function()? now,
   })  : _claudeOverride = claude,
         _local = local ?? SmartCategorizationService.instance,
-        _cacheCapacity = cacheCapacity {
+        _cacheCapacity = cacheCapacity,
+        _now = now ?? DateTime.now {
     (signedOut ?? _supabaseAccountEnds()).listen(
       (_) => _forgetAccount(),
       onError: (Object e) =>
@@ -46,19 +51,21 @@ class AiCategorizationService {
   factory AiCategorizationService() => _instance;
 
   /// [signedOut] fires whenever the signed-in account ends; by default the
-  /// Supabase auth events.
+  /// Supabase auth events. [now] is the clock the pauses run on.
   @visibleForTesting
   factory AiCategorizationService.forTesting({
     required ClaudeService claude,
     required SmartCategorizationService local,
     int cacheCapacity = defaultCacheCapacity,
     Stream<void>? signedOut,
+    DateTime Function()? now,
   }) =>
       AiCategorizationService._(
         claude: claude,
         local: local,
         cacheCapacity: cacheCapacity,
         signedOut: signedOut ?? const Stream<void>.empty(),
+        now: now,
       );
 
   static const int defaultCacheCapacity = 2000;
@@ -71,6 +78,28 @@ class AiCategorizationService {
 
   static const Duration categorizeTimeout = Duration(seconds: 8);
   static const Duration recommendTimeout = Duration(seconds: 10);
+
+  /// Pause after a failure that names no end: `provider_error` (no key on
+  /// the server, provider down, bad answer) and `bad_request` for the task
+  /// that failed, `network_error`, `timeout`, `unauthorized` and
+  /// `not_signed_in` for every task. Step n applies after n failures in a
+  /// row, the last step repeats, a success starts again at the first. Short
+  /// at first so one bad answer does not switch Claude off, at most 5
+  /// minutes so it is back within minutes once the owner sets the key or the
+  /// connection returns.
+  static const List<Duration> failureBackoff = [
+    Duration(seconds: 30),
+    Duration(minutes: 1),
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+  ];
+
+  /// Pause of a task after `ai_disabled` (kill switch or no limit set): the
+  /// owner may switch it back on at any time, but not every minute.
+  static const Duration aiDisabledPause = Duration(minutes: 15);
+
+  /// Pause of every task after `rate_limited` without a `retry_after_s`.
+  static const Duration rateLimitedPause = Duration(minutes: 1);
 
   /// Limits of task `recommend`.
   static const int _maxRecommendItems = 100;
@@ -101,6 +130,7 @@ class AiCategorizationService {
   final ClaudeService? _claudeOverride;
   final SmartCategorizationService _local;
   final int _cacheCapacity;
+  final DateTime Function() _now;
 
   ClaudeService get _claude => _claudeOverride ?? ClaudeService.instance;
 
@@ -120,13 +150,24 @@ class AiCategorizationService {
   /// One request per name in flight, however often it is asked.
   final Map<String, Future<String?>> _inFlight = {};
 
-  /// After `quota_exceeded` or `ai_disabled` a task is not asked again
-  /// before this time. The server counts both per task, so a used-up
-  /// `recommend` never stops `categorize`.
+  /// After `quota_exceeded`, `ai_disabled`, `provider_error` or
+  /// `bad_request` a task is not asked again before this time. The server
+  /// counts quota and the switch per task, so a used-up `recommend` never
+  /// stops `categorize`.
   final Map<String, DateTime> _taskPausedUntil = {};
 
-  /// After `rate_limited` (the provider is overloaded) no task is asked.
+  /// After `rate_limited` (the provider is overloaded) and after a failure
+  /// of the connection or the session (`network_error`, `timeout`,
+  /// `unauthorized`, `not_signed_in`) no task is asked.
   DateTime? _allPausedUntil;
+
+  /// Failures in a row per task that [failureBackoff] counts; a success of
+  /// the task starts again.
+  final Map<String, int> _taskFailures = {};
+
+  /// Failures in a row of the connection or the session; any success starts
+  /// again.
+  int _connectionFailures = 0;
 
   final StreamController<void> _accountReset = StreamController.broadcast();
 
@@ -223,6 +264,7 @@ class AiCategorizationService {
     final items = _sendable(currentItems, _maxRecommendItems);
     if (items.isEmpty) return const [];
     if (_isPaused('recommend')) return null;
+    final epoch = _epoch;
     try {
       final result = await _claude.run(
         'recommend',
@@ -242,13 +284,18 @@ class AiCategorizationService {
         suggestions.add(name);
         if (suggestions.length == _recommendLimit) break;
       }
+      if (epoch == _epoch) _noteSuccess('recommend');
       debugPrint('✅ [AI_CATEGORY] ${suggestions.length} recommendations');
       return suggestions;
     } on ClaudeException catch (e) {
-      _pauseAfter('recommend', e);
+      if (epoch == _epoch) _pauseAfter('recommend', e);
       return null;
     } catch (e) {
+      // An answer in the wrong shape is a bad answer, like the server's own.
       debugPrint('❌ [AI_CATEGORY] Recommendations failed: ${e.runtimeType}');
+      if (epoch == _epoch) {
+        _pauseAfter('recommend', const ClaudeException('provider_error'));
+      }
       return null;
     }
   }
@@ -371,31 +418,48 @@ class AiCategorizationService {
           _cachePut(key, id);
         }
       }
+      _noteSuccess('categorize');
       if (answers.isNotEmpty) _persist();
       debugPrint(
           '✅ [AI_CATEGORY] Claude categorized ${answers.length}/${sent.length}');
       return answers;
     } on ClaudeException catch (e) {
-      _pauseAfter('categorize', e);
+      // A failure that arrives after a sign-out is not this account's.
+      if (epoch == _epoch) _pauseAfter('categorize', e);
       return const {};
     } catch (e) {
+      // An answer in the wrong shape is a bad answer, like the server's own.
       debugPrint('❌ [AI_CATEGORY] Unexpected categorize answer: ${e.runtimeType}');
+      if (epoch == _epoch) {
+        _pauseAfter('categorize', const ClaudeException('provider_error'));
+      }
       return const {};
     }
   }
 
   bool _isPaused(String task) {
-    final now = DateTime.now();
+    final now = _now();
     final all = _allPausedUntil;
     final one = _taskPausedUntil[task];
     return (all != null && now.isBefore(all)) ||
         (one != null && now.isBefore(one));
   }
 
+  /// A request of [task] succeeded: the failures in a row start again.
+  void _noteSuccess(String task) {
+    _taskFailures.remove(task);
+    _connectionFailures = 0;
+  }
+
+  /// Stops asking after [e], for [task] or for every task. A pause is never
+  /// shortened by a later one, and a failure that arrives while the pause it
+  /// would start is already running (a request that was in flight at the
+  /// same time) does not count again.
   void _pauseAfter(String task, ClaudeException e) {
-    final now = DateTime.now();
+    final now = _now();
+    final seconds = e.retryAfterS;
     final retry =
-        e.retryAfterS == null ? null : Duration(seconds: e.retryAfterS!);
+        seconds != null && seconds > 0 ? Duration(seconds: seconds) : null;
     final DateTime until;
     switch (e.code) {
       case 'quota_exceeded':
@@ -403,17 +467,45 @@ class AiCategorizationService {
         until = retry != null
             ? now.add(retry)
             : DateTime(now.year, now.month, now.day + 1);
-        _taskPausedUntil[task] = until;
+        _pauseTask(task, until);
       case 'ai_disabled':
-        until = now.add(const Duration(minutes: 15));
-        _taskPausedUntil[task] = until;
+        until = now.add(aiDisabledPause);
+        _pauseTask(task, until);
       case 'rate_limited':
-        until = now.add(retry ?? const Duration(minutes: 1));
-        _allPausedUntil = until;
+        until = now.add(retry ?? rateLimitedPause);
+        _pauseAll(until);
+      case 'network_error' || 'timeout' || 'unauthorized' || 'not_signed_in':
+        // The connection or the session: no task can succeed meanwhile.
+        final runningAll = _allPausedUntil;
+        if (runningAll != null && now.isBefore(runningAll)) return;
+        until = now.add(_backoffAfter(++_connectionFailures));
+        _pauseAll(until);
+      case 'provider_error' || 'bad_request':
+        // Maybe only this task's answer was bad, so only this task stops.
+        final runningTask = _taskPausedUntil[task];
+        if (runningTask != null && now.isBefore(runningTask)) return;
+        final failures = _taskFailures[task] = (_taskFailures[task] ?? 0) + 1;
+        until = now.add(_backoffAfter(failures));
+        _pauseTask(task, until);
       default:
         return;
     }
     debugPrint('⚠️ [AI_CATEGORY] ${e.code} ($task): local only until $until');
+  }
+
+  static Duration _backoffAfter(int failures) =>
+      failureBackoff[math.min(failures, failureBackoff.length) - 1];
+
+  void _pauseTask(String task, DateTime until) {
+    final current = _taskPausedUntil[task];
+    if (current == null || until.isAfter(current)) {
+      _taskPausedUntil[task] = until;
+    }
+  }
+
+  void _pauseAll(DateTime until) {
+    final current = _allPausedUntil;
+    if (current == null || until.isAfter(current)) _allPausedUntil = until;
   }
 
   // Input and output ---------------------------------------------------------
@@ -488,6 +580,8 @@ class AiCategorizationService {
     _inFlight.clear();
     _taskPausedUntil.clear();
     _allPausedUntil = null;
+    _taskFailures.clear();
+    _connectionFailures = 0;
     debugPrint('✅ [AI_CATEGORY] Signed out: Claude answers forgotten');
     _accountReset.add(null);
   }
