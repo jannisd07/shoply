@@ -73,12 +73,12 @@ class NativeTabBarMetrics {
   /// (before its first layout the bar reports no capsule).
   ///
   /// A well-formed but implausible capsule (lower than a touch target,
-  /// higher than the bar, narrower than half the view, or reaching into the
-  /// headroom), or one the native side marks with `platterFallback`, becomes
+  /// higher than the bar, narrower than a touch target per tab for
+  /// [tabCount] tabs, or reaching into the headroom), or one the native side marks with `platterFallback`, becomes
   /// the whole bar ([isFallback]): every tab then stays tappable instead of
   /// a tap falling through to the content underneath. `barHeight` defaults
   /// to [height] minus [NativeTabBar.lensHeadroom]; `safeBottom` is ignored.
-  static NativeTabBarMetrics? fromMap(Object? raw) {
+  static NativeTabBarMetrics? fromMap(Object? raw, {int tabCount = 1}) {
     if (raw is! Map) return null;
     double? read(String key) {
       final value = raw[key];
@@ -126,8 +126,11 @@ class NativeTabBarMetrics {
       implausible = 'lower than a touch target';
     } else if (bottom - top > barHeight + _slack) {
       implausible = 'higher than the bar';
-    } else if (right - left < width / 2 - _slack) {
-      implausible = 'narrower than half the view';
+    } else if (right - left <
+        math.max(tabCount, 1) * AvoSizes.hitTarget - _slack) {
+      // Per tab, not a share of the width: on an iPad in regular width the
+      // capsule sits centred and is far narrower than half the bar.
+      implausible = 'narrower than its tabs';
     } else if (top < height - barHeight - _slack) {
       implausible = 'reaches into the headroom';
     } else {
@@ -371,14 +374,22 @@ class _NativeTabBarState extends State<NativeTabBar> {
     switch (call.method) {
       case 'didSelect':
         final index = call.arguments;
-        if (index is int && index >= 0 && index < widget.items.length) {
-          widget.onSelect(index);
-        }
-        // UIKit has already moved its selection. Send Dart's state again
-        // after the next frame: a tap Dart took is confirmed, one it
-        // discarded (Avo just switched off, an index out of range) snaps
-        // back to [NativeTabBar.selectedIndex].
-        if (mounted) setState(() => _sent = null);
+        final valid = index is int && index >= 0 && index < widget.items.length;
+        if (valid) widget.onSelect(index);
+        // UIKit has already moved its selection. After the frame, when the
+        // shell has rebuilt with the new branch, check whether Dart followed;
+        // if not (Avo just switched off, an index out of range), send Dart's
+        // state again so the bar snaps back to [NativeTabBar.selectedIndex].
+        // A tap Dart took needs nothing: the new index goes out with the
+        // rebuild. Resending at once could carry the old index while the
+        // router is still switching and make the bar flicker back.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (!valid || widget.selectedIndex != index) {
+            setState(() => _sent = null);
+          }
+        });
+        WidgetsBinding.instance.scheduleFrame();
       case 'metrics':
         _applyMetrics(call.arguments);
     }
@@ -386,7 +397,10 @@ class _NativeTabBarState extends State<NativeTabBar> {
   }
 
   void _applyMetrics(Object? raw) {
-    final metrics = NativeTabBarMetrics.fromMap(raw);
+    final metrics = NativeTabBarMetrics.fromMap(
+      raw,
+      tabCount: widget.items.length,
+    );
     if (metrics == null || metrics == _metrics || !mounted) return;
     setState(() => _metrics = metrics);
     widget.onMetrics?.call(metrics);

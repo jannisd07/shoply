@@ -527,6 +527,8 @@ void main() {
 
         native.calls.clear();
         await native.send('didSelect', 3);
+        // One frame for the shell to follow, one to resend Dart's state.
+        await tester.pump();
         await tester.pump();
         expect(native.updates, hasLength(1));
         expect(sentIndex(), 1);
@@ -534,6 +536,8 @@ void main() {
         // Past Dart's tabs (UIKit still showed more of them).
         native.calls.clear();
         await native.send('didSelect', 7);
+        // One frame for the shell to follow, one to resend Dart's state.
+        await tester.pump();
         await tester.pump();
         expect(native.updates, hasLength(1));
         expect(sentIndex(), 1);
@@ -838,7 +842,7 @@ void main() {
         '20 x 20 (the lens or a shadow)': capsule(191, 40, 211, 60),
         'lower than a touch target': capsule(21, 40, 381, 76),
         'taller than the bar': capsule(21, 0, 381, 97),
-        'narrower than half the view': capsule(100, 14, 300, 76),
+        'narrower than its tabs (5 x 44)': capsule(150, 14, 300, 76),
         'reaching into the headroom': capsule(21, 5, 381, 70),
         'marked by UIKit': {..._metricsMap, 'platterFallback': 1.0},
         // Without barHeight the bar is the view minus the headroom.
@@ -847,11 +851,25 @@ void main() {
       };
       for (final entry in cases.entries) {
         expect(
-          NativeTabBarMetrics.fromMap(entry.value),
+          NativeTabBarMetrics.fromMap(entry.value, tabCount: 5),
           wholeBar,
           reason: entry.key,
         );
       }
+
+      // An iPad in regular width: a centred capsule far narrower than half
+      // the bar is still the capsule (5 tabs x 44 pt fit).
+      final ipad = NativeTabBarMetrics.fromMap({
+        'height': 88.0,
+        'width': 1180.0,
+        'barHeight': 74.0,
+        'platterLeft': 340.0,
+        'platterTop': 20.0,
+        'platterRight': 840.0,
+        'platterBottom': 70.0,
+      }, tabCount: 5);
+      expect(ipad?.isFallback, isFalse);
+      expect(ipad?.capsuleRect, const Rect.fromLTRB(340, 20, 840, 70));
 
       // What the shell hands to ShellInsets.
       expect(wholeBar.capsuleBottom, 0);

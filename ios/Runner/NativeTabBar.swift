@@ -39,8 +39,8 @@ import UIKit
 ///   - `safeBottom`: the view's bottom safe area inset (home indicator).
 ///   The capsule is the largest visible subview of the bar (private UIKit
 ///   hierarchy), so it is checked before use: at least 44 pt high, no
-///   higher than the bar, at least half as wide as the bar and inside the
-///   bar's bounds (0.5 pt tolerance each). Dart hit-tests only the platter
+///   higher than the bar, at least 44 pt wide per tab and inside the bar's
+///   bounds (0.5 pt tolerance each). Dart hit-tests only the platter
 ///   rect, so when the capsule is implausible (the lens, a shadow, Reduce
 ///   Transparency, another iOS version) or still missing after a few layout
 ///   passes, the whole bar becomes the hit area and no tap on a tab falls
@@ -343,7 +343,9 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
 
         bar.layoutIfNeeded()
         var resting = Self.restingPlatterRect(in: bar)
-        if let rect = resting, !Self.isPlausiblePlatter(rect, in: bar.bounds) {
+        if let rect = resting, !Self.isPlausiblePlatter(
+            rect, in: bar.bounds, tabs: bar.items?.count ?? 0
+        ) {
             resting = nil
         }
         if resting == nil && scheduleRetry() {
@@ -408,13 +410,18 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
     /// It is found by size in a private hierarchy, so on another iOS version
     /// or with Reduce Transparency the largest subview may be something else
     /// (the lens, a shadow). The capsule holds every tab: at least a touch
-    /// target high, no higher than the bar, at least half as wide as the bar
-    /// and inside it. 0.5 pt tolerance for rounding to pixels.
-    private static func isPlausiblePlatter(_ rect: CGRect, in bounds: CGRect) -> Bool {
+    /// target high, no higher than the bar, at least a touch target wide per
+    /// tab (not a share of the bar: on an iPad in regular width the capsule
+    /// sits centred and is far narrower than half the bar) and inside it.
+    /// 0.5 pt tolerance for rounding to pixels.
+    private static func isPlausiblePlatter(
+        _ rect: CGRect, in bounds: CGRect, tabs: Int
+    ) -> Bool {
         let tolerance: CGFloat = 0.5
-        return rect.height >= 44
+        let minWidth = CGFloat(max(tabs, 1)) * 44
+        return rect.height >= 44 - tolerance
             && rect.height <= bounds.height + tolerance
-            && rect.width >= bounds.width / 2
+            && rect.width >= minWidth - tolerance
             && bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(rect)
     }
 
