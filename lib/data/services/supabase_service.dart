@@ -11,6 +11,7 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:shoply/core/config/env.dart';
+import 'package:shoply/data/services/fcm_service.dart';
 
 class SupabaseService {
   static SupabaseService? _instance;
@@ -202,10 +203,14 @@ class SupabaseService {
     }
   }
 
-  // Sign out
-  Future<void> signOut() async {
-    await client.auth.signOut();
-  }
+  /// Signs out. First clears this account's push token with the still valid
+  /// session (at most [kPushTokenClearTimeout], failures only logged): every
+  /// sign-out path ends here, and a token left in this row would make the
+  /// push function withhold it from the next account on this device.
+  Future<void> signOut() => signOutReleasingPushToken(
+        clearToken: FCMService.instance.removeTokenForCurrentUser,
+        signOut: () => client.auth.signOut(),
+      );
 
   /// Sends a 6-digit code to [email] (Supabase OTP). With [createUser] the
   /// address may register a new account; without it only an existing

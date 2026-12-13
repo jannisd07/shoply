@@ -6,7 +6,6 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:shoply/data/services/fcm_service.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
 import 'package:shoply/data/services/profile_picture_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
@@ -19,10 +18,6 @@ import 'package:shoply/presentation/screens/profile/account/profile_edit_control
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-
-/// How long sign-out waits for the push token removal before it goes on
-/// without it (offline sign-out must not hang, Konzept 18 §7.2).
-const Duration _kTokenRemovalTimeout = Duration(seconds: 3);
 
 SupabaseClient get _client => SupabaseService.instance.client;
 
@@ -218,15 +213,7 @@ class DefaultAccountSession implements AccountSession {
   @override
   Future<void> signOut() async {
     try {
-      await FCMService.instance.removeTokenForCurrentUser().timeout(
-        _kTokenRemovalTimeout,
-      );
-    } catch (e) {
-      // FCMService drops the token from the old row when the next account
-      // saves it on this device.
-      debugPrint('[ACCOUNT] push token not removed: ${e.runtimeType}');
-    }
-    try {
+      // Clears the push token first (SupabaseService.signOut, at most 3 s).
       await _ref.read(authGatewayProvider).signOut();
     } catch (e) {
       // The server may be unreachable: drop the session on the device.

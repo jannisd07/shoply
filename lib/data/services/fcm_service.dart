@@ -336,6 +336,32 @@ class FCMService {
   }
 }
 
+/// How long a sign-out waits for its token to be cleared (offline it would
+/// otherwise hang).
+const Duration kPushTokenClearTimeout = Duration(seconds: 3);
+
+/// Clears the own row's `users.fcm_token` with [clearToken] while the
+/// session is still valid, then runs [signOut]. A clear that fails or takes
+/// longer than [timeout] is only logged; errors of [signOut] reach the
+/// caller. The push function withholds a token that sits in more than one
+/// `users` row (G8 follow-up), so a token left behind here would cost the
+/// next account on this device its pushes. Signing in saves the token again
+/// (`main.dart`, `signedIn`).
+Future<void> signOutReleasingPushToken({
+  required Future<void> Function() clearToken,
+  required Future<void> Function() signOut,
+  Duration timeout = kPushTokenClearTimeout,
+}) async {
+  try {
+    await clearToken().timeout(timeout);
+  } catch (e) {
+    debugPrint(
+      '⚠️ [FCM] Push token not cleared before sign-out: ${e.runtimeType}',
+    );
+  }
+  await signOut();
+}
+
 /// The settings toggle a push payload `type` belongs to; null (only the
 /// master switch) for unknown types. The Wochenplan reminder is local and
 /// passes [NotificationCategory.planReminder] itself.
