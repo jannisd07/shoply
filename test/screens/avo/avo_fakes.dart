@@ -16,6 +16,7 @@ import 'package:shoply/data/models/store_info.dart';
 import 'package:shoply/data/repositories/item_repository.dart';
 import 'package:shoply/data/services/avo_assistant_service.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
+import 'package:shoply/data/services/item_write_queue.dart';
 import 'package:shoply/data/services/list_import_service.dart';
 import 'package:shoply/data/services/meal_photo_analysis_service.dart';
 import 'package:shoply/presentation/providers/app_flags_provider.dart';
@@ -382,20 +383,25 @@ class FakeItemRepository extends Fake implements ItemRepository {
   }
 }
 
-/// A list's items notifier without a server: a check-off goes to the
+/// A list's items notifier without a server. With [queue] its writes go
+/// through that queue like in the app; without one a check-off goes to the
 /// repository's record ([FakeItemRepository.toggled]).
 class FakeItemsNotifier extends ItemsNotifier {
-  FakeItemsNotifier(this._items, String listId) : super(_items, listId) {
+  FakeItemsNotifier(this._items, String listId, {ItemWriteQueue? queue})
+    : _hasQueue = queue != null,
+      super(_items, listId, queue: queue) {
     state = const AsyncData([]);
   }
 
   final ItemRepository _items;
+  final bool _hasQueue;
 
   @override
   Future<void> loadItems() async {}
 
   @override
   Future<void> toggleItemChecked(String itemId, bool isChecked) async {
+    if (_hasQueue) return super.toggleItemChecked(itemId, isChecked);
     await _items.toggleItemChecked(itemId, isChecked);
   }
 }
@@ -428,6 +434,7 @@ List<Override> avoOverrides({
   Map<String, StoreInfo> stores = const {},
   AvoChat? chat,
   Override? offlineOverride,
+  ItemWriteQueue? itemQueue,
 }) => [
   avoBackendProvider.overrideWithValue(backend),
   avoChatProvider.overrideWith(
@@ -443,8 +450,11 @@ List<Override> avoOverrides({
   avoProQuestionLimitProvider.overrideWithValue(proLimit),
   itemRepositoryProvider.overrideWithValue(items ?? FakeItemRepository()),
   itemsNotifierProvider.overrideWith(
-    (ref, listId) =>
-        FakeItemsNotifier(ref.watch(itemRepositoryProvider), listId),
+    (ref, listId) => FakeItemsNotifier(
+      ref.watch(itemRepositoryProvider),
+      listId,
+      queue: itemQueue,
+    ),
   ),
 ];
 

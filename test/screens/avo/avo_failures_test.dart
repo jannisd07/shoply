@@ -24,6 +24,7 @@ import 'package:shoply/presentation/screens/avo/widgets/avo_photo_sections.dart'
 import 'package:shoply/presentation/screens/avo/widgets/avo_record_sections.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_setting_sections.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
+import 'package:shoply/presentation/widgets/design/check_circle.dart';
 
 import 'avo_fakes.dart';
 
@@ -35,6 +36,7 @@ Future<void> _pump(
   FakeAvoBackend backend, {
   bool offline = false,
   List<Override> extra = const [],
+  ItemWriteQueue? itemQueue,
 }) async {
   tester.view.physicalSize = const Size(390 * 3, 844 * 3);
   tester.view.devicePixelRatio = 3;
@@ -46,6 +48,7 @@ Future<void> _pump(
         offlineOverride: isOfflineProvider.overrideWith(
           (ref) => ref.watch(_offline),
         ),
+        itemQueue: itemQueue,
       ),
       _offline.overrideWith((ref) => offline),
       ...extra,
@@ -581,6 +584,40 @@ void main() {
       expect(find.text('Undo'), findsNothing);
       expect(find.text('Zahnpasta'), findsNothing);
       expect(find.text('Seife'), findsOneWidget);
+    });
+
+    testWidgets('the check circle of a card writes through the queue: '
+        'offline it waits there, a refusal at once springs back (G12-B)', (
+      tester,
+    ) async {
+      final q = queue();
+      final backend = FakeAvoBackend([
+        AvoScript(
+          payloads: [
+            AvoWidgetPayload.listItems(
+              listId: 'w',
+              listName: 'Wocheneinkauf',
+              items: [sampleItem('a', 'Milch'), sampleItem('b', 'Brot')],
+            ),
+          ],
+        ),
+      ]);
+      await _pump(tester, backend, itemQueue: q);
+      await _ask(tester, 'Was steht drauf?');
+      expect(find.text('2 open'), findsOneWidget);
+
+      // Offline: the tap waits in the queue, the card shows it checked.
+      await tester.tap(find.byType(CheckCircle).first);
+      await settle(tester);
+      expect(q.writes.map((w) => w.itemId), ['a']);
+      expect(find.text('1 open'), findsOneWidget);
+
+      // Online, the server refuses Brot at once: the circle springs back.
+      online = true;
+      refuseOnly = 'b';
+      await tester.tap(find.byType(CheckCircle).at(1));
+      await settle(tester);
+      expect(find.text('1 open'), findsOneWidget);
     });
 
     testWidgets('a move with one item dropped without an event (deleted '
