@@ -11,8 +11,12 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
   die Listen-Übersicht setzt bei gleichem Stand keinen neuen Zustand und fragt die Widget-Vorschläge höchstens alle
   10 min ab. Die Liste baut sich pro Haken nicht mehr wegen der geänderten Zähler neu.
 - Offline: Listen und Artikel geben nach 10 s auf und zeigen den Cache, nach dem Wiederverbinden laden sie neu.
-  Allergien und Ernährung warnen auch offline (ganzes Profil im Cache, aus der Kopie wird nichts zurückgeschrieben).
+  Allergien und Ernährung warnen auch offline (Profil im Cache, aus der Kopie wird nichts zurückgeschrieben).
   Verlauf zeigt bei Netzfehler „Erneut versuchen“ statt „Dieser Einkauf wurde gelöscht“.
+- Fixrunde nach der Abnahme: Änderungen anderer Mitglieder gehen nicht mehr verloren, wenn man gleichzeitig selbst
+  abhakt (Laden, das ein eigener Write verwirft, lädt neu; jeder Realtime-Join lädt; gescheitertes Laden wird mit
+  Pausen wiederholt); späte Antworten nach der 10-s-Frist gelten. Der Profil-Cache enthält nur noch die nötigen
+  Felder (keine E-Mail, kein Push-Token).
 - Release zeigt bei einem Fehler im Aufbau eine leere Fläche statt der grauen Box. 19 lazy angelegte
   AnimationController/Ticker entstehen jetzt in `initState` (ein Test wacht darüber).
 - Benchmarks: `AVO_BENCH=1 flutter test test/perf/g10_bench_test.dart`. Spec:
