@@ -10,7 +10,6 @@ import 'package:shoply/data/models/calorie_day.dart';
 import 'package:shoply/data/models/food_log_entry.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/models/user_food.dart';
-import 'package:shoply/data/services/claude_service.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/presentation/providers/app_flags_provider.dart';
 import 'package:shoply/presentation/screens/calories/widgets/calorie_entry_actions.dart';
@@ -20,6 +19,7 @@ import 'package:shoply/presentation/screens/calories/widgets/calorie_format.dart
 import 'package:shoply/presentation/screens/calories/widgets/calorie_meal_date_rows.dart';
 import 'package:shoply/presentation/screens/calories/widgets/calorie_nutrition_row.dart';
 import 'package:shoply/presentation/screens/calories/widgets/calorie_stepper.dart';
+import 'package:shoply/presentation/screens/calories/widgets/calorie_text_estimate.dart';
 import 'package:shoply/presentation/state/calorie_entry_provider.dart';
 import 'package:shoply/presentation/state/nutrition_provider.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
@@ -62,7 +62,9 @@ Future<void> openLogRecipe(BuildContext context, Recipe recipe) async {
 
 /// S10 "Rezept ins Tagebuch": servings (0,5 to 20), meal and day, the
 /// numbers live, then "Eintragen". From the week plan with `?servings=`,
-/// `?date=` (the plan day, today when it lies ahead) and `?meal=`.
+/// `?date=` (the plan day, today when it lies ahead) and `?meal=`. A recipe
+/// without nutrition always has the field "Kalorien pro Portion"; online
+/// "Kalorien schätzen lassen" fills it, and a failed estimate says why.
 class CaloriesRecipeScreen extends ConsumerStatefulWidget {
   const CaloriesRecipeScreen({
     super.key,
@@ -87,7 +89,7 @@ class CaloriesRecipeScreen extends ConsumerStatefulWidget {
   ConsumerState<CaloriesRecipeScreen> createState() => _CaloriesRecipeScreenState();
 }
 
-class _CaloriesRecipeScreenState extends ConsumerState<CaloriesRecipeScreen> {
+class _CaloriesRecipeScreenState extends ConsumerState<CaloriesRecipeScreen> with CalorieTextEstimate<CaloriesRecipeScreen> {
   Recipe? _recipe;
   bool _loadFailed = false;
   late double _servings = (widget.servings ?? 1).clamp(_kMinServings, _kMaxServings).toDouble();
@@ -96,8 +98,6 @@ class _CaloriesRecipeScreenState extends ConsumerState<CaloriesRecipeScreen> {
   bool _logging = false;
 
   CalorieNutritionEstimate? _estimate;
-  bool _estimating = false;
-  bool _estimateFailed = false;
   final _kcalField = TextEditingController();
 
   @override
@@ -144,43 +144,24 @@ class _CaloriesRecipeScreenState extends ConsumerState<CaloriesRecipeScreen> {
 
   Future<void> _runEstimate() async {
     final recipe = _recipe;
-    if (recipe == null || _estimating) return;
-    setState(() {
-      _estimating = true;
-      _estimateFailed = false;
-    });
+    if (recipe == null || !canRunEstimate) return;
     final text = [
       recipe.name,
       for (final i in recipe.ingredients) '- ${i.amount} ${i.unit} ${i.name}'.trim(),
     ].join('\n');
-    try {
-      // Per serving even when the recipe names none; the server takes at most
-      // 4.000 characters.
-      final e = await ref.read(calorieNutritionEstimatorProvider)(
-        cutTextSafely(text, _kMaxEstimateText),
-        servings: recipe.defaultServings > 0 ? recipe.defaultServings : 1,
-      );
-      if (!mounted) return;
-      setState(() {
-        _estimating = false;
+    // A number typed while it runs is the person's own and stays.
+    final typed = _kcalField.text;
+    // Per serving even when the recipe names none; the server takes at most
+    // 4.000 characters.
+    await runTextEstimate(
+      cutTextSafely(text, _kMaxEstimateText),
+      servings: recipe.defaultServings > 0 ? recipe.defaultServings : 1,
+      tag: 'CalorieRecipe',
+      apply: (e) {
         _estimate = e;
-        _kcalField.text = '${e.kcal}';
-      });
-    } on ClaudeException catch (e) {
-      debugPrint('⚠️ [CalorieRecipe] Estimate failed: ${e.code}');
-      if (!mounted) return;
-      if (e.code == 'quota_exceeded') {
-        // A retry cannot work today: the limit sentence instead.
-        ref.read(calorieTextEstimateLimitReachedProvider.notifier).markReached();
-        setState(() => _estimating = false);
-        return;
-      }
-      unawaited(AvoHaptics.error());
-      setState(() {
-        _estimating = false;
-        _estimateFailed = true;
-      });
-    }
+        if (_kcalField.text == typed) _kcalField.text = '${e.kcal}';
+      },
+    );
   }
 
   Future<void> _log() async {
@@ -318,14 +299,10 @@ class _CaloriesRecipeScreenState extends ConsumerState<CaloriesRecipeScreen> {
             child: Text(context.tr('cal_recipe_no_nutrition'), style: context.text(AvoTextStyle.subhead)),
           ),
           if (estimateLimit && !offline && aiOn)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(AvoSpacing.screen + AvoSpacing.l, AvoSpacing.s, AvoSpacing.screen, 0),
-              child: Text(
-                context.tr('cal_estimate_limit'),
-                style: context.text(AvoTextStyle.footnote, color: colors.secondaryLabel),
-              ),
-            )
-          else if (!offline && aiOn)
+            CalorieEstimateNote(text: context.tr('cal_estimate_limit'))
+          else if (estimateBlocked && !offline && aiOn)
+            CalorieEstimateNote(text: calorieEstimateNoteText(context, estimateProblem!))
+          else if (!offline && aiOn) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: AvoSpacing.screen),
               child: Align(
@@ -333,33 +310,29 @@ class _CaloriesRecipeScreenState extends ConsumerState<CaloriesRecipeScreen> {
                 child: AppButton.plain(
                   label: context.tr('cal_estimate_kcal'),
                   icon: const AvoIcon(AvoIcons.sparkle),
-                  working: _estimating,
+                  working: estimating,
                   workingLabel: context.tr('cal_estimating'),
-                  onPressed: _estimating ? null : _runEstimate,
+                  onPressed: canRunEstimate ? _runEstimate : null,
                 ),
               ),
             ),
-          if (_estimateFailed)
-            StatusRow(
-              kind: StatusKind.sectionError,
-              text: context.tr('cal_estimate_error'),
-              actionLabel: context.tr('retry'),
-              onAction: _runEstimate,
+            if (estimateProblem case final problem?)
+              CalorieEstimateStatus(problem: problem, recipe: true, onRetry: retryEstimate(_runEstimate)),
+          ],
+          // Always there: typing the number never waits for an estimate.
+          InsetSection(children: [
+            CalorieFieldRow(
+              label: context.tr('cal_kcal_per_serving_field'),
+              controller: _kcalField,
+              unit: context.tr('cal_unit_kcal'),
+              spokenUnit: context.tr('cal_kcal_spoken'),
+              integer: true,
+              error: _kcalField.text.trim().isNotEmpty && !kcalFieldInput.isValid
+                  ? context.tr('cal_number_invalid')
+                  : null,
+              onChanged: (_) => setState(() {}),
             ),
-          if (offline || !aiOn || estimateLimit || _estimate != null || _estimateFailed)
-            InsetSection(children: [
-              CalorieFieldRow(
-                label: context.tr('cal_kcal_per_serving_field'),
-                controller: _kcalField,
-                unit: context.tr('cal_unit_kcal'),
-                spokenUnit: context.tr('cal_kcal_spoken'),
-                integer: true,
-                error: _kcalField.text.trim().isNotEmpty && !kcalFieldInput.isValid
-                    ? context.tr('cal_number_invalid')
-                    : null,
-                onChanged: (_) => setState(() {}),
-              ),
-            ]),
+          ]),
         ],
         const SizedBox(height: AvoSpacing.section),
         InsetSection(children: [

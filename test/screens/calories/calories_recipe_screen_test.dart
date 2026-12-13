@@ -1,7 +1,10 @@
 // S10 "Rezept ins Tagebuch" of docs/redesign/b-screens/kalorien.md: opens
 // over the recipe and closes back to it, servings in halves, meal and day
-// (the plan day, today when it lies ahead), "ohne Nährwerte" (estimate
-// online, a field offline), deep links.
+// (the plan day, today when it lies ahead), "ohne Nährwerte" (the field
+// always, the estimate online), deep links, and every way the estimate can
+// fail (G7).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shoply/data/models/food_log_entry.dart';
 import 'package:shoply/data/models/nutrition_info.dart';
 import 'package:shoply/data/models/recipe.dart';
+import 'package:shoply/data/services/claude_service.dart';
 import 'package:shoply/presentation/screens/calories/calories_recipe_screen.dart';
 import 'package:shoply/presentation/state/calorie_entry_provider.dart';
 import 'package:shoply/presentation/state/nutrition_provider.dart';
@@ -178,5 +182,120 @@ void main() {
     await settleFrames(tester);
     expect(sent!.length, lessThanOrEqualTo(4000));
     expect(sentServings, 1);
+  });
+
+  testWidgets('no nutrition, online: the field is there before any estimate', (tester) async {
+    final env = await CalorieTestEnv.create();
+    final router = await pumpCaloriesFlow(tester, overrides: env.overrides(), initial: '/recipes');
+    router.push('/calories/add/recipe/r1', extra: _recipe(nutrition: null));
+    await settleFrames(tester);
+    final container = _container(tester);
+
+    expect(find.text('Estimate calories'), findsOneWidget);
+    expect(find.text('Calories per serving'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText).first, '480');
+    await settleFrames(tester);
+    await tester.tap(find.text('Log'));
+    await settleFrames(tester);
+    final entry = container.read(calorieDayProvider(kToday)).day!.entries.single;
+    expect(entry.calories, 480);
+    expect(entry.estimated, isFalse);
+  });
+
+  group('a failed estimate', () {
+    Future<void> pushFailing(WidgetTester tester, CalorieNutritionEstimator estimator) async {
+      final env = await CalorieTestEnv.create();
+      final router = await pumpCaloriesFlow(tester, overrides: env.overrides(estimator: estimator), initial: '/recipes');
+      router.push('/calories/add/recipe/r1', extra: _recipe(nutrition: null));
+      await settleFrames(tester);
+    }
+
+    CalorieNutritionEstimator throwing(String code, {int? retryAfterS}) =>
+        (String text, {int? servings}) async => throw ClaudeException(code, retryAfterS: retryAfterS);
+
+    Future<void> tapEstimate(WidgetTester tester) async {
+      await tester.tap(find.text('Estimate calories'));
+      await settleFrames(tester);
+    }
+
+    testWidgets('provider_error: says so with "Try again"; the typed number still logs', (tester) async {
+      var calls = 0;
+      await pushFailing(tester, (String text, {int? servings}) async {
+        calls++;
+        throw const ClaudeException('provider_error');
+      });
+      final container = _container(tester);
+      await tapEstimate(tester);
+      expect(find.text('The estimate didn\'t work.'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Calories per serving'), findsOneWidget);
+
+      await tester.tap(find.text('Try again'));
+      await settleFrames(tester);
+      expect(calls, 2);
+
+      await tester.enterText(find.byType(EditableText).first, '500');
+      await settleFrames(tester);
+      await tester.tap(find.text('Log'));
+      await settleFrames(tester);
+      final entry = container.read(calorieDayProvider(kToday)).day!.entries.single;
+      expect(entry.calories, 500);
+      expect(entry.estimated, isFalse);
+    });
+
+    testWidgets('quota_exceeded: back tomorrow, no button, no retry', (tester) async {
+      await pushFailing(tester, throwing('quota_exceeded'));
+      await tapEstimate(tester);
+      expect(find.text('You\'ve used today\'s estimates. They\'re back tomorrow.'), findsOneWidget);
+      expect(find.text('Estimate calories'), findsNothing);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Calories per serving'), findsOneWidget);
+    });
+
+    testWidgets('ai_disabled: not available, type the calories; no retry', (tester) async {
+      await pushFailing(tester, throwing('ai_disabled'));
+      await tapEstimate(tester);
+      expect(find.text('Estimates aren\'t available right now. Enter the calories yourself.'), findsOneWidget);
+      expect(find.text('Estimate calories'), findsNothing);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Calories per serving'), findsOneWidget);
+    });
+
+    testWidgets('network_error while online: check the connection, with "Try again"', (tester) async {
+      await pushFailing(tester, throwing('network_error'));
+      await tapEstimate(tester);
+      expect(find.text('The estimate didn\'t come through. Check your connection.'), findsOneWidget);
+      expect(find.textContaining('offline'), findsNothing);
+      expect(find.text('Try again'), findsOneWidget);
+    });
+
+    testWidgets('timeout: the screen gives up after its deadline', (tester) async {
+      await pushFailing(tester, (String text, {int? servings}) => Completer<CalorieNutritionEstimate>().future);
+      await tester.tap(find.text('Estimate calories'));
+      await tester.pump(kCalorieTextEstimateDeadline + const Duration(seconds: 1));
+      await settleFrames(tester);
+      expect(find.text('The estimate took too long.'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+    });
+
+    testWidgets('no food in a recipe reads as "can\'t be estimated"', (tester) async {
+      await pushFailing(tester, throwing('no_food_detected'));
+      await tapEstimate(tester);
+      expect(find.text('This can\'t be estimated. Enter the calories yourself.'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+    });
+
+    testWidgets('a number typed while estimating stays', (tester) async {
+      final gate = Completer<CalorieNutritionEstimate>();
+      await pushFailing(tester, (String text, {int? servings}) => gate.future);
+      await tester.tap(find.text('Estimate calories'));
+      await tester.pump();
+      await tester.enterText(find.byType(EditableText).first, '450');
+      await tester.pump();
+      gate.complete(const CalorieNutritionEstimate(kcal: 320, confidence: EstimateConfidence.medium));
+      await settleFrames(tester);
+      expect(tester.widget<EditableText>(find.byType(EditableText).first).controller.text, '450');
+      expect(find.text('450 kcal per serving'), findsOneWidget);
+    });
   });
 }

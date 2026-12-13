@@ -41,24 +41,16 @@ const double _kPillInset = 12; // D2
 const double _kHeart = 20; // D2
 const double _kProblemGlyph = 48; // D2 questionmark.circle
 
-/// What went wrong, as the screen shows it.
-enum _Problem { noFood, unreadable, refused, failed, offline, quota, aiOff }
-
-_Problem _problemOf(String code) => switch (code) {
-      'no_food_detected' => _Problem.noFood,
-      'unreadable_image' => _Problem.unreadable,
-      'refused' => _Problem.refused,
-      'quota_exceeded' => _Problem.quota,
-      'ai_disabled' => _Problem.aiOff,
-      'network_error' => _Problem.offline,
-      _ => _Problem.failed,
-    };
-
 /// S5 "Schätzung prüfen" (`/calories/add/estimate`, the photo as `extra`,
 /// D2 X-Essen): the photo with the pill, the result card ("ca. 650 kcal",
 /// the confidence word, macros), allergy hints, the parts with their grams,
 /// "Foto im Tagebuch behalten", then "Eintragen". Nothing is saved before
 /// the person checks it; the entry stays "geschätzt" with its level.
+///
+/// A failed estimate keeps the photo: the sentence for what went wrong,
+/// "Erneut versuchen" where it can help (after `rate_limited` only once the
+/// wait is over) and always "Manuell eintragen". The estimate never runs
+/// longer than [kCaloriePhotoEstimateDeadline].
 class CaloriesEstimateScreen extends ConsumerStatefulWidget {
   const CaloriesEstimateScreen({super.key, required this.photo, this.meal, this.dateKey});
 
@@ -75,9 +67,14 @@ class _CaloriesEstimateScreenState extends ConsumerState<CaloriesEstimateScreen>
   late MealType _meal = widget.meal ?? mealForTime(ref.read(calorieClockProvider)());
 
   MealPhotoEstimate? _estimate;
-  _Problem? _problem;
+  CalorieAiProblem? _problem;
   bool _running = false;
   int _run = 0;
+  Timer? _deadline;
+
+  /// After `rate_limited`: "Erneut versuchen" waits until this is over.
+  bool _waiting = false;
+  Timer? _wait;
 
   String _name = '';
   bool _editingName = false;
@@ -99,12 +96,22 @@ class _CaloriesEstimateScreenState extends ConsumerState<CaloriesEstimateScreen>
   @override
   void dispose() {
     _run++;
+    _deadline?.cancel();
+    _wait?.cancel();
     _nameController.dispose();
     super.dispose();
   }
 
   Future<void> _analyze() async {
+    if (_running || _waiting) return;
     final run = ++_run;
+    _deadline?.cancel();
+    _deadline = Timer(kCaloriePhotoEstimateDeadline, () {
+      if (!mounted || run != _run) return;
+      // A late answer of this run no longer counts.
+      _run++;
+      _failed(const MealPhotoException('timeout'));
+    });
     setState(() {
       _running = true;
       _problem = null;
@@ -112,6 +119,7 @@ class _CaloriesEstimateScreenState extends ConsumerState<CaloriesEstimateScreen>
     try {
       final estimate = await ref.read(mealPhotoAnalyzerProvider)(widget.photo);
       if (!mounted || run != _run) return;
+      _deadline?.cancel();
       setState(() {
         _running = false;
         _estimate = estimate;
@@ -131,14 +139,32 @@ class _CaloriesEstimateScreenState extends ConsumerState<CaloriesEstimateScreen>
       _warnOnce();
     } on MealPhotoException catch (e) {
       if (!mounted || run != _run) return;
-      final problem = ref.read(isOfflineProvider) ? _Problem.offline : _problemOf(e.code);
-      if (problem == _Problem.quota) ref.read(caloriePhotoLimitReachedProvider.notifier).markReached();
-      if (problem == _Problem.failed || problem == _Problem.offline) unawaited(AvoHaptics.error());
-      setState(() {
-        _running = false;
-        _problem = problem;
+      _failed(e);
+    } catch (e) {
+      debugPrint('❌ [CalorieEstimate] Photo estimate failed unexpectedly: ${e.runtimeType}');
+      if (!mounted || run != _run) return;
+      _failed(const MealPhotoException('provider_error'));
+    }
+  }
+
+  void _failed(MealPhotoException e) {
+    _deadline?.cancel();
+    debugPrint('⚠️ [CalorieEstimate] Photo estimate failed: ${e.code}');
+    final problem = ref.read(isOfflineProvider) ? CalorieAiProblem.offline : calorieAiProblemOf(e.code);
+    if (problem == CalorieAiProblem.limit) ref.read(caloriePhotoLimitReachedProvider.notifier).markReached();
+    final busy = problem == CalorieAiProblem.busy;
+    if (busy) {
+      _wait?.cancel();
+      _wait = Timer(calorieAiWait(e.retryAfterS), () {
+        if (mounted) setState(() => _waiting = false);
       });
     }
+    if (problem.canRetry) unawaited(AvoHaptics.error());
+    setState(() {
+      _running = false;
+      _waiting = busy;
+      _problem = problem;
+    });
   }
 
   // ── Numbers ──────────────────────────────────────────────────────────
@@ -267,7 +293,7 @@ class _CaloriesEstimateScreenState extends ConsumerState<CaloriesEstimateScreen>
     final allergies = _allergies;
     final health = ref.watch(calorieHealthWritesProvider);
     final aiOn = ref.watch(aiRemoteEnabledProvider);
-    final effectiveProblem = problem ?? (!aiOn && e == null && !_running ? _Problem.aiOff : null);
+    final effectiveProblem = problem ?? (!aiOn && e == null && !_running ? CalorieAiProblem.off : null);
 
     final photo = Semantics(
       image: true,
@@ -515,23 +541,34 @@ class _CaloriesEstimateScreenState extends ConsumerState<CaloriesEstimateScreen>
     );
   }
 
-  List<Widget> _problemContent(BuildContext context, _Problem problem) {
+  List<Widget> _problemContent(BuildContext context, CalorieAiProblem problem) {
     final colors = context.colors;
     final offerPro = ref.watch(caloriePhotoLimitOffersProProvider);
     switch (problem) {
-      case _Problem.failed:
-      case _Problem.offline:
+      case CalorieAiProblem.failed:
+      case CalorieAiProblem.timeout:
+      case CalorieAiProblem.offline:
+      case CalorieAiProblem.busy:
+        final canRetry = !_running && !_waiting;
+        // "Offline" only when the device is; a connection that broke off
+        // while online says so in its own words.
+        final offline = problem == CalorieAiProblem.offline && ref.watch(isOfflineProvider);
         return [
           StatusRow(
-            kind: problem == _Problem.offline ? StatusKind.offline : StatusKind.sectionError,
-            text: context.tr(problem == _Problem.offline ? 'cal_estimate_offline' : 'cal_estimate_error'),
-            actionLabel: context.tr('retry'),
-            onAction: _analyze,
+            kind: offline ? StatusKind.offline : StatusKind.sectionError,
+            text: context.tr(switch (problem) {
+              CalorieAiProblem.offline => offline ? 'cal_estimate_offline' : 'cal_estimate_no_connection',
+              CalorieAiProblem.timeout => 'cal_estimate_timeout',
+              CalorieAiProblem.busy => 'cal_estimate_busy',
+              _ => 'cal_estimate_error',
+            }),
+            actionLabel: canRetry ? context.tr('common_try_again') : null,
+            onAction: canRetry ? _analyze : null,
           ),
           const SizedBox(height: AvoSpacing.l),
           _centredButton(AppButton.secondary(label: context.tr('cal_manual_row'), onPressed: _manual)),
         ];
-      case _Problem.quota:
+      case CalorieAiProblem.limit:
         return [
           _problemText(
             context,
@@ -542,17 +579,19 @@ class _CaloriesEstimateScreenState extends ConsumerState<CaloriesEstimateScreen>
           _centredButton(AppButton.primary(label: context.tr('cal_manual_row'), onPressed: _manual)),
           if (offerPro) _centredButton(const CalorieSeeProButton()),
         ];
-      case _Problem.noFood:
-      case _Problem.unreadable:
-      case _Problem.refused:
-      case _Problem.aiOff:
+      case CalorieAiProblem.noFood:
+      case CalorieAiProblem.unreadable:
+      case CalorieAiProblem.refused:
+      case CalorieAiProblem.off:
+      case CalorieAiProblem.signIn:
         final key = switch (problem) {
-          _Problem.noFood => 'cal_no_food',
-          _Problem.unreadable => 'cal_photo_unreadable',
-          _Problem.refused => 'cal_photo_refused',
+          CalorieAiProblem.noFood => 'cal_no_food',
+          CalorieAiProblem.unreadable => 'cal_photo_unreadable',
+          CalorieAiProblem.refused => 'cal_photo_refused',
+          CalorieAiProblem.signIn => 'cal_estimate_sign_in',
           _ => 'cal_ai_off',
         };
-        final newPhoto = problem == _Problem.noFood || problem == _Problem.unreadable;
+        final newPhoto = problem == CalorieAiProblem.noFood || problem == CalorieAiProblem.unreadable;
         return [
           ExcludeSemantics(
             child: AvoIcon(AvoIcons.questionmarkCircle, size: _kProblemGlyph, color: colors.secondaryLabel),

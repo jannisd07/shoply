@@ -2,9 +2,13 @@
 // while estimating, the result card with "ca." and the confidence word,
 // parts with grams in place, allergies, "Foto im Tagebuch behalten", every
 // error state, the discard question and logging (entry stays "geschätzt",
-// the photo is uploaded afterwards and never blocks it).
+// the photo is uploaded afterwards and never blocks it). Every failure (G7)
+// keeps the photo, says what happened and offers the manual way; nothing
+// hangs.
 import 'dart:async';
+import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -252,7 +256,7 @@ void main() {
       expect(find.text('Enter manually'), findsOneWidget);
     });
 
-    testWidgets('failed: status with retry; a retry can succeed', (tester) async {
+    testWidgets('timeout: "took too long" with "Try again"; a retry can succeed', (tester) async {
       final env = await CalorieTestEnv.create();
       var calls = 0;
       await pumpCalories(
@@ -265,10 +269,65 @@ void main() {
         }),
       );
       await settleFrames(tester);
-      expect(find.text('The estimate didn\'t work.'), findsOneWidget);
-      await tester.tap(find.text('Retry'));
+      expect(find.text('The estimate took too long.'), findsOneWidget);
+      expect(find.text('Enter manually'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
       await settleFrames(tester);
       expect(find.text('about 650 kcal'), findsOneWidget);
+    });
+
+    testWidgets('provider_error: says so, the photo stays, "Try again" sends the same photo', (tester) async {
+      final env = await CalorieTestEnv.create();
+      final photos = <Uint8List>[];
+      await pumpCalories(
+        tester,
+        CaloriesEstimateScreen(photo: kJpeg),
+        overrides: env.overrides(analyzer: (photo) async {
+          photos.add(photo);
+          if (photos.length == 1) throw const MealPhotoException('provider_error');
+          return photoEstimate();
+        }),
+      );
+      await settleFrames(tester);
+      expect(find.text('The estimate didn\'t work.'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Enter manually'), findsOneWidget);
+      expect(find.text('Log'), findsNothing);
+      expect(find.byWidgetPredicate((w) => w is Image && w.image is MemoryImage), findsOneWidget, reason: 'the photo stays');
+
+      await tester.tap(find.text('Try again'));
+      await settleFrames(tester);
+      expect(photos, hasLength(2));
+      expect(identical(photos.first, photos.last), isTrue, reason: 'no new photo needed');
+      expect(find.text('about 650 kcal'), findsOneWidget);
+    });
+
+    testWidgets('provider_error in German: German sentence and "Erneut versuchen"', (tester) async {
+      final env = await CalorieTestEnv.create();
+      await pumpCalories(
+        tester,
+        CaloriesEstimateScreen(photo: kJpeg, meal: MealType.lunch),
+        overrides: env.overrides(analyzer: (_) async => throw const MealPhotoException('provider_error')),
+        locale: const Locale('de'),
+      );
+      await settleFrames(tester);
+      expect(find.text('Die Schätzung hat nicht geklappt.'), findsOneWidget);
+      expect(find.text('Erneut versuchen'), findsOneWidget);
+      expect(find.text('Manuell eintragen'), findsOneWidget);
+      expect(find.textContaining('provider'), findsNothing);
+    });
+
+    testWidgets('"Enter manually" after a failure keeps the meal and the day', (tester) async {
+      final env = await CalorieTestEnv.create();
+      final visited = await pumpCalories(
+        tester,
+        CaloriesEstimateScreen(photo: kJpeg, meal: MealType.dinner, dateKey: '2026-11-06'),
+        overrides: env.overrides(analyzer: (_) async => throw const MealPhotoException('provider_error')),
+      );
+      await settleFrames(tester);
+      await tester.tap(find.text('Enter manually'));
+      await settleFrames(tester);
+      expect(visited.last, '/calories/add/manual?meal=dinner&date=2026-11-06');
     });
 
     testWidgets('offline: says the estimate needs a connection', (tester) async {
@@ -282,20 +341,119 @@ void main() {
       expect(find.text('You\'re offline. The estimate needs a connection.'), findsOneWidget);
     });
 
+    testWidgets('network_error while the device looks online: check the connection, with "Try again"',
+        (tester) async {
+      final env = await CalorieTestEnv.create();
+      await _pump(tester, env, result: const MealPhotoException('network_error'));
+      expect(find.text('The estimate didn\'t come through. Check your connection.'), findsOneWidget);
+      expect(find.textContaining('offline'), findsNothing);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Enter manually'), findsOneWidget);
+
+      // The device drops off afterwards: now it is "offline".
+      ProviderScope.containerOf(tester.element(find.byType(CaloriesEstimateScreen)))
+          .read(testOfflineProvider.notifier)
+          .state = true;
+      await settleFrames(tester);
+      expect(find.text('You\'re offline. The estimate needs a connection.'), findsOneWidget);
+    });
+
+    testWidgets('network_error in German: "kam nicht durch"', (tester) async {
+      final env = await CalorieTestEnv.create();
+      await pumpCalories(
+        tester,
+        CaloriesEstimateScreen(photo: kJpeg),
+        overrides: env.overrides(analyzer: (_) async => throw const MealPhotoException('network_error')),
+        locale: const Locale('de'),
+      );
+      await settleFrames(tester);
+      expect(find.text('Die Schätzung kam nicht durch. Prüf deine Verbindung.'), findsOneWidget);
+      expect(find.text('Erneut versuchen'), findsOneWidget);
+    });
+
+    testWidgets('no answer at all: gives up after the deadline; a late answer changes nothing', (tester) async {
+      final env = await CalorieTestEnv.create();
+      final gate = Completer<MealPhotoEstimate>();
+      await pumpCalories(tester, CaloriesEstimateScreen(photo: kJpeg), overrides: env.overrides(analyzer: (_) => gate.future));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Estimating…'), findsOneWidget);
+
+      await tester.pump(kCaloriePhotoEstimateDeadline);
+      await settleFrames(tester);
+      expect(find.text('Estimating…'), findsNothing);
+      expect(find.text('The estimate took too long.'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+
+      gate.complete(photoEstimate());
+      await settleFrames(tester);
+      expect(find.text('about 650 kcal'), findsNothing);
+      expect(find.text('The estimate took too long.'), findsOneWidget);
+    });
+
+    testWidgets('rate_limited: "Try again" only after the wait the server named', (tester) async {
+      final env = await CalorieTestEnv.create();
+      var calls = 0;
+      await pumpCalories(
+        tester,
+        CaloriesEstimateScreen(photo: kJpeg),
+        overrides: env.overrides(analyzer: (_) async {
+          calls++;
+          if (calls == 1) throw const MealPhotoException('rate_limited', retryAfterS: 20);
+          return photoEstimate();
+        }),
+      );
+      await settleFrames(tester);
+      expect(find.text('Avo is busy right now. Try again in a moment.'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Enter manually'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await settleFrames(tester);
+      await tester.tap(find.text('Try again'));
+      await settleFrames(tester);
+      expect(calls, 2);
+      expect(find.text('about 650 kcal'), findsOneWidget);
+    });
+
+    testWidgets('an unexpected error counts as provider_error and never hangs', (tester) async {
+      final env = await CalorieTestEnv.create();
+      await pumpCalories(
+        tester,
+        CaloriesEstimateScreen(photo: kJpeg),
+        overrides: env.overrides(analyzer: (_) async => throw StateError('broken')),
+      );
+      await settleFrames(tester);
+      expect(find.text('Estimating…'), findsNothing);
+      expect(find.text('The estimate didn\'t work.'), findsOneWidget);
+      expect(find.textContaining('StateError'), findsNothing);
+    });
+
     testWidgets('daily limit: the limit text, remembered for S3', (tester) async {
       final env = await CalorieTestEnv.create();
       await _pump(tester, env, result: const MealPhotoException('quota_exceeded'));
       expect(find.text('You\'ve used today\'s photo estimates. They\'re back tomorrow, or get up to 15 a day with Avo Pro.'),
           findsOneWidget);
       expect(find.text('See Avo Pro'), findsOneWidget);
+      expect(find.text('Enter manually'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
       expect(_container(tester).read(caloriePhotoLimitReachedProvider), isTrue);
       expect(env.prefs.getString('cal_photo_limit_v1_$kUser'), kToday);
     });
 
-    testWidgets('AI off: "Photo estimates aren\'t available right now."', (tester) async {
+    testWidgets('AI off: "Photo estimates aren\'t available right now." and the manual way', (tester) async {
       final env = await CalorieTestEnv.create();
       await _pump(tester, env, result: const MealPhotoException('ai_disabled'));
       expect(find.text('Photo estimates aren\'t available right now.'), findsOneWidget);
+      expect(find.text('Enter manually'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+    });
+
+    testWidgets('not signed in: asks to sign in again, offers the manual way', (tester) async {
+      final env = await CalorieTestEnv.create();
+      await _pump(tester, env, result: const MealPhotoException('not_signed_in'));
+      expect(find.text('Your sign-in has expired. Sign in again to use estimates.'), findsOneWidget);
+      expect(find.text('Enter manually'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
     });
   });
 }

@@ -46,7 +46,11 @@ typedef CalorieNutritionEstimator = Future<CalorieNutritionEstimate> Function(St
 /// The server task leaves room inside a 10 s client deadline.
 const Duration _kNutritionTimeout = Duration(seconds: 10);
 
-/// "Kalorien schätzen lassen" (S8, S10). Throws [ClaudeException].
+/// More kcal than any food or serving has: a broken answer.
+const int _kMaxEstimateKcal = 100000;
+
+/// "Kalorien schätzen lassen" (S8, S10). Throws only [ClaudeException]; a
+/// broken answer is `provider_error`.
 final calorieNutritionEstimatorProvider = Provider<CalorieNutritionEstimator>((ref) {
   return (String text, {int? servings}) async {
     final result = await ClaudeService.instance.run(
@@ -54,18 +58,104 @@ final calorieNutritionEstimatorProvider = Provider<CalorieNutritionEstimator>((r
       {'text': text, if (servings != null && servings > 0) 'servings': servings},
       timeout: _kNutritionTimeout,
     );
-    final kcal = result['kcal'];
-    if (kcal is! num || !kcal.isFinite || kcal < 0) throw const ClaudeException('provider_error');
-    double? grams(Object? v) => v is num && v.isFinite && v >= 0 ? v.toDouble() : null;
-    return CalorieNutritionEstimate(
-      kcal: kcal.round(),
-      proteinG: grams(result['protein_g']),
-      carbsG: grams(result['carbs_g']),
-      fatG: grams(result['fat_g']),
-      confidence: EstimateConfidenceX.fromDb(result['confidence'] as String?) ?? EstimateConfidence.low,
-    );
+    return _estimateFromResult(result);
   };
 });
+
+/// The `nutrition_estimate` result as an estimate; anything that is not a
+/// usable answer is `provider_error`, never another exception.
+CalorieNutritionEstimate _estimateFromResult(Map<String, dynamic> result) {
+  final kcal = result['kcal'];
+  if (kcal is! num || !kcal.isFinite || kcal < 0 || kcal > _kMaxEstimateKcal) {
+    debugPrint('❌ [CALORIE_AI] Estimate without usable kcal');
+    throw const ClaudeException('provider_error');
+  }
+  double? grams(Object? v) => v is num && v.isFinite && v >= 0 ? v.toDouble() : null;
+  final confidence = result['confidence'];
+  return CalorieNutritionEstimate(
+    kcal: kcal.round(),
+    proteinG: grams(result['protein_g']),
+    carbsG: grams(result['carbs_g']),
+    fatG: grams(result['fat_g']),
+    confidence: EstimateConfidenceX.fromDb(confidence is String ? confidence : null) ?? EstimateConfidence.low,
+  );
+}
+
+// ── Failures ────────────────────────────────────────────────────────────
+
+/// A failed AI estimate (text or photo) as the calorie screens tell it.
+/// The screens map it to their own sentences; a code or exception text is
+/// never shown.
+enum CalorieAiProblem {
+  /// `provider_error` and anything unknown.
+  failed,
+
+  /// `timeout` from the server or the request, or the screen's own deadline.
+  timeout,
+
+  /// `network_error`: no connection, or it broke off.
+  offline,
+
+  /// `rate_limited`: again after the wait the server named.
+  busy,
+
+  /// `quota_exceeded`: today's estimates are used up.
+  limit,
+
+  /// `ai_disabled`: estimates are switched off for now.
+  off,
+
+  /// `unauthorized`, `not_signed_in`: signing in again helps.
+  signIn,
+
+  /// `refused`, `bad_request`: this input gets no estimate.
+  refused,
+
+  /// `no_food_detected`.
+  noFood,
+
+  /// `unreadable_image`.
+  unreadable,
+}
+
+/// The problem for a [ClaudeException] or [MealPhotoException] code.
+CalorieAiProblem calorieAiProblemOf(String code) => switch (code) {
+      'timeout' => CalorieAiProblem.timeout,
+      'network_error' => CalorieAiProblem.offline,
+      'rate_limited' => CalorieAiProblem.busy,
+      'quota_exceeded' => CalorieAiProblem.limit,
+      'ai_disabled' => CalorieAiProblem.off,
+      'unauthorized' || 'not_signed_in' => CalorieAiProblem.signIn,
+      'refused' || 'bad_request' => CalorieAiProblem.refused,
+      'no_food_detected' => CalorieAiProblem.noFood,
+      'unreadable_image' => CalorieAiProblem.unreadable,
+      _ => CalorieAiProblem.failed,
+    };
+
+extension CalorieAiProblemX on CalorieAiProblem {
+  /// "Erneut versuchen" can help with the same input ([CalorieAiProblem.busy]
+  /// only after the wait).
+  bool get canRetry => switch (this) {
+        CalorieAiProblem.failed ||
+        CalorieAiProblem.timeout ||
+        CalorieAiProblem.offline ||
+        CalorieAiProblem.busy =>
+          true,
+        _ => false,
+      };
+}
+
+/// The wait after `rate_limited`: what the server asked for, else 10 s.
+Duration calorieAiWait(int? retryAfterS) =>
+    retryAfterS != null && retryAfterS > 0 ? Duration(seconds: retryAfterS) : const Duration(seconds: 10);
+
+/// The screens' own deadline for a text estimate: the request's 10 s plus
+/// room for a slow answer. No "Wird geschätzt …" outlives it.
+const Duration kCalorieTextEstimateDeadline = Duration(seconds: 15);
+
+/// The screens' own deadline for a photo estimate: the request's 30 s plus
+/// preparing the photo.
+const Duration kCaloriePhotoEstimateDeadline = Duration(seconds: 45);
 
 /// A daily AI limit as this device saw it: reached when the server answered
 /// `quota_exceeded` today (kept per account and day).

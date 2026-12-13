@@ -268,6 +268,30 @@ void main() {
         expect(MealPhotoException.codes, contains(expected));
       });
     }
+
+    test('the wait the server named comes along (rate_limited, quota_exceeded)', () async {
+      for (final code in ['rate_limited', 'quota_exceeded']) {
+        final claude = _FakeClaude(() async => throw ClaudeException(code, retryAfterS: 42));
+        final service = MealPhotoAnalysisService(claude: () => claude);
+
+        await expectLater(
+          service.analyzePhoto(_jpeg()),
+          throwsA(isA<MealPhotoException>()
+              .having((e) => e.code, 'code', code)
+              .having((e) => e.retryAfterS, 'retryAfterS', 42)),
+        );
+      }
+    });
+
+    test('anything but a ClaudeException from the request is provider_error', () async {
+      final claude = _FakeClaude(() async => throw StateError('broken'));
+      final service = MealPhotoAnalysisService(claude: () => claude);
+
+      await expectLater(
+        service.analyzePhoto(_jpeg()),
+        throwsA(isA<MealPhotoException>().having((e) => e.code, 'code', 'provider_error')),
+      );
+    });
   });
 
   group('MealPhotoStorageService', () {

@@ -13,6 +13,7 @@ import 'package:shoply/data/models/nutrition_goal.dart';
 import 'package:shoply/data/models/nutrition_info.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/models/user_model.dart';
+import 'package:shoply/data/services/claude_service.dart';
 import 'package:shoply/data/services/meal_photo_analysis_service.dart';
 import 'package:shoply/data/services/native/barcode_scanner_channel.dart';
 import 'package:shoply/presentation/screens/calories/calories_add_screen.dart';
@@ -32,6 +33,7 @@ import 'package:shoply/presentation/screens/calories/widgets/calorie_estimate_pa
 import 'package:shoply/presentation/screens/calories/widgets/calorie_nutrition_row.dart';
 import 'package:shoply/presentation/screens/calories/widgets/calorie_stepper.dart';
 import 'package:shoply/presentation/state/calorie_entry_provider.dart';
+import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
 
 import '../../../screens/calories/calorie_fakes.dart';
@@ -118,6 +120,7 @@ void main() {
     bool offline = false,
     FakeCalorieCamera? camera,
     Future<MealPhotoEstimate> Function(Uint8List photo)? analyzer,
+    CalorieNutritionEstimator? estimator,
     NutritionGoal? goalValue,
   }) =>
       _env.overrides(
@@ -127,7 +130,20 @@ void main() {
         goalValue: goalValue ?? _goal,
         offHits: [offProduct(_code, 'Skyr Natur Magerstufe extra cremig', brand: 'Milbona')],
         analyzer: analyzer,
+        estimator: estimator,
       );
+
+  /// A text estimate that always fails with [code].
+  CalorieNutritionEstimator failing(String code) =>
+      (String text, {int? servings}) async => throw ClaudeException(code);
+
+  /// Presses "Estimate calories" (also when scrolled away) and lets the
+  /// failure arrive.
+  Future<void> pressEstimate(WidgetTester tester) async {
+    final button = tester.widget<AppButton>(find.widgetWithText(AppButton, 'Estimate calories', skipOffstage: false));
+    button.onPressed!();
+    await tester.pump(const Duration(milliseconds: 600));
+  }
 
   // ── S3 segments ───────────────────────────────────────────────────────
 
@@ -208,6 +224,27 @@ void main() {
     checkTapTargets: true,
   );
 
+  layoutMatrix(
+    'Schätzung prüfen, estimate failed (S5)',
+    (context) => _scope(
+      CaloriesEstimateScreen(photo: kJpeg),
+      o(analyzer: (_) async => throw const MealPhotoException('provider_error')),
+    ),
+    checkTapTargets: true,
+    afterPump: (tester) async {
+      expect(find.text('Try again', skipOffstage: false), findsOneWidget);
+    },
+  );
+
+  layoutMatrix(
+    'Schätzung prüfen, signed out (S5)',
+    (context) => _scope(
+      CaloriesEstimateScreen(photo: kJpeg),
+      o(analyzer: (_) async => throw const MealPhotoException('not_signed_in')),
+    ),
+    checkTapTargets: true,
+  );
+
   // ── S7, S8 ────────────────────────────────────────────────────────────
 
   layoutMatrix(
@@ -242,6 +279,32 @@ void main() {
     checkTapTargets: true,
   );
 
+  layoutMatrix(
+    'Manuell eintragen, estimate failed (S8)',
+    (context) => _scope(
+      const CaloriesManualScreen(name: 'Käsebrötchen mit Butter und Schnittlauch'),
+      o(estimator: failing('provider_error')),
+    ),
+    checkTapTargets: true,
+    afterPump: (tester) async {
+      await pressEstimate(tester);
+      expect(find.text('Try again', skipOffstage: false), findsOneWidget);
+    },
+  );
+
+  layoutMatrix(
+    'Manuell eintragen, estimates off (S8)',
+    (context) => _scope(
+      const CaloriesManualScreen(name: 'Käsebrötchen mit Butter und Schnittlauch'),
+      o(estimator: failing('ai_disabled')),
+    ),
+    checkTapTargets: true,
+    afterPump: (tester) async {
+      await pressEstimate(tester);
+      expect(find.text('Estimate calories', skipOffstage: false), findsNothing);
+    },
+  );
+
   // ── S9, S10 ───────────────────────────────────────────────────────────
 
   layoutMatrix(
@@ -264,6 +327,19 @@ void main() {
   layoutMatrix(
     'Rezept ins Tagebuch, no nutrition offline (S10)',
     (context) => _scope(CaloriesRecipeScreen(recipeId: 'r1', recipe: _recipe(nutrition: null)), o(offline: true)),
+  );
+
+  layoutMatrix(
+    'Rezept ins Tagebuch, no nutrition, estimate failed (S10)',
+    (context) => _scope(
+      CaloriesRecipeScreen(recipeId: 'r1', recipe: _recipe(nutrition: null)),
+      o(estimator: failing('network_error')),
+    ),
+    checkTapTargets: true,
+    afterPump: (tester) async {
+      await pressEstimate(tester);
+      expect(find.text('Try again', skipOffstage: false), findsOneWidget);
+    },
   );
 
   // ── S13, S14 ──────────────────────────────────────────────────────────

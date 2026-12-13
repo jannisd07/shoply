@@ -8,7 +8,6 @@ import 'package:shoply/core/localization/localization_helper.dart';
 import 'package:shoply/data/models/calorie_day.dart';
 import 'package:shoply/data/models/food_log_entry.dart';
 import 'package:shoply/data/models/user_food.dart';
-import 'package:shoply/data/services/claude_service.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/data/services/native/barcode_scanner_channel.dart';
 import 'package:shoply/presentation/providers/app_flags_provider.dart';
@@ -17,22 +16,24 @@ import 'package:shoply/presentation/screens/calories/widgets/calorie_fields.dart
 import 'package:shoply/presentation/screens/calories/widgets/calorie_flow_scaffold.dart';
 import 'package:shoply/presentation/screens/calories/widgets/calorie_format.dart';
 import 'package:shoply/presentation/screens/calories/widgets/calorie_meal_date_rows.dart';
+import 'package:shoply/presentation/screens/calories/widgets/calorie_text_estimate.dart';
 import 'package:shoply/presentation/state/calorie_entry_provider.dart';
 import 'package:shoply/presentation/state/nutrition_provider.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/filter_chip.dart';
 import 'package:shoply/presentation/widgets/design/inset_section.dart';
-import 'package:shoply/presentation/widgets/design/status_row.dart';
 
 /// The units S8 offers for the optional amount.
 enum _ManualUnit { g, ml, piece, serving }
 
 /// S8 "Manuell eintragen" (`/calories/add/manual`, `?name=`, `?barcode=`,
 /// `?meal=`, `?date=`): name and kcal typed in, optional macros and amount,
-/// "Kalorien schätzen lassen" when online. After "Eintragen" the food with
-/// its amount in g or ml becomes an own food ("Eigene" on S3), with the
-/// barcode if one came along.
+/// "Kalorien schätzen lassen" when online. The fields are always there: an
+/// estimate only fills them and never holds up typing or "Eintragen"; a
+/// failed one says why and keeps everything typed. After "Eintragen" the
+/// food with its amount in g or ml becomes an own food ("Eigene" on S3),
+/// with the barcode if one came along.
 class CaloriesManualScreen extends ConsumerStatefulWidget {
   const CaloriesManualScreen({super.key, this.name, this.barcode, this.meal, this.dateKey});
 
@@ -45,7 +46,7 @@ class CaloriesManualScreen extends ConsumerStatefulWidget {
   ConsumerState<CaloriesManualScreen> createState() => _CaloriesManualScreenState();
 }
 
-class _CaloriesManualScreenState extends ConsumerState<CaloriesManualScreen> {
+class _CaloriesManualScreenState extends ConsumerState<CaloriesManualScreen> with CalorieTextEstimate<CaloriesManualScreen> {
   late final _name = TextEditingController(text: UserFood.cutName(widget.name ?? ''));
 
   /// A barcode from the route (`?barcode=`, Avo, deep links) only when it is
@@ -61,8 +62,6 @@ class _CaloriesManualScreenState extends ConsumerState<CaloriesManualScreen> {
   late MealType _meal = widget.meal ?? mealForTime(ref.read(calorieClockProvider)());
   late String? _dateKey = widget.dateKey;
 
-  bool _estimating = false;
-  bool _estimateFailed = false;
   CalorieNutritionEstimate? _estimate;
   bool _logging = false;
   bool _done = false;
@@ -117,40 +116,29 @@ class _CaloriesManualScreenState extends ConsumerState<CaloriesManualScreen> {
 
   Future<void> _runEstimate() async {
     final name = _name.text.trim();
-    if (name.isEmpty || _estimating) return;
-    setState(() {
-      _estimating = true;
-      _estimateFailed = false;
-    });
-    try {
-      final amount = _amountInput.value;
-      final unit = _unit;
-      final text = amount != null && unit != null ? '${context.amount(amount)} ${_unitText(unit)} $name' : name;
-      final e = await ref.read(calorieNutritionEstimatorProvider)(text);
-      if (!mounted) return;
-      setState(() {
-        _estimating = false;
-        _estimate = e;
-        _kcal.text = '${e.kcal}';
-        if (e.proteinG != null) _protein.text = context.amount(_round1(e.proteinG!));
-        if (e.carbsG != null) _carbs.text = context.amount(_round1(e.carbsG!));
-        if (e.fatG != null) _fat.text = context.amount(_round1(e.fatG!));
-      });
-    } on ClaudeException catch (e) {
-      debugPrint('⚠️ [CalorieManual] Estimate failed: ${e.code}');
-      if (!mounted) return;
-      if (e.code == 'quota_exceeded') {
-        // A retry cannot work today: the limit sentence instead.
-        ref.read(calorieTextEstimateLimitReachedProvider.notifier).markReached();
-        setState(() => _estimating = false);
+    if (name.isEmpty || !canRunEstimate) return;
+    final amount = _amountInput.value;
+    final unit = _unit;
+    final text = amount != null && unit != null ? '${context.amount(amount)} ${_unitText(unit)} $name' : name;
+    // What the person types while it runs is theirs: only fields still as
+    // they were get the estimate. A new name or their own kcal means the
+    // estimate no longer fits, so none of it is used.
+    final before = {for (final c in [_kcal, _protein, _carbs, _fat]) c: c.text};
+    void fill(TextEditingController c, String value) {
+      if (c.text == before[c]) c.text = value;
+    }
+
+    await runTextEstimate(text, tag: 'CalorieManual', apply: (e) {
+      if (_name.text.trim() != name || _kcal.text != before[_kcal]) {
+        _estimate = null;
         return;
       }
-      unawaited(AvoHaptics.error());
-      setState(() {
-        _estimating = false;
-        _estimateFailed = true;
-      });
-    }
+      _estimate = e;
+      fill(_kcal, '${e.kcal}');
+      if (e.proteinG != null) fill(_protein, context.amount(_round1(e.proteinG!)));
+      if (e.carbsG != null) fill(_carbs, context.amount(_round1(e.carbsG!)));
+      if (e.fatG != null) fill(_fat, context.amount(_round1(e.fatG!)));
+    });
   }
 
   static double _round1(double v) => (v * 10).round() / 10;
@@ -263,8 +251,10 @@ class _CaloriesManualScreenState extends ConsumerState<CaloriesManualScreen> {
           ),
         ]),
         if (estimateLimit && aiOn && !offline)
-          _EstimateLimitLine(text: context.tr('cal_estimate_limit')),
-        if (canEstimate && _nameValid) ...[
+          CalorieEstimateNote(text: context.tr('cal_estimate_limit'))
+        else if (estimateBlocked && aiOn && !offline)
+          CalorieEstimateNote(text: calorieEstimateNoteText(context, estimateProblem!)),
+        if (canEstimate && !estimateBlocked && _nameValid) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(AvoSpacing.screen, AvoSpacing.s, AvoSpacing.screen, 0),
             child: Align(
@@ -272,9 +262,9 @@ class _CaloriesManualScreenState extends ConsumerState<CaloriesManualScreen> {
               child: AppButton.plain(
                 label: context.tr('cal_estimate_kcal'),
                 icon: const AvoIcon(AvoIcons.sparkle),
-                working: _estimating,
+                working: estimating,
                 workingLabel: context.tr('cal_estimating'),
-                onPressed: _estimating ? null : _runEstimate,
+                onPressed: canRunEstimate ? _runEstimate : null,
               ),
             ),
           ),
@@ -286,13 +276,8 @@ class _CaloriesManualScreenState extends ConsumerState<CaloriesManualScreen> {
                 style: context.text(AvoTextStyle.footnote, color: colors.secondaryLabel),
               ),
             ),
-          if (_estimateFailed)
-            StatusRow(
-              kind: StatusKind.sectionError,
-              text: context.tr('cal_estimate_error'),
-              actionLabel: context.tr('retry'),
-              onAction: _runEstimate,
-            ),
+          if (estimateProblem case final problem?)
+            CalorieEstimateStatus(problem: problem, onRetry: retryEstimate(_runEstimate)),
         ],
         InsetSection(
           header: context.tr('cal_sec_nutrients'),
@@ -357,17 +342,4 @@ class _CaloriesManualScreenState extends ConsumerState<CaloriesManualScreen> {
       ],
     );
   }
-}
-
-/// "Für heute sind die Schätzungen aufgebraucht …" in place of the button.
-class _EstimateLimitLine extends StatelessWidget {
-  const _EstimateLimitLine({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(AvoSpacing.screen + AvoSpacing.l, AvoSpacing.s, AvoSpacing.screen, 0),
-        child: Text(text, style: context.text(AvoTextStyle.footnote, color: context.colors.secondaryLabel)),
-      );
 }

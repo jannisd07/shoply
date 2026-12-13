@@ -12,9 +12,13 @@ export 'package:shoply/data/models/meal_photo_estimate.dart';
 /// A meal photo Avo could not estimate, as one of [codes]. The UI maps the
 /// code to its own text and offers manual entry; it never shows a raw error.
 class MealPhotoException implements Exception {
-  const MealPhotoException(this.code);
+  const MealPhotoException(this.code, {this.retryAfterS});
 
   final String code;
+
+  /// Seconds the server asked to wait (`rate_limited`, `quota_exceeded`),
+  /// if it said.
+  final int? retryAfterS;
 
   /// `no_food_detected` (no food or drink on the photo), `unreadable_image`
   /// (no readable photo), `refused` (Claude will not estimate this photo),
@@ -35,7 +39,8 @@ class MealPhotoException implements Exception {
   };
 
   @override
-  String toString() => 'MealPhotoException($code)';
+  String toString() =>
+      retryAfterS == null ? 'MealPhotoException($code)' : 'MealPhotoException($code, retry after ${retryAfterS}s)';
 }
 
 /// A photo ready for Claude: JPEG, PNG or WebP, at most [MealPhotoAnalysisService.maxImageBase64Chars]
@@ -101,7 +106,10 @@ class MealPhotoAnalysisService {
         timeout: timeout,
       );
     } on ClaudeException catch (e) {
-      throw MealPhotoException(_codeFor(e.code));
+      throw MealPhotoException(_codeFor(e.code), retryAfterS: e.retryAfterS);
+    } catch (e) {
+      debugPrint('❌ [MEAL_PHOTO] Request failed: ${e.runtimeType}');
+      throw const MealPhotoException('provider_error');
     }
 
     if (result['no_food'] == true) throw const MealPhotoException('no_food_detected');
@@ -113,6 +121,9 @@ class MealPhotoAnalysisService {
     } on FormatException catch (e) {
       debugPrint('❌ [MEAL_PHOTO] Broken estimate: ${e.message}');
       throw const MealPhotoException('provider_error');
+    } catch (e) {
+      debugPrint('❌ [MEAL_PHOTO] Broken estimate: ${e.runtimeType}');
+      throw const MealPhotoException('provider_error');
     }
   }
 
@@ -121,7 +132,15 @@ class MealPhotoAnalysisService {
     final mediaType = MealPhotoStorageService.mediaTypeOf(bytes);
     if (mediaType != null && _fits(bytes)) return (bytes: bytes, mediaType: mediaType);
 
-    final jpeg = await compute(_reencodeAsJpeg, bytes);
+    Uint8List? jpeg;
+    try {
+      jpeg = await compute(_reencodeAsJpeg, bytes);
+    } catch (e) {
+      // Re-encoding ran out of memory or the isolate failed: as unreadable
+      // as a photo that is no image, never an unexpected error.
+      debugPrint('⚠️ [MEAL_PHOTO] Re-encoding failed: ${e.runtimeType}');
+      jpeg = null;
+    }
     if (jpeg == null || !_fits(jpeg)) {
       debugPrint('⚠️ [MEAL_PHOTO] Photo is no readable image');
       throw const MealPhotoException('unreadable_image');
