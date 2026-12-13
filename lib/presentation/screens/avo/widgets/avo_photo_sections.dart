@@ -282,34 +282,28 @@ class _ImportRow extends StatelessWidget {
   BuildContext context,
   AvoPhotoErrorCard card,
 ) {
-  String title(String key) => context.tr(key);
+  String tr(String key) => context.tr(key);
   return switch (card.code) {
-    'no_food_detected' => (title: title('avo_photo_no_food'), subtitle: null),
-    'no_items_found' => (title: title('avo_photo_no_items'), subtitle: null),
-    'unreadable_image' => (
-      title: title('avo_photo_unreadable'),
-      subtitle: null,
-    ),
+    'no_food_detected' => (title: tr('avo_photo_no_food'), subtitle: null),
+    'no_items_found' => (title: tr('avo_photo_no_items'), subtitle: null),
+    'unreadable_image' => (title: tr('avo_photo_unreadable'), subtitle: null),
     // A meal photo says the photo is the problem; a note never gets here
     // (the import reads a refusal as unreadable).
     'refused' => (
-      title: title(card.meal ? 'avo_photo_refused_meal' : 'avo_err_refused'),
+      title: tr(card.meal ? 'avo_photo_refused_meal' : 'avo_err_refused'),
       subtitle: null,
     ),
     'quota_exceeded' => (
-      title: title(card.meal ? 'avo_photo_limit_meal' : 'avo_photo_limit_list'),
+      title: tr(card.meal ? 'avo_photo_limit_meal' : 'avo_photo_limit_list'),
       subtitle: null,
     ),
-    'ai_disabled' => (title: title('avo_unavailable'), subtitle: null),
+    'ai_disabled' => (title: tr('avo_unavailable'), subtitle: null),
     'not_signed_in' ||
-    'unauthorized' => (title: title('avo_err_session'), subtitle: null),
-    'rate_limited' => (title: title('avo_err_busy'), subtitle: null),
-    'timeout' => (title: title('avo_err_timeout'), subtitle: null),
-    'network_error' => (title: title('avo_err_unreachable'), subtitle: null),
-    _ => (
-      title: title('avo_err_title'),
-      subtitle: title('avo_err_unreachable'),
-    ),
+    'unauthorized' => (title: tr('avo_err_session'), subtitle: null),
+    'rate_limited' => (title: tr('avo_err_busy'), subtitle: null),
+    'timeout' => (title: tr('avo_err_timeout'), subtitle: null),
+    'network_error' => (title: tr('avo_err_unreachable'), subtitle: null),
+    _ => (title: tr('avo_err_title'), subtitle: tr('avo_err_unreachable')),
   };
 }
 
