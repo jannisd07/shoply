@@ -123,15 +123,20 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       einen Push mit eigenem Text schicken). Echte Doppel gibt es, wenn auf einem Gerät nacheinander zwei Konten
       angemeldet waren und das erste sein Token behalten hat; dieses Gerät bekäme dann gar keine Pushes mehr. Darum
       gleich nach (a) im SQL-Editor nachsehen und die Doppel leeren (die Geräte speichern ihr Token beim nächsten
-      App-Start von selbst neu):
+      App-Start von selbst neu). Die beiden Blöcke **einzeln** ausführen (sonst zeigt der Editor nur das Ergebnis des
+      zweiten), erst zählen:
       ```sql
       select count(*) as doppelte_tokens from (
-        select fcm_token from public.users where fcm_token is not null group by fcm_token having count(*) > 1
+        select fcm_token from public.users where fcm_token is not null and fcm_token <> ''
+        group by fcm_token having count(*) > 1
       ) d;
-      -- nur wenn die Zahl über 0 ist:
+      ```
+      Nur wenn die Zahl über 0 ist, dann leeren:
+      ```sql
       update public.users set fcm_token = null
       where fcm_token in (
-        select fcm_token from public.users where fcm_token is not null group by fcm_token having count(*) > 1
+        select fcm_token from public.users where fcm_token is not null and fcm_token <> ''
+        group by fcm_token having count(*) > 1
       );
       ```
       Im Log steht danach `shared_token=0`; steht dort später öfter eine Zahl über 0, sag Claude Bescheid.
@@ -159,7 +164,12 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       Termin direkt nach den 14 Tagen ohne `mode=token`** in den Kalender eintragen (also 14 Tage nach dem Tag, an dem
       das letzte Gerät den G8-Build hat), nicht „irgendwann“. Was auch nach (d) bleibt: ein vorher abgegriffenes Token
       eines inzwischen abgemeldeten Geräts lässt sich weiter eintragen (OPEN-ISSUES §2, „FCM-Token beim Abmelden
-      löschen“).
+      löschen“). **Gegenstück der Sperre (bewusst hingenommen):** Wer bis (d) ein fremdes Token liest und in die eigene
+      Zeile schreibt, kann damit das fremde Gerät **stummschalten** (es steht dann doppelt da und bekommt keine Pushes
+      mehr), ohne dass die Person es merkt; mit vorher abgegriffenen Tokens geht das auch nach (d), solange das Token
+      gilt. Das Aufräum-SQL oben hilft nur, bis es wieder eingetragen wird. Steht `shared_token=` im Log öfter über 0,
+      ist das ein Zeichen dafür → Claude Bescheid geben. Echte Abhilfe wäre ein Besitznachweis (das Gerät bestätigt eine
+      Push-Nonce); das ist ein eigenes Paket (OPEN-ISSUES).
 - [ ] **(d) Stufe 2 anwenden**, erst nach (a)–(c): Inhalt von
       `supabase/migrations/20261213000100_g8_close_open_reads.sql` im SQL-Editor ausführen (bricht mit klarer
       Meldung ab und ändert nichts, wenn Stufe 1 fehlt oder danach noch eine offene Regel übrig wäre). **Nicht mit
