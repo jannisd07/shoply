@@ -21,7 +21,7 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 - **Avo antwortet nicht: Secret `ANTHROPIC_API_KEY` fehlt in Supabase (BS6, 09.11.2026; Stand G7 13.12.2026).**
   Jede KI-Anfrage endet mit `502 provider_error` (Log nennt das fehlende Secret, kein Kontingent verbraucht). Die
   App zeigt dafür klare Meldungen mit „Erneut versuchen“, Kategorien kommen lokal. Der Server-Code im Repo ist fertig
-  (BA8 + G7, 212 Deno-Tests grün), aber nicht deployt. **Fertige Befehlsliste: `docs/finish/OWNER.md` ganz oben**
+  (BA8 + G7, 214 Deno-Tests grün), aber nicht deployt. **Fertige Befehlsliste: `docs/finish/OWNER.md` ganz oben**
   (Schlüssel, Monatsgrenze, Secret, Sicherung, `supabase functions deploy ai` und `extract-shopping-list`, Rauchtest,
   Logs), nur nach Ja des Owners.
 - **Nach dem Deploy einmal in die `ai`-Logs schauen (G7):** Nach einer Sicherheits-Ablehnung fällt Sonnet 5.5 auf

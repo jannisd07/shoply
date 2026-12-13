@@ -4,43 +4,71 @@ Sitzungen ergänzen diese Liste; erledigte Punkte löschen. Details zu Server-Pu
 Stand 27.11.2026 (F7 Release-Vorbereitung). Reihenfolge = Reihenfolge der Arbeit. Befehle im Ordner `~/shoply-main`.
 Supabase-Projekt: `rtwzzerhgieyxsijemsd`. Apple-Team: `CTBGYBDPP4`. Bundle-ID: `com.dominik.shoply`.
 
-## KI einschalten (G7, 13.12.2026): Schlüssel setzen, deployen, Rauchtest
+## KI einschalten (G7, 13.12.2026): Schlüssel setzen, sichern, deployen, Rauchtest
 
 Heute läuft keine KI: in Supabase fehlt `ANTHROPIC_API_KEY`, jede Anfrage endet mit `502 provider_error` (die App
 zeigt dann klare Meldungen mit „Erneut versuchen“, Kategorien kommen lokal). Der Server-Code im Repo ist fertig und
-getestet (212 Deno-Tests), aber nicht deployt. Reihenfolge, alles im Ordner `~/shoply-main` nach `git pull`:
+getestet (214 Deno-Tests), aber nicht deployt. Dieser Block ersetzt die alten Avo-Schritte aus §2. Reihenfolge, alles
+im Ordner `~/shoply-main` nach `git pull`:
 
 - [ ] **Schlüssel anlegen:** Claude Console → API Keys → neuer Schlüssel; dort auch **Settings → Limits** eine
       harte Monatsgrenze setzen (z. B. 20 €).
-- [ ] **Secret setzen** (den Schlüssel nur im eigenen Terminal eintippen, nie in einen Chat oder ins Repo):
+- [ ] **Secret setzen.** `read -rs` fragt den Schlüssel unsichtbar ab, so landet er weder in der Shell-History noch
+      auf dem Bildschirm (einfügen, Enter):
       ```bash
-      supabase secrets set ANTHROPIC_API_KEY=<schlüssel> --project-ref rtwzzerhgieyxsijemsd
+      read -rs K && supabase secrets set ANTHROPIC_API_KEY="$K" --project-ref rtwzzerhgieyxsijemsd && unset K
       supabase secrets list --project-ref rtwzzerhgieyxsijemsd   # Name muss erscheinen
       ```
-- [ ] **Sicherung der laufenden Version** (falls etwas schiefgeht):
+- [ ] **Laufende Version sichern.** In einem leeren Ordner **außerhalb** des Repos, sonst überschreibt der Download
+      die neuen Dateien in `supabase/functions/`:
       ```bash
-      mkdir -p ~/shoply-backup-ai && cd ~/shoply-backup-ai
-      supabase functions download ai --project-ref rtwzzerhgieyxsijemsd
-      supabase functions download extract-shopping-list --project-ref rtwzzerhgieyxsijemsd
-      cd ~/shoply-main
+      mkdir -p ~/g7-sicherung/supabase
+      supabase functions download ai --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-sicherung --use-api
+      supabase functions download extract-shopping-list --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-sicherung --use-api
       ```
+      (Kennt deine CLI `--use-api` nicht, ohne den Schalter; dann braucht sie Docker.)
+- [ ] **Sicherung prüfen.** Nur wenn beide Befehle ohne Fehler durchlaufen, ist die Sicherung brauchbar:
+      ```bash
+      ls ~/g7-sicherung/supabase/functions/ai/index.ts ~/g7-sicherung/supabase/functions/ai/deno.json \
+         ~/g7-sicherung/supabase/functions/_shared ~/g7-sicherung/supabase/functions/extract-shopping-list/index.ts
+      (cd ~/g7-sicherung/supabase/functions/ai && npx --yes deno check --config deno.json index.ts ../extract-shopping-list/index.ts)
+      ```
+      **Fehlt etwas oder ist `deno check` rot: nicht deployen**, erst den Commit der laufenden Version notieren. In
+      `supabase functions list --project-ref rtwzzerhgieyxsijemsd` die Spalte `UPDATED_AT` von `ai` ablesen, dann
+      `git log -1 --format='%h %ci %s' --until='<UPDATED_AT>' -- supabase/functions/ai supabase/functions/_shared`.
+      Den Hash hier notieren: `________`. Das ist die beste Annahme: wurde damals ungespeicherter Code deployt, weicht
+      die laufende Version davon ab.
 - [ ] **Tests, dann deployen:**
       ```bash
       (cd supabase/functions/ai && npx --yes deno test --config deno.json --allow-env --allow-net=127.0.0.1 . ../_shared ../extract-shopping-list)
       supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd
       supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd
       ```
-- [ ] **Rauchtest im Simulator** (Liste „Avo-Test“): Avo fragen „Was steht auf meiner Liste?“ (Antwort läuft ein,
-      Listenkarte kommt); Artikel „Milch“ hinzufügen (Kategorie Milchprodukte, nach ein paar Sekunden ggf.
-      verfeinert); Avo fragen „Kann ich den Wochenplan einschalten?“ (Avo sagt „kommt bald“); ein Foto eines Zettels
-      über das Listen-Menü lesen lassen. Läuft die App seit dem 502 schon, bis zu 5 Minuten warten oder neu starten
-      (die Kategorie-KI pausiert nach Fehlern).
+- [ ] **Rauchtest im Simulator.** Vorher im Testkonto: Profil → Module → **Avo an** (sonst gibt es keinen Avo-Tab)
+      und eine Liste **„Avo-Test“** anlegen, damit keine echte Liste angefasst wird. Dann: Avo fragen „Was steht auf
+      meiner Liste Avo-Test?“ (Antwort läuft ein, Listenkarte kommt); „Setz Milch auf Avo-Test“ (Karte „1
+      hinzugefügt“, Kategorie Milchprodukte, nach ein paar Sekunden ggf. verfeinert); „Kann ich den Wochenplan
+      einschalten?“ (Avo sagt „kommt bald“); über das Menü der Liste „Avo-Test“ ein Foto eines Zettels lesen lassen.
+      Läuft die App seit dem 502 schon, bis zu 5 Minuten warten oder neu starten (die Kategorie-KI pausiert nach
+      Fehlern).
 - [ ] **Logs prüfen:** Dashboard → Edge Functions → `ai` → Logs. Erwartet: `✅ [AI] categorize 200`,
       `🔵 [AI] avo_chat stream started`, `✅ [AI] avo_chat end_turn`. `… 502 provider_error … ANTHROPIC_API_KEY secret
       is not set` heißt: Secret fehlt noch. Andere 502/400 bei `avo_chat`: bitte die Zeile an Claude geben (Restrisiko
-      laut Spec `docs/superpowers/specs/2026-12-13-ki-fertig.md`: Ersatzmodell nach einer Ablehnung). Bei Fehlern die
-      Sicherung zurück deployen: `supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd` aus
-      `~/shoply-backup-ai` heraus.
+      laut Spec `docs/superpowers/specs/2026-12-13-ki-fertig.md`: Ersatzmodell nach einer Ablehnung).
+- [ ] **Rückweg**, falls nach dem Deploy Avo oder „Zettel lesen“ schlechter laufen als vorher. Mit geprüfter
+      Sicherung:
+      ```bash
+      supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-sicherung
+      supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-sicherung
+      ```
+      Ohne brauchbare Sicherung vom notierten Commit aus (`<hash>` von oben):
+      ```bash
+      git worktree add ~/g7-rueckweg <hash>
+      supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-rueckweg
+      supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-rueckweg
+      git worktree remove ~/g7-rueckweg
+      ```
+      Das Secret bleibt dabei gesetzt; die alte Version nutzt es nur, wenn sie es kennt.
 - [ ] Den alten Gemini-Key in Google AI Studio widerrufen (steckt in alten Builds).
 
 ## 0. Jetzt
@@ -127,21 +155,8 @@ laufen bis Schritt (d). Reihenfolge einhalten:
 
 ## 2. Supabase vor TestFlight
 
-- [ ] Secret für Avo prüfen (fehlte am 09.11.2026; ohne es antwortet Avo nicht, Kategorien kommen nur lokal):
-      ```bash
-      supabase secrets list --project-ref rtwzzerhgieyxsijemsd
-      ```
-      Fehlt `ANTHROPIC_API_KEY`, setzen (Schlüssel aus der Claude Console):
-      ```bash
-      supabase secrets set ANTHROPIC_API_KEY=<schlüssel> --project-ref rtwzzerhgieyxsijemsd
-      ```
-- [ ] Edge Functions nach `git pull` neu deployen (Stand im Repo ist neuer als der deployte):
-      ```bash
-      supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd
-      ```
-      ```bash
-      supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd
-      ```
+- [ ] KI: Secret setzen, `ai` und `extract-shopping-list` sichern, prüfen und deployen, Rauchtest, Rückweg:
+      alles im Block „KI einschalten (G7)“ ganz oben (ersetzt die früheren Schritte hier).
       `send-push-notification` nicht hier, sondern nach §1 (vorher sichern, mit `--no-verify-jwt`, Stufe 1 gleich danach).
 - [ ] Dashboard → Authentication → Providers prüfen: **Apple** hat `com.dominik.shoply` unter „Client IDs“;
       **Google** hat die iOS-Client-ID `595687303381-0lkcria4dis8m5u36iflej3alosaep1a.apps.googleusercontent.com`
