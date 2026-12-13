@@ -72,7 +72,7 @@ Paket G11 der Nachtschicht (Familie B, `docs/finish/NACHT-2026-12-13.md`). Stand
 ## Release-Check
 
 - Version `1.3.0+33` (`e37c114`).
-- `flutter build ios --release --no-codesign`: läuft (10:47 gestartet, Last um 500)
+- `flutter build ios --release --no-codesign`: grün (10:52, Code-Stand `4fc06ca`, 49 MB, Xcode 235 s)
 - Sicherheits-Review der A-Änderungen dieser Nacht (Agent, nur lesen, fertig vor 04:20): release-tauglich, 0 kritisch, 0 wichtig;
   4 kleine Funde (Overlay ohne Route über der Kapsel, Hinweis-Kapsel-Überlappung, Doppeltipp auf Chip, kein
   `maxLength` im Hinzufügen-Feld), als Funde für A eingetragen und von Dirigent A eingeplant (G1, G4).
