@@ -24,6 +24,32 @@ SignInMethod signInMethodFromMetadata(Map<String, dynamic>? appMetadata) {
   };
 }
 
+/// The sign-in method an account really has: [signInMethodFromMetadata],
+/// unless [identityProviders] (the `provider` of each linked identity; null
+/// when unknown) no longer contain it. `app_metadata.provider` keeps the way
+/// the account was created even after that identity is gone, and confirming
+/// with it can never work: the server checks Apple against the linked Apple
+/// identity, and Google would sign in another account. Such an account
+/// confirms with a linked Apple or Google identity, else with an email
+/// code (F9 finding).
+SignInMethod signInMethodOf({
+  Map<String, dynamic>? appMetadata,
+  Iterable<String>? identityProviders,
+  String? email,
+}) {
+  final created = signInMethodFromMetadata(appMetadata);
+  if (identityProviders == null || created == SignInMethod.email) {
+    return created;
+  }
+  final linked = identityProviders.toSet();
+  if (linked.contains(created.name)) return created;
+  for (final method in const [SignInMethod.apple, SignInMethod.google]) {
+    if (linked.contains(method.name)) return method;
+  }
+  if (email != null && email.trim().isNotEmpty) return SignInMethod.email;
+  return created;
+}
+
 /// The signed-in account as the account pages need it, available in the
 /// first frame (from the restored session, no request).
 @immutable
@@ -59,7 +85,11 @@ final accountIdentityProvider = Provider<AccountIdentity?>((ref) {
   return AccountIdentity(
     userId: user.id,
     email: user.email ?? '',
-    method: signInMethodFromMetadata(user.appMetadata),
+    method: signInMethodOf(
+      appMetadata: user.appMetadata,
+      identityProviders: user.identities?.map((i) => i.provider),
+      email: user.email,
+    ),
   );
 });
 

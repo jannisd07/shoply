@@ -92,6 +92,55 @@ void main() {
       expect(signInMethodFromMetadata(null), SignInMethod.email);
     });
 
+    test('F9: a method whose identity is gone is not used to confirm', () {
+      const apple = {'provider': 'apple'};
+      // Linked as created, or unknown: as before.
+      expect(
+        signInMethodOf(appMetadata: apple, identityProviders: ['apple']),
+        SignInMethod.apple,
+      );
+      expect(signInMethodOf(appMetadata: apple), SignInMethod.apple);
+      // Apple identity gone: another linked identity, else an email code.
+      expect(
+        signInMethodOf(
+          appMetadata: apple,
+          identityProviders: ['google', 'email'],
+          email: 'a@b.de',
+        ),
+        SignInMethod.google,
+      );
+      expect(
+        signInMethodOf(
+          appMetadata: apple,
+          identityProviders: ['email'],
+          email: 'a@b.de',
+        ),
+        SignInMethod.email,
+      );
+      expect(
+        signInMethodOf(
+          appMetadata: {'provider': 'google'},
+          identityProviders: const [],
+          email: 'a@b.de',
+        ),
+        SignInMethod.email,
+      );
+      // Nothing better known: stays.
+      expect(
+        signInMethodOf(appMetadata: apple, identityProviders: const []),
+        SignInMethod.apple,
+      );
+      // Email accounts stay email, even with Apple linked later.
+      expect(
+        signInMethodOf(
+          appMetadata: {'provider': 'email'},
+          identityProviders: ['email', 'apple'],
+          email: 'a@b.de',
+        ),
+        SignInMethod.email,
+      );
+    });
+
     test('emails break after @ and dots only', () {
       expect(breakableEmail('a.b@c.de'), 'a.​b@​c.​de');
     });
