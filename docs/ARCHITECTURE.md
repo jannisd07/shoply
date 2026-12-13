@@ -66,7 +66,8 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
 - Rezept-Listen geben das angetippte `Recipe` als GoRouter-`extra` mit. Die Detailseite zeigt es sofort und lädt
   im Hintergrund nach.
 - Deep Links (`shoply://`, Universal Links) kommen nur über `uriLinkStream` (app_links 6 liefert auch den
-  Start-Link dort). Dieselbe URI innerhalb von 2 s wird ignoriert. Notification-Taps (lokal und FCM) laufen alle
+  Start-Link dort). Dieselbe URI innerhalb von 2 s wird ignoriert. Jeder `shoply://`-Link wird nur an einer Stelle
+  übersetzt (`mapCustomSchemeLink` in `routes/deep_links.dart`); der Router und `DeepLinkService` nutzen beide sie. Notification-Taps (lokal und FCM) laufen alle
   über `NavigationService.handleNotificationData`; `shopping_complete`, `expense_split` und `split_reminder` mit
   `history_id` öffnen den Einkauf (`/history/<id>`, `push`: Zurück führt dorthin, wo man herkam).
 - Web-Domain der App ist `joinavo.app` (AGB, Hilfe, Rezept-, Listen- und Teilen-Links, AASA). `shoplyai.app` ist seit
@@ -77,7 +78,8 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   (Flutters Deep Linking direkt an GoRouter und `DeepLinkService`); beide Wege landen auf `/join/<CODE>`
   (`joinPathFor` in `routes/deep_links.dart`, Code groß geschrieben). `/invite/<id>?code=` und `/list/<id>?code=`
   leiten auf `/join/<CODE>`. Beitreten per Code im Mehr-Menü der Listen-Übersicht (`JoinListScreen`), Beitreten
-  per Link über `JoinLinkScreen`; beide schreiben über `ListRepository.joinListWithCode`, Mitglied entfernen über
+  per Link über `JoinLinkScreen` (fragt `joinListWithCodeResult`: wer schon Mitglied war, öffnet die Liste ohne
+  „beigetreten“); beide schreiben über `ListRepository.joinListWithCode`, Mitglied entfernen über
   `ListRepository.removeMember` (nur die Besitzerin).
 - Server-Rechte (G8, `docs/superpowers/specs/2026-12-13-server-rechte.md`): Beitreten läuft über die RPC
   `join_list_with_code` (setzt `role` und `joined_at` selbst, höchstens 20 Fehlversuche je Stunde), Namen und Bilder

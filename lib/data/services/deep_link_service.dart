@@ -202,9 +202,10 @@ class DeepLinkService {
       return _parseWebPath(uri);
     }
 
-    // Handle custom scheme (shoply://)
+    // `shoply://` links: the router's own mapping, so the app_links delivery
+    // and the router's delivery of one link always land on the same screen.
     if (uri.scheme == customScheme) {
-      return _parseCustomSchemePath(uri);
+      return mapCustomSchemeLink(uri);
     }
 
     return null;
@@ -252,66 +253,6 @@ class DeepLinkService {
         return '/home';
 
       default:
-        return '/home';
-    }
-  }
-
-  /// Parse path from custom scheme URL (shoply://)
-  static String? _parseCustomSchemePath(Uri uri) {
-    final host = uri.host;
-    final segments = uri.pathSegments;
-
-    switch (host) {
-      case 'recipe':
-        if (segments.isNotEmpty) {
-          return '/recipe/${segments[0]}';
-        }
-        return '/recipes';
-        
-      case 'list':
-        if (segments.isNotEmpty) {
-          return '/list/${segments[0]}';
-        }
-        return '/home';
-
-      // `shoply://join/<CODE>` and `shoply://invite/<id>?code=`: the same
-      // targets as the router's redirect (`mapCustomSchemeLink`), so the two
-      // deliveries of one link never disagree.
-      case 'join':
-      case 'invite':
-        return mapCustomSchemeLink(uri);
-
-      case 'lists':
-        // No standalone "all lists" screen — Home is the lists overview.
-        return '/home';
-
-      case 'recipes':
-        if (segments.isNotEmpty) {
-          switch (segments[0]) {
-            case 'saved':
-              return '/recipes/saved';
-            case 'search':
-              final q = uri.queryParameters['q'] ?? '';
-              return Uri(path: '/recipes', queryParameters: {'q': q}).toString();
-          }
-        }
-        return '/recipes';
-
-      case 'author':
-        if (segments.isNotEmpty) {
-          return '/author/${segments[0]}';
-        }
-        return '/recipes';
-
-      case 'addItem':
-        // Google Assistant action
-        return '/home';
-
-      default:
-        // Handle path-based format (shoply:///recipe/123)
-        if (uri.path.isNotEmpty) {
-          return uri.path;
-        }
         return '/home';
     }
   }
