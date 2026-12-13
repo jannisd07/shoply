@@ -1,7 +1,7 @@
 -- Stand-in of the production schema for supabase/tests/server_rights_test.ts
 -- (PGlite only, never run against Supabase).
 --
--- Rebuilds the four tables G8 touches (users, shopping_lists, list_members,
+-- Rebuilds the four tables G8 guards (users, shopping_lists, list_members,
 -- shopping_items) as read from production on 13.12.2026, with their RLS
 -- policies word for word (docs/finish/pg_policies-2026-11.md), the
 -- security definer helper is_list_member and Supabase's default grants. The
@@ -111,6 +111,15 @@ create table public.shopping_items (
   list_id uuid references public.shopping_lists (id) on delete cascade,
   name text not null,
   added_by uuid references public.users (id)
+);
+
+-- Only as the FK target of recipe_rating_pushes (stage 1). author_id has no
+-- FK in production.
+create table public.recipes (
+  id uuid primary key default gen_random_uuid(),
+  name text,
+  author_id uuid,
+  language varchar
 );
 
 -- Created before the default privileges could reach them in a real project;

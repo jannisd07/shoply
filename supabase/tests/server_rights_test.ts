@@ -1,6 +1,7 @@
 // Tests for G8 (server rights for lists and profiles):
-//   supabase/migrations/20261213000000_g8_server_rights.sql (stage 1) and
-//   supabase/migrations/20261213000100_g8_close_open_reads.sql (stage 2).
+//   supabase/migrations/20261213000000_g8_server_rights.sql (stage 1),
+//   supabase/migrations/20261213000100_g8_close_open_reads.sql (stage 2) and
+//   supabase/rollback/20261213000100_g8_close_open_reads_down.sql (stage 2 undone).
 //
 // Runs the real migrations in PGlite (Postgres compiled to WASM, in memory) on
 // top of a stand-in of the production tables and their RLS policies
@@ -20,6 +21,7 @@ const read = (path: string) => Deno.readTextFile(new URL(path, import.meta.url))
 const fixtureSql = await read("./fixtures/server_rights_schema.sql");
 const stage1Sql = await read("../migrations/20261213000000_g8_server_rights.sql");
 const stage2Sql = await read("../migrations/20261213000100_g8_close_open_reads.sql");
+const rollbackSql = await read("../rollback/20261213000100_g8_close_open_reads_down.sql");
 const f9FixtureSql = await read("./fixtures/delete_account_schema.sql");
 const f9MigrationSql = await read("../migrations/20261128000000_f9_delete_account.sql");
 
@@ -40,6 +42,10 @@ const L_FRITZ = "10000000-0000-4000-8000-000000000004"; // F's own
 
 const CODE = "AB3X9K";
 const CODE_OFF = "ZZ9ZZ9";
+
+// Recipes (only for recipe_rating_pushes).
+const R_O = "60000000-0000-4000-8000-0000000000a1"; // O's
+const R_M = "60000000-0000-4000-8000-0000000000a2"; // M's
 
 const seedSql = `
 insert into auth.users (id, email) values
@@ -76,6 +82,10 @@ insert into public.shopping_items (list_id, name, added_by) values
   ('${L_SHARED}', 'milk', '${O}'),
   ('${L_SHARED}', 'bread', '${M}'),
   ('${L_PRIVATE}', 'secret', '${O}');
+
+insert into public.recipes (id, name, author_id, language) values
+  ('${R_O}', 'Olga soup', '${O}', 'de'),
+  ('${R_M}', 'Mia cake', '${M}', 'de');
 `;
 
 type Row = Record<string, unknown>;
@@ -341,6 +351,36 @@ Deno.test({
 
       await t.step("the owner cannot add someone else as owner of their list", async () => {
         await asUser(db, O, () => assertPgError(() => insertMember(L_PRIVATE, G, "owner"), "42501", "role_not_allowed"));
+      });
+
+      await t.step("nobody adds other people, not even the owner into their own shared list", async () => {
+        await asUser(db, O, () => assertPgError(() => insertMember(L_SHARED, G, "member"), "42501", "role_not_allowed"));
+        await asUser(db, O, () => assertPgError(() => insertMember(L_SHARED, G, null), "42501", "role_not_allowed"));
+        await asUser(db, M, () => assertPgError(() => insertMember(L_SHARED, G, "member"), "42501", "role_not_allowed"));
+        await asUser(db, O, () =>
+          assertPgError(
+            () => db.query("insert into public.list_members (list_id, role) values ($1, 'member')", [L_SHARED]),
+            "42501",
+            "role_not_allowed",
+          ));
+        assertEquals((await membersOf(db, L_SHARED)).map((r) => r.user_id), [O, M, N]);
+      });
+
+      await t.step("one's own member row only in a shared list", async () => {
+        // Not shared, no code; and with a code but is_shared = false.
+        await asUser(db, F, () => assertPgError(() => insertMember(L_PRIVATE, F, "member"), "42501", "list_not_shared"));
+        await asUser(db, F, () => assertPgError(() => insertMember(L_CODE_OFF, F, null), "42501", "list_not_shared"));
+        // Also when the person sees the list: its owner, as 'member' in a list that is not shared.
+        await asUser(db, O, async () => {
+          const [list] = await rows(
+            db,
+            "insert into public.shopping_lists (name, owner_id) values ('Olga new', $1) returning id",
+            [O],
+          );
+          await assertPgError(() => insertMember(String(list.id), O, "member"), "42501", "list_not_shared");
+        });
+        assertEquals(await membersOf(db, L_PRIVATE), [{ user_id: O, role: "owner" }]);
+        assertEquals(await membersOf(db, L_CODE_OFF), [{ user_id: O, role: "owner" }]);
       });
 
       await t.step("a sent joined_at is replaced by now(); a missing role becomes member", async () => {
@@ -897,31 +937,35 @@ Deno.test({
         });
       });
 
+      const selfJoin = (listId: string, userId: string) =>
+        db.query("insert into public.list_members (list_id, user_id, role) values ($1, $2, 'member')", [
+          listId,
+          userId,
+        ]);
+
       await t.step("nobody adds itself to a list directly any more", async () => {
-        await asUser(db, F, () =>
-          assertPgError(
-            () =>
-              db.query("insert into public.list_members (list_id, user_id, role) values ($1, $2, 'member')", [
-                L_SHARED,
-                F,
-              ]),
-            "42501",
-            "row-level security",
-          ));
+        // The guard stops it first (the stranger no longer sees the list) ...
+        await asUser(db, F, () => assertPgError(() => selfJoin(L_SHARED, F), "42501"));
+        // ... and the rules alone stop it too.
+        await db.exec("alter table public.list_members disable trigger g8_guard_member_insert");
+        try {
+          await asUser(db, F, () => assertPgError(() => selfJoin(L_SHARED, F), "42501", "row-level security"));
+        } finally {
+          await db.exec("alter table public.list_members enable trigger g8_guard_member_insert");
+        }
+        assertEquals((await membersOf(db, L_SHARED)).map((r) => r.user_id), [O, M, N]);
       });
 
       await t.step("the owner cannot add other people directly", async () => {
-        await asUser(db, O, () =>
-          assertPgError(
-            () =>
-              db.query("insert into public.list_members (list_id, user_id, role) values ($1, $2, 'member')", [
-                L_PRIVATE,
-                F,
-              ]),
-            "42501",
-            "row-level security",
-          ));
+        await asUser(db, O, () => assertPgError(() => selfJoin(L_PRIVATE, F), "42501"));
+        await db.exec("alter table public.list_members disable trigger g8_guard_member_insert");
+        try {
+          await asUser(db, O, () => assertPgError(() => selfJoin(L_SHARED, F), "42501", "row-level security"));
+        } finally {
+          await db.exec("alter table public.list_members enable trigger g8_guard_member_insert");
+        }
         assertEquals(await membersOf(db, L_PRIVATE), [{ user_id: O, role: "owner" }]);
+        assertEquals((await membersOf(db, L_SHARED)).map((r) => r.user_id), [O, M, N]);
       });
 
       await t.step("createList still works: the new list and the owner's own row", async () => {
@@ -1030,6 +1074,26 @@ async function policies(db: PGlite): Promise<string[]> {
   )).map(String);
 }
 
+/** The same with kind and both expressions as Postgres prints them, to compare wording. */
+async function policiesInFull(db: PGlite): Promise<Row[]> {
+  return await rows(
+    db,
+    `select tablename, policyname, permissive, cmd, roles::text, qual, with_check
+     from pg_catalog.pg_policies
+     where schemaname = 'public' and tablename in ('users', 'shopping_lists', 'list_members', 'shopping_items')
+     order by tablename, policyname`,
+  );
+}
+
+/** Runs a migration file that must fail; the open transaction is rolled back like the SQL editor does. */
+async function assertMigrationFails(db: PGlite, sql: string, code: string, includes: string): Promise<void> {
+  try {
+    await assertPgError(() => db.exec(sql), code, includes);
+  } finally {
+    await db.exec("rollback");
+  }
+}
+
 const POLICIES_AFTER_STAGE_2 = [
   "list_members | Owners add their own row | INSERT | authenticated",
   "list_members | Owners can remove members | DELETE | public",
@@ -1054,10 +1118,10 @@ Deno.test({
   async fn() {
     const db = await freshDb(0);
     try {
-      const before = await policies(db);
+      const before = await policiesInFull(db);
       assertEquals(before.length, 20);
-      await assertPgError(() => db.exec(stage2Sql), "P0001", "apply 20261213000000_g8_server_rights.sql first");
-      assertEquals(await policies(db), before);
+      await assertMigrationFails(db, stage2Sql, "P0001", "apply 20261213000000_g8_server_rights.sql first");
+      assertEquals(await policiesInFull(db), before);
     } finally {
       await db.close();
     }
@@ -1101,6 +1165,226 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name: "stage 2 stops, and changes nothing, when another permissive rule would still open access",
+  ...sanitizers,
+  async fn(t) {
+    const extraRules: [string, string, string][] = [
+      [
+        "users: everyone reads profiles",
+        `create policy "Profiles for everyone" on public.users for select to authenticated using (true)`,
+        `users "Profiles for everyone" (SELECT)`,
+      ],
+      [
+        "users: an ALL rule that is not only the own row",
+        `create policy "Manage profiles" on public.users for all to authenticated using (auth.uid() = id or display_name is not null)`,
+        `users "Manage profiles" (ALL)`,
+      ],
+      [
+        "list_members: join anything",
+        `create policy "Join anything" on public.list_members for insert to authenticated with check (true)`,
+        `list_members "Join anything" (INSERT)`,
+      ],
+      [
+        "list_members: an ALL rule on one's own rows (would allow self-joins)",
+        `create policy "Own rows" on public.list_members for all to authenticated using (user_id = auth.uid())`,
+        `list_members "Own rows" (ALL)`,
+      ],
+      [
+        "shopping_lists: shared lists readable",
+        `create policy "Shared lists" on public.shopping_lists for select to authenticated using (is_shared)`,
+        `shopping_lists "Shared lists" (SELECT)`,
+      ],
+    ];
+    for (const [label, createSql, named] of extraRules) {
+      await t.step(label, async () => {
+        const db = await freshDb(1);
+        try {
+          await db.exec(createSql);
+          const before = await policiesInFull(db);
+          await assertMigrationFails(db, stage2Sql, "P0001", named);
+          assertEquals(await policiesInFull(db), before);
+          // The open read is still there: nothing of stage 2 went through.
+          assertEquals(
+            await asUser(db, F, () => column(db, "select id from public.shopping_lists where share_code = $1", [CODE])),
+            [L_SHARED],
+          );
+        } finally {
+          await db.close();
+        }
+      });
+    }
+
+    await t.step("restrictive rules and own-row rules do not stop it", async () => {
+      const db = await freshDb(1);
+      try {
+        await db.exec(`
+          create policy "Only signed in" on public.users as restrictive for select to authenticated using (auth.uid() is not null);
+          create policy "Own profile again" on public.users for select to authenticated using ((select auth.uid()) = id);
+          create policy "Own profile, other way round" on public.users for all to authenticated using (id = auth.uid());
+        `);
+        await db.exec(stage2Sql);
+        assertEquals(await asUser(db, F, () => column(db, "select id from public.users")), [F]);
+      } finally {
+        await db.close();
+      }
+    });
+  },
+});
+
+Deno.test({
+  name: "rollback of stage 2: old builds work again, the stage 1 guards stay",
+  ...sanitizers,
+  async fn(t) {
+    const original = await (async () => {
+      const db = await freshDb(0);
+      try {
+        return await policiesInFull(db);
+      } finally {
+        await db.close();
+      }
+    })();
+
+    const db = await freshDb(2);
+    try {
+      await db.exec(rollbackSql);
+      await db.exec(rollbackSql);
+
+      await t.step("the rules are exactly the production ones again", async () => {
+        assertEquals(await policiesInFull(db), original);
+      });
+
+      await t.step("old builds: find a list by its code and join with a direct insert", async () => {
+        await asUser(db, F, async () => {
+          const [list] = await rows(db, "select * from public.shopping_lists where share_code = $1", [CODE]);
+          assertEquals(list.id, L_SHARED);
+          await db.query("insert into public.list_members (list_id, user_id, role) values ($1, $2, 'member')", [
+            L_SHARED,
+            F,
+          ]);
+        });
+        assertEquals((await membersOf(db, L_SHARED)).map((r) => r.user_id), [O, M, N, F]);
+      });
+
+      await t.step("old builds: names and push tokens of others readable again", async () => {
+        assertEquals(
+          await asUser(db, M, () => rows(db, "select display_name, fcm_token from public.users where id = $1", [O])),
+          [{ display_name: "olga@example.test", fcm_token: "fcm-olga" }],
+        );
+      });
+
+      await t.step("the stage 1 guards still hold", async () => {
+        await asUser(db, M, () =>
+          assertPgError(
+            () => db.query("update public.shopping_lists set owner_id = $1 where id = $2", [M, L_SHARED]),
+            "42501",
+            "only_owner_can_transfer",
+          ));
+        await asUser(db, G, () =>
+          assertPgError(
+            () =>
+              db.query("insert into public.list_members (list_id, user_id, role) values ($1, $2, 'owner')", [
+                L_SHARED,
+                G,
+              ]),
+            "42501",
+            "role_not_allowed",
+          ));
+        await asUser(db, O, () =>
+          assertPgError(
+            () =>
+              db.query("insert into public.list_members (list_id, user_id, role) values ($1, $2, 'member')", [
+                L_PRIVATE,
+                G,
+              ]),
+            "42501",
+            "role_not_allowed",
+          ));
+        await asUser(db, G, () =>
+          assertPgError(
+            () =>
+              db.query("insert into public.list_members (list_id, user_id, role) values ($1, $2, 'member')", [
+                L_CODE_OFF,
+                G,
+              ]),
+            "42501",
+            "list_not_shared",
+          ));
+        assertEquals((await asUser(db, G, () => join(db, CODE)))?.joined, true);
+      });
+
+      await t.step("stage 2 applies again on top and closes everything", async () => {
+        await db.exec(stage2Sql);
+        assertEquals(await policies(db), POLICIES_AFTER_STAGE_2);
+        assertEquals(await asUser(db, H, () => column(db, "select id from public.shopping_lists")), []);
+      });
+    } finally {
+      await db.close();
+    }
+  },
+});
+
+// ---------------------------------------------------------------------------- rating pushes
+
+Deno.test({
+  name: "recipe_rating_pushes: only service_role, one row per recipe and rater, gone with the person",
+  ...sanitizers,
+  async fn(t) {
+    const db = await freshDb(1);
+    try {
+      const mark = (recipeId: string, raterId: string) =>
+        db.query("insert into public.recipe_rating_pushes (recipe_id, rater_id) values ($1, $2)", [recipeId, raterId]);
+      const marks = () =>
+        rows(db, "select recipe_id, rater_id from public.recipe_rating_pushes order by recipe_id, rater_id");
+
+      await t.step("app roles have no rights, RLS is on", async () => {
+        assertEquals(
+          await rows(
+            db,
+            `select has_table_privilege('anon', 'public.recipe_rating_pushes', 'SELECT, INSERT, UPDATE, DELETE') as anon,
+                    has_table_privilege('authenticated', 'public.recipe_rating_pushes', 'SELECT, INSERT, UPDATE, DELETE') as authenticated,
+                    has_table_privilege('service_role', 'public.recipe_rating_pushes', 'SELECT') as service_select,
+                    has_table_privilege('service_role', 'public.recipe_rating_pushes', 'INSERT') as service_insert,
+                    (select relrowsecurity from pg_catalog.pg_class where oid = 'public.recipe_rating_pushes'::regclass) as rls`,
+          ),
+          [{ anon: false, authenticated: false, service_select: true, service_insert: true, rls: true }],
+        );
+        await asUser(db, M, () =>
+          assertPgError(() => db.query("select * from public.recipe_rating_pushes"), "42501", "permission denied"));
+        await asUser(db, M, () => assertPgError(() => mark(R_O, M), "42501", "permission denied"));
+        await asAnon(db, () => assertPgError(() => mark(R_O, M), "42501", "permission denied"));
+      });
+
+      await t.step("service_role marks a pair once; the second time is a unique violation", async () => {
+        await asServiceRole(db, () => mark(R_O, M));
+        await asServiceRole(db, () => assertPgError(() => mark(R_O, M), "23505"));
+        await asServiceRole(db, () => mark(R_O, N));
+        await asServiceRole(db, () => mark(R_M, O));
+        assertEquals(await asServiceRole(db, marks), [
+          { recipe_id: R_O, rater_id: M },
+          { recipe_id: R_O, rater_id: N },
+          { recipe_id: R_M, rater_id: O },
+        ]);
+        assertEquals(
+          await one(
+            db,
+            "select bool_and(sent_at > now() - interval '1 minute') from public.recipe_rating_pushes",
+          ),
+          true,
+        );
+      });
+
+      await t.step("deleting the rater or the recipe removes the marks", async () => {
+        await db.query("delete from public.users where id = $1", [N]);
+        await db.query("delete from public.recipes where id = $1", [R_M]);
+        assertEquals(await marks(), [{ recipe_id: R_O, rater_id: M }]);
+      });
+    } finally {
+      await db.close();
+    }
+  },
+});
+
 // ---------------------------------------------------------------------------- with F9
 
 // As in production (see fixtures/server_rights_schema.sql); the F9 stand-in has no copy.
@@ -1118,7 +1402,7 @@ $$;
 `;
 
 Deno.test({
-  name: "with F9: delete_account still hands a shared list to the member who joined first",
+  name: "with F9: delete_account still hands a shared list to the member who joined first and clears push marks",
   ...sanitizers,
   async fn() {
     const db = new PGlite();
@@ -1138,6 +1422,12 @@ Deno.test({
           ('${L_SHARED}', '${O}', 'owner', '2026-01-01'),
           ('${L_SHARED}', '${N}', 'member', '2026-03-01'),
           ('${L_SHARED}', '${M}', 'member', '2026-02-01');
+        insert into public.recipes (id, name, author_id, author_name) values
+          ('${R_O}', 'Olga soup', '${O}', 'Olga'),
+          ('${R_M}', 'Mia cake', '${M}', 'Mia');
+        -- Sent rating pushes: M and N rated O's recipe, O and N rated M's.
+        insert into public.recipe_rating_pushes (recipe_id, rater_id) values
+          ('${R_O}', '${M}'), ('${R_O}', '${N}'), ('${R_M}', '${O}'), ('${R_M}', '${N}');
       `);
       // O also tried a few codes: the attempts go with the account.
       await seedAttempts(db, O, 3);
@@ -1150,6 +1440,12 @@ Deno.test({
       assertEquals(await ownerOf(db, L_SHARED), M);
       assertEquals(await membersOf(db, L_SHARED), [{ user_id: M, role: "owner" }, { user_id: N, role: "member" }]);
       assertEquals(await attempts(db, O), 0);
+      // O's recipe and O as a rater are gone, with their push marks.
+      assertEquals(result.recipes_deleted, 1);
+      assertEquals(
+        await rows(db, "select recipe_id, rater_id from public.recipe_rating_pushes order by recipe_id, rater_id"),
+        [{ recipe_id: R_M, rater_id: N }],
+      );
     } finally {
       await db.close();
     }

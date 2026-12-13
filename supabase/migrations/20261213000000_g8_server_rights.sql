@@ -18,16 +18,23 @@
 --     goes to the person and to people who share a list with them.
 --   Guard triggers on direct writes by the roles authenticated and anon:
 --     shopping_lists.owner_id changes only by the current owner and only to
---     a member of the list; list_members inserts get joined_at = now() and
---     role 'member', or 'owner' for one's own row in one's own list.
+--     a member of the list; list_members inserts are only ever one's own
+--     row, get joined_at = now(), and are either 'owner' in one's own list
+--     or 'member' in a shared list (is_shared).
 --     Server code (service_role, security definer functions such as
 --     delete_account, the SQL editor) is not affected, so the trigger
 --     functions are deliberately NOT security definer.
+--   public.recipe_rating_pushes (recipe_id, rater_id) -> sent_at
+--     "Rating push already sent" marker for the Edge Function
+--     send-push-notification (one push per recipe and rater). Only
+--     service_role reads and writes it.
 --
 -- Apply any time: it takes nothing away that an app build uses (old builds
--- join with a direct insert as 'member', create lists with their own
--- 'owner' row and read users directly; all of that still works). The open
+-- join with a direct insert of their own row as 'member' into a list found
+-- by its share code, which is always shared; create lists with their own
+-- 'owner' row; and read users directly; all of that still works). The open
 -- reads go in stage 2, 20261213000100_g8_close_open_reads.sql.
+-- The whole file runs in one transaction: it applies completely or not at all.
 -- Order for the owner (spec, decision 8): (a) deploy the Edge Function
 -- send-push-notification, (b) this file, (c) the build with G8 on every
 -- device, (d) stage 2.
@@ -38,6 +45,8 @@
 -- Idempotent: safe to run more than once.
 -- Test: supabase/tests/server_rights_test.ts (PGlite against a stand-in of the
 -- production schema, supabase/tests/fixtures/server_rights_schema.sql).
+
+begin;
 
 -- ------------------------------------------------------------------ attempts
 -- Failed join codes, written only by join_list_with_code. RLS on without
@@ -211,6 +220,9 @@ grant execute on function public.get_public_profiles(uuid[]) to authenticated, s
 -- A policy cannot compare old and new values, so this is a trigger. It only
 -- judges direct writes by app roles: inside a security definer function
 -- current_user is the function's owner, and service_role is its own role.
+-- It does not touch list_members.role on a hand-over: the old owner keeps
+-- their 'owner' row and the new one keeps 'member' (no app path hands a list
+-- over today; delete_account sets the heir's role itself).
 create or replace function public.g8_guard_list_owner()
 returns trigger
 language plpgsql
@@ -231,7 +243,7 @@ end;
 $$;
 
 comment on function public.g8_guard_list_owner() is
-  'G8: owner_id changes by app roles only by the current owner and only to a list member.';
+  'G8: owner_id changes by app roles only by the current owner and only to a list member. Does not change list_members.role.';
 
 revoke all on function public.g8_guard_list_owner() from public, anon, authenticated;
 
@@ -242,32 +254,48 @@ create trigger g8_guard_list_owner
   execute function public.g8_guard_list_owner();
 
 -- ------------------------------------------------------------------ member guard
--- joined_at decides who inherits a list (delete_account), so the server sets
--- it. 'owner' only for one's own row in one's own list (createList).
+-- The only direct inserts an app build makes are its own rows: createList
+-- (the 'owner' row of the new list) and the old join by code ('member' in a
+-- list found by its share code, which is always shared). Nobody adds other
+-- people. joined_at decides who inherits a list (delete_account), so the
+-- server sets it. The list checks read with the caller's rights: a list the
+-- caller cannot see counts as neither owned nor shared.
 create or replace function public.g8_guard_member_insert()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
+declare
+  v_uid uuid := auth.uid();
 begin
   if current_user in ('authenticated', 'anon') then
     new.joined_at := pg_catalog.now();
     new.role := coalesce(new.role, 'member');
 
-    if new.role <> 'member' then
-      if not (
-        new.role = 'owner'
-        and auth.uid() is not null
-        and new.user_id = auth.uid()
-        and exists (
-          select 1
-          from public.shopping_lists s
-          where s.id = new.list_id
-            and s.owner_id = auth.uid()
-        )
+    if v_uid is null or new.user_id is distinct from v_uid then
+      raise exception 'role_not_allowed' using errcode = '42501';
+    end if;
+
+    if new.role = 'owner' then
+      if not exists (
+        select 1
+        from public.shopping_lists s
+        where s.id = new.list_id
+          and s.owner_id = v_uid
       ) then
         raise exception 'role_not_allowed' using errcode = '42501';
       end if;
+    elsif new.role = 'member' then
+      if not exists (
+        select 1
+        from public.shopping_lists s
+        where s.id = new.list_id
+          and s.is_shared is true
+      ) then
+        raise exception 'list_not_shared' using errcode = '42501';
+      end if;
+    else
+      raise exception 'role_not_allowed' using errcode = '42501';
     end if;
   end if;
   return new;
@@ -275,7 +303,7 @@ end;
 $$;
 
 comment on function public.g8_guard_member_insert() is
-  'G8: list_members inserts by app roles get joined_at = now() and role member, or owner for one''s own row in one''s own list.';
+  'G8: list_members inserts by app roles: only one''s own row, joined_at = now(), owner in one''s own list or member in a shared list.';
 
 revoke all on function public.g8_guard_member_insert() from public, anon, authenticated;
 
@@ -284,3 +312,26 @@ create trigger g8_guard_member_insert
   before insert on public.list_members
   for each row
   execute function public.g8_guard_member_insert();
+
+-- ------------------------------------------------------------------ rating pushes
+-- One "new rating" push per recipe and rater. The Edge Function
+-- send-push-notification inserts the pair with the service key BEFORE it
+-- sends; a unique violation (23505) means it was already sent. RLS on
+-- without policies and no grants for app roles: only service_role.
+
+create table if not exists public.recipe_rating_pushes (
+  recipe_id uuid not null references public.recipes (id) on delete cascade,
+  rater_id uuid not null references public.users (id) on delete cascade,
+  sent_at timestamptz not null default now(),
+  primary key (recipe_id, rater_id)
+);
+
+alter table public.recipe_rating_pushes enable row level security;
+
+revoke all on table public.recipe_rating_pushes from public, anon, authenticated;
+grant select, insert on table public.recipe_rating_pushes to service_role;
+
+comment on table public.recipe_rating_pushes is
+  'G8: rating push already sent (one per recipe and rater), written by send-push-notification with the service role. No policies on purpose.';
+
+commit;
