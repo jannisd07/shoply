@@ -147,6 +147,16 @@ class _Server extends Fake implements ItemRepository {
   }
 
   @override
+  Future<PriceChangeResult> setItemPrice(String itemId, ItemPrice price) async {
+    await _gate('price $itemId', id: itemId);
+    final saved = rows[itemId] = ShoppingItemModel.fromJson({
+      ...rows[itemId]!.toJson(),
+      ...price.toColumns(),
+    });
+    return PriceChangeResult(token: 'p-$itemId', item: saved);
+  }
+
+  @override
   Future<void> deleteItem(String itemId) async {
     await _gate('delete $itemId', id: itemId);
     rows.remove(itemId);
@@ -1317,6 +1327,94 @@ void main() {
       await pumpEventQueue();
       expect(server.loads, before + 2);
     });
+
+    Future<void> settleAll() async {
+      await pumpEventQueue();
+      await Future<void>.delayed(settle);
+      await pumpEventQueue();
+    }
+
+    test('partner deletes, I check off while the reload runs', () async {
+      final (n, _) = await openList();
+      final hold = server.holdNextLoad = Completer<void>();
+      server.rows.remove('e');
+      server.realtime!();
+      await Future<void>.delayed(settle);
+
+      await n.toggleItemChecked('b', true);
+      hold.complete();
+      await settleAll();
+      expect(ids(n), isNot(contains('e')));
+      expect(row(n, 'b').isChecked, isTrue);
+    });
+
+    test('dropped while a price is being written: reload after it', () async {
+      final (n, _) = await openList();
+      final hold = server.holdNextLoad = Completer<void>();
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      server.realtime!();
+      await Future<void>.delayed(settle);
+
+      final gate = Completer<void>();
+      server.slow = gate.future;
+      final price = n.setPrice('m', const ItemPrice(price: 1.29));
+      hold.complete();
+      await pumpEventQueue();
+      gate.complete();
+      await price;
+      await settleAll();
+      expect(ids(n), contains('k'));
+      expect(row(n, 'm').price, 1.29);
+    });
+
+    test('a load that read before my price landed does not undo it', () async {
+      final (n, _) = await openList();
+      final gate = Completer<void>();
+      server.slow = gate.future;
+      final price = n.setPrice('m', const ItemPrice(price: 1.29));
+      await pumpEventQueue();
+      // A reload reads the server before the price is written ...
+      final hold = server.holdNextLoad = Completer<void>();
+      final load = n.loadItems();
+      await pumpEventQueue();
+      gate.complete();
+      await price; // ... the price lands ...
+      hold.complete();
+      await load; // ... and the old snapshot answers last.
+      await settleAll();
+      expect(row(n, 'm').price, 1.29);
+    });
+
+    test('the newer load fails: caught up at the next sent write', () async {
+      final (n, _) = await openList();
+      final hold = server.holdNextLoad = Completer<void>();
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      final first = n.loadItems(); // has Käse, answers late
+      await pumpEventQueue();
+      server.offline = true;
+      await n.loadItems(); // fails
+      hold.complete();
+      await first; // overtaken: dropped
+      expect(ids(n), isNot(contains('k')));
+
+      server.offline = false;
+      await n.toggleItemChecked('b', true);
+      await settleAll();
+      expect(ids(n), contains('k'));
+    });
+
+    test('a reload cut off by leaving the list runs on return', () async {
+      final (n, _) = await openList();
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      server.realtime!(); // the debounced reload is armed ...
+      n.stopRealtime(); // ... and cancelled at once
+      await Future<void>.delayed(settle);
+      expect(ids(n), isNot(contains('k')));
+
+      n.startRealtime();
+      await settleAll();
+      expect(ids(n), contains('k'));
+    });
   });
 
   group('a slow answer past the time limit (G10 Abnahme 2)', () {
@@ -1354,6 +1452,25 @@ void main() {
       await pumpEventQueue();
       expect(ids(n), ['m', 'b', 'e']);
     });
+
+    test(
+      'a later answer after my check-off: loaded again, both show',
+      () async {
+        final n = slowList();
+        await pumpEventQueue();
+        final hold = server.holdNextLoad = Completer<void>();
+        server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+        final load = n.loadItems();
+        await Future<void>.delayed(limit * 3);
+        await n.toggleItemChecked('b', true);
+        hold.complete();
+        await load;
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        await pumpEventQueue();
+        expect(ids(n), contains('k'));
+        expect(row(n, 'b').isChecked, isTrue);
+      },
+    );
 
     test('a later answer a newer load overtook is dropped', () async {
       final n = slowList();

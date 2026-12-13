@@ -272,6 +272,11 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   /// to reload the list is filtered now (G10 Abnahme 1).
   int _loadsStarted = 0;
 
+  /// The list may be behind the server: the newest load failed, or a
+  /// reload was cancelled with the realtime channel. The next sign that the
+  /// connection works (a sent write, realtime opened again) loads again.
+  bool _behind = false;
+
   /// Direct writes in flight ([_mutate]). Realtime echoes are held back
   /// until all of them landed, so a reload never shows a half-written state.
   int _pendingWrites = 0;
@@ -359,8 +364,9 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     _realtimeActive = true;
     _repository.subscribeToItemChanges(listId, _onRemoteChange);
     final lastSync = _lastSyncedAt;
-    if (lastSync != null &&
-        DateTime.now().difference(lastSync) > const Duration(seconds: 2)) {
+    if (_behind ||
+        lastSync != null &&
+            DateTime.now().difference(lastSync) > const Duration(seconds: 2)) {
       loadItems();
     }
   }
@@ -368,6 +374,8 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   void stopRealtime() {
     if (!_realtimeActive) return;
     _realtimeActive = false;
+    // A reload that was about to run is owed when the list opens again.
+    if (_realtimeDebounce?.isActive ?? false) _behind = true;
     _realtimeDebounce?.cancel();
     _repository.unsubscribeFromItemChanges(listId);
   }
@@ -382,7 +390,13 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     }
     _realtimeDebounce?.cancel();
     _realtimeDebounce = Timer(_realtimeDebounceDelay, () {
-      if (mounted) loadItems();
+      if (!mounted) return;
+      // A direct write started meanwhile: reload after it landed.
+      if (_pendingWrites > 0) {
+        _reloadWanted = true;
+        return;
+      }
+      loadItems();
     });
   }
 
@@ -422,10 +436,12 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       try {
         items = await request;
       } catch (_) {
+        if (load == _loadsStarted) _behind = true;
         return; // Failed after all: the fallback already shows.
       }
       if (load != _loadsStarted) return; // A newer load answers instead.
     } catch (error, stackTrace) {
+      if (load == _loadsStarted) _behind = true;
       if (!mounted || generation != _generation) return;
       await _loadFailed(error, stackTrace);
       return;
@@ -440,6 +456,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       if (load == _loadsStarted) _onRemoteChange();
       return;
     }
+    _behind = false;
     _lastSyncedAt = DateTime.now();
     _serverRows = {for (final i in items) i.id: i};
     _commit(items);
@@ -592,6 +609,8 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       case ItemWriteSent(:final saved):
         // A load that started before this send may predate it.
         _generation++;
+        // The server answers again: catch up after a failed load.
+        if (_behind) _onRemoteChange();
         final current = state.valueOrNull;
         if (current == null || _lastSyncedAt == null) {
           // Never synced (only the offline seed): read the real rows.
@@ -686,6 +705,9 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     _pendingWrites++;
     try {
       final result = await write();
+      // A load that read the server before this write landed is outdated
+      // (its echo is filtered, so nothing else would correct it).
+      _generation++;
       if (mounted) {
         final current = state.valueOrNull;
         if (current == null || _lastSyncedAt == null) {

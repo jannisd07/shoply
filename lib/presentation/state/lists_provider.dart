@@ -342,7 +342,9 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
     if (oldIndex < newIndex) newIndex -= 1;
     lists.insert(newIndex, lists.removeAt(oldIndex));
 
-    // Update state immediately for smooth UI
+    // Update state immediately for smooth UI. A late answer of a load from
+    // before (past its time limit) must not put the old order back.
+    _loadsStarted++;
     state = AsyncValue.data(lists);
 
     // Persist only the positions that changed, concurrently.

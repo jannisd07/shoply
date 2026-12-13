@@ -32,6 +32,12 @@ class _Repo extends Fake implements ListRepository {
   }
 
   @override
+  Future<ShoppingListModel> updateList(
+    String listId,
+    Map<String, dynamic> updates,
+  ) async => _list();
+
+  @override
   void subscribeToItemChanges(Function() onUpdate) {}
 
   @override
@@ -115,6 +121,33 @@ void main() {
     late.complete([_list(name: 'Spät')]);
     await tester.pump();
     expect(n.state.valueOrNull?.single.name, 'Spät');
+    n.dispose();
+  });
+
+  testWidgets('a late answer does not undo a reorder made meanwhile', (
+    tester,
+  ) async {
+    ShoppingListModel named(String id, int order) => ShoppingListModel(
+      id: id,
+      name: id,
+      ownerId: 'me',
+      orderIndex: order,
+      createdAt: DateTime.utc(2026, 12, 1),
+      updatedAt: DateTime.utc(2026, 12, 13),
+    );
+    final repo = _Repo()..lists = [named('a', 0), named('b', 1)];
+    final n = notifier(repo, 'u-late-reorder');
+    await tester.pump();
+    final late = Completer<List<ShoppingListModel>>();
+    repo.answer = () => late.future;
+    unawaited(n.loadLists());
+    await tester.pump(const Duration(seconds: 11));
+
+    await n.reorderLists(1, 0);
+    expect([for (final l in n.state.value!) l.id], ['b', 'a']);
+    late.complete([named('a', 0), named('b', 1)]);
+    await tester.pump();
+    expect([for (final l in n.state.value!) l.id], ['b', 'a']);
     n.dispose();
   });
 

@@ -614,11 +614,7 @@ class ItemRepository {
   Future<ShoppingItemModel> updateItem(
     String itemId,
     Map<String, dynamic> updates,
-  ) => _update(
-    itemId,
-    updates,
-    rememberEcho: !updates.containsKey('list_id'),
-  );
+  ) => _update(itemId, updates, rememberEcho: !updates.containsKey('list_id'));
 
   /// [updateItem] for callers that do not put the row on screen themselves
   /// (an open list then reloads on the Realtime echo, as before).
@@ -786,8 +782,27 @@ class ItemRepository {
             onUpdate();
           },
         )
-        .subscribe();
+        .subscribe(reloadOnRejoin(onUpdate));
     debugPrint('✅ [ITEM_REPO] Realtime subscription opened for list $listId');
+  }
+
+  /// The status callback of a list channel. Every `subscribed` after the
+  /// first is a rejoin (the socket came back after the app was in the
+  /// background or the network dropped); Realtime does not replay the
+  /// events missed meanwhile, so a rejoin counts as a change ([onUpdate]
+  /// reloads). Until G10 the echo of the next own write did that by chance.
+  @visibleForTesting
+  static void Function(RealtimeSubscribeStatus status, Object? error)
+  reloadOnRejoin(void Function() onUpdate) {
+    var joined = false;
+    return (status, _) {
+      if (status != RealtimeSubscribeStatus.subscribed) return;
+      if (joined) {
+        debugPrint('🔵 [ITEM_REPO] Realtime rejoined, reloading the list');
+        onUpdate();
+      }
+      joined = true;
+    };
   }
 
   /// Whether [payload] only echoes a row this repository just wrote and
