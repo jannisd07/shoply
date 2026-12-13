@@ -54,7 +54,7 @@ class _FakeItems extends ItemsNotifier {
   Future<void> loadItems() async {}
 
   @override
-  Future<void> addItem({
+  Future<ShoppingItemModel?> addItem({
     required String name,
     double quantity = 1.0,
     String? unit,
@@ -69,10 +69,13 @@ class _FakeItems extends ItemsNotifier {
     double? priceOldValue,
     bool autoParse = true,
   }) async {
-    state = AsyncData([
-      ...?state.valueOrNull,
-      _item('n${state.valueOrNull?.length ?? 0}', name, quantity: quantity),
-    ]);
+    final row = _item(
+      'n${state.valueOrNull?.length ?? 0}',
+      name,
+      quantity: quantity,
+    );
+    state = AsyncData([...?state.valueOrNull, row]);
+    return row;
   }
 }
 

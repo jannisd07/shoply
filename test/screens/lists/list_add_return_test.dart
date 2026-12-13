@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
-import 'package:shoply/presentation/screens/lists/widgets/add_suggestion_panel.dart';
+import 'package:shoply/presentation/screens/lists/widgets/add_suggestions.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_composer.dart';
+import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
 import 'package:shoply/presentation/widgets/design/add_item_accessory.dart';
+import 'package:shoply/presentation/widgets/design/suggestion_chips.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 
 import '../../layout/layout_matrix.dart';
@@ -53,8 +55,11 @@ Future<_Field> _pump(
     ProviderScope(
       overrides: [
         offersAvailableProvider.overrideWithValue(offers),
+        authUserIdProvider.overrideWithValue(null),
         itemsNotifierProvider.overrideWith((ref, id) => _Items()),
         addFrequentItemNamesProvider.overrideWith((ref) async => const []),
+        addRestockNamesProvider.overrideWithValue(const []),
+        addTripCandidatesProvider.overrideWithValue(const []),
       ],
       child: layoutHarness(
         const LayoutCase(width: 390, scale: 1),
@@ -93,7 +98,7 @@ Future<void> _type(WidgetTester tester, String text) async {
     ),
   );
   await tester.pump();
-  // Past the offers' typing pause, so the suggestion panel changes too.
+  // Past the offers' typing pause, so the chips get their badge too.
   await tester.pump(const Duration(milliseconds: 400));
 }
 
@@ -109,9 +114,9 @@ void main() {
     await tester.pump();
     expect(field.focus.hasFocus, isTrue);
     expect(
-      find.byType(AddSuggestionPanel),
+      find.byType(SuggestionChipRow),
       findsOneWidget,
-      reason: 'the start suggestions show above the field',
+      reason: 'the start chips show above the field',
     );
     expect(tester.testTextInput.hasAnyClients, isTrue);
     expect(tester.testTextInput.isVisible, isTrue);
@@ -146,7 +151,7 @@ void main() {
     expect(field.controller.text, isEmpty);
   });
 
-  testWidgets('Return also works without offers (no panel while typing)', (
+  testWidgets('Return also works without offers (no badge while typing)', (
     tester,
   ) async {
     final field = await _pump(tester, offers: false);

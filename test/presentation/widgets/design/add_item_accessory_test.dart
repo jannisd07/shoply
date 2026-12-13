@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/presentation/widgets/common/liquid_glass_container.dart';
@@ -67,6 +68,41 @@ Finder get _tintCircles => find.byWidgetPredicate(
 );
 
 Finder get _field => find.byType(CupertinoTextField);
+
+Finder get _plus => find.byKey(AddItemAccessory.plusKey);
+
+/// The plus circle's opacity right now (it animates between states).
+double _plusOpacity(WidgetTester tester) => tester
+    .widget<Opacity>(
+      find.descendant(of: _plus, matching: find.byType(Opacity)).first,
+    )
+    .opacity;
+
+/// Records platform channel calls (haptics) for this test.
+List<MethodCall> _recordPlatformCalls(WidgetTester tester) {
+  final calls = <MethodCall>[];
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    calls.add(call);
+    return null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  return calls;
+}
+
+/// Focuses the field and lets the plus settle in its new state.
+Future<void> _focusField(WidgetTester tester) async {
+  await tester.showKeyboard(_field);
+  await tester.pump(); // the frame that starts the change
+  await tester.pump(const Duration(seconds: 1));
+}
+
+List<Object?> _haptics(List<MethodCall> calls) => [
+  for (final c in calls)
+    if (c.method == 'HapticFeedback.vibrate') c.arguments,
+];
 
 void _expectFieldNotClipped(WidgetTester tester, String label) {
   final box = tester.renderObject<RenderBox>(_field);
@@ -239,6 +275,114 @@ void main() {
       expect(submitted, ['Hafermilch']);
       expect(find.text('Hafermilch'), findsOneWidget);
       handle.dispose();
+    });
+
+    // G4 C2 ("das Plus geht nicht"): the plus shows what a tap does. Empty
+    // and focused it is dimmed; a tap there only ticks.
+    group('plus states', () {
+      testWidgets('empty, not focused: a tap on the plus focuses the field', (
+        tester,
+      ) async {
+        final calls = _recordPlatformCalls(tester);
+        final focus = FocusNode();
+        addTearDown(focus.dispose);
+        final submitted = <String>[];
+        await _pump(
+          tester,
+          AddItemAccessory(
+            placeholder: _placeholder,
+            focusNode: focus,
+            onSubmitted: submitted.add,
+          ),
+        );
+        expect(_plusOpacity(tester), 1, reason: 'full plus');
+        await tester.tap(_plus);
+        await tester.pump();
+        expect(focus.hasFocus, isTrue, reason: 'keyboard comes up');
+        expect(submitted, isEmpty);
+        expect(_haptics(calls), isEmpty, reason: 'focusing does not tick');
+      });
+
+      testWidgets('empty, focused: dimmed; a tap ticks and keeps focus', (
+        tester,
+      ) async {
+        final handle = tester.ensureSemantics();
+        final calls = _recordPlatformCalls(tester);
+        final focus = FocusNode();
+        addTearDown(focus.dispose);
+        final submitted = <String>[];
+        await _pump(
+          tester,
+          AddItemAccessory(
+            placeholder: _placeholder,
+            focusNode: focus,
+            onSubmitted: submitted.add,
+          ),
+        );
+        await _focusField(tester);
+        expect(focus.hasFocus, isTrue);
+        expect(_plusOpacity(tester), closeTo(0.4, 0.001), reason: 'dimmed');
+        expect(
+          find.bySemanticsLabel('Add'),
+          findsNothing,
+          reason: 'decorative for VoiceOver, the field is the target',
+        );
+
+        await tester.tap(_plus);
+        await tester.pump();
+        expect(submitted, isEmpty, reason: 'nothing to add');
+        expect(focus.hasFocus, isTrue, reason: 'keeps the keyboard up');
+        expect(_haptics(calls), ['HapticFeedbackType.selectionClick']);
+        handle.dispose();
+      });
+
+      testWidgets('with text: full plus, a tap adds the trimmed text', (
+        tester,
+      ) async {
+        final focus = FocusNode();
+        addTearDown(focus.dispose);
+        final submitted = <String>[];
+        await _pump(
+          tester,
+          AddItemAccessory(
+            placeholder: _placeholder,
+            focusNode: focus,
+            onSubmitted: submitted.add,
+          ),
+        );
+        await _focusField(tester);
+        await tester.enterText(_field, '  Hafermilch ');
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(_plusOpacity(tester), 1, reason: 'full again');
+
+        await tester.tap(_plus);
+        await tester.pump();
+        expect(submitted, ['Hafermilch']);
+        expect(focus.hasFocus, isTrue, reason: 'ready for the next one');
+      });
+
+      testWidgets('the dimming is a spring, not a jump', (tester) async {
+        await _pump(tester, const AddItemAccessory(placeholder: _placeholder));
+        await tester.showKeyboard(_field);
+        await tester.pump(); // the frame that starts it
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(_plusOpacity(tester), inExclusiveRange(0.4, 1));
+        await tester.pump(const Duration(seconds: 1));
+        expect(_plusOpacity(tester), closeTo(0.4, 0.001));
+      });
+
+      testWidgets('Reduce Motion: a short fade', (tester) async {
+        await _pump(
+          tester,
+          const AddItemAccessory(placeholder: _placeholder),
+          layout: const LayoutCase(width: 390, scale: 1, reduceMotion: true),
+        );
+        await tester.showKeyboard(_field);
+        await tester.pump(); // the frame that starts it
+        await tester.pump(AvoMotion.fadeReduced);
+        expect(_plusOpacity(tester), closeTo(0.4, 0.001));
+      });
     });
 
     testWidgets('custom submit label', (tester) async {

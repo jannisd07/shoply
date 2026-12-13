@@ -1,6 +1,7 @@
-// F1 I3: in the list the undo toast rests 8 pt above the add field, and
-// above the start suggestions while they stand over the empty, focused
-// field, so neither the toast nor its tap guard covers a suggestion.
+// F1 I3 / G4: in the list the undo toast rests 8 pt above the add field,
+// and above the row of suggestion chips while it stands over the focused
+// field (start chips while empty, the typed text while typing), so neither
+// the toast nor its tap guard covers a chip.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,12 +15,13 @@ import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
 import 'package:shoply/data/services/tip_service.dart';
 import 'package:shoply/presentation/screens/lists/list_detail_screen.dart';
-import 'package:shoply/presentation/screens/lists/widgets/add_suggestion_panel.dart';
+import 'package:shoply/presentation/screens/lists/widgets/add_suggestions.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_data.dart';
 import 'package:shoply/presentation/screens/onboarding/onboarding_steps.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
 import 'package:shoply/presentation/widgets/design/add_item_accessory.dart';
+import 'package:shoply/presentation/widgets/design/suggestion_chips.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 import 'package:shoply/presentation/widgets/tips/tip_slot.dart';
@@ -62,12 +64,16 @@ class _Actions extends ListDetailActions {
   Future<void> refreshLists(WidgetRef ref) async {}
 }
 
-Future<void> _pump(WidgetTester tester, {required bool focused}) async {
+Future<void> _pump(
+  WidgetTester tester, {
+  required bool focused,
+  LayoutCase layout = const LayoutCase(width: 390, scale: 1),
+}) async {
   await loadLayoutFonts();
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final tips = TipService(clock: () => _today)..attach(prefs);
-  tester.view.physicalSize = const Size(390 * 3, kLayoutHeight * 3);
+  tester.view.physicalSize = Size(layout.width * 3, kLayoutHeight * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -99,13 +105,15 @@ Future<void> _pump(WidgetTester tester, {required bool focused}) async {
           ),
         ),
         addFrequentItemNamesProvider.overrideWith((ref) async => const []),
+        addRestockNamesProvider.overrideWithValue(const []),
+        addTripCandidatesProvider.overrideWithValue(const []),
         isOfflineProvider.overrideWithValue(false),
         offersAvailableProvider.overrideWithValue(false),
         moduleEnabledProvider.overrideWith((ref, module) => true),
         listDetailActionsProvider.overrideWithValue(_Actions()),
       ],
       child: layoutHarness(
-        const LayoutCase(width: 390, scale: 1),
+        layout,
         AvoToastHost(
           child: ListDetailScreen(
             listId: _listId,
@@ -130,14 +138,24 @@ Future<Rect> _showToast(WidgetTester tester) async {
   );
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 600));
-  return tester.getRect(
-    find
-        .ancestor(
-          of: find.text('Milch gelöscht'),
-          matching: find.byType(DecoratedBox),
-        )
-        .first,
-  );
+  return _toastRect(tester);
+}
+
+Rect _toastRect(WidgetTester tester) => tester.getRect(
+  find
+      .ancestor(
+        of: find.text('Milch gelöscht'),
+        matching: find.byType(DecoratedBox),
+      )
+      .first,
+);
+
+/// Types [text] into the focused field; the toast follows on the next frames.
+Future<void> _type(WidgetTester tester, String text) async {
+  await tester.enterText(find.byType(EditableText), text);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
+  await tester.pump();
 }
 
 Future<void> _settle(WidgetTester tester) async {
@@ -146,40 +164,64 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('field not focused: 8 pt above the add field', (tester) async {
+  testWidgets('field not focused: no chips, 8 pt above the add field', (
+    tester,
+  ) async {
     await _pump(tester, focused: false);
-    expect(find.byType(AddSuggestionPanel), findsNothing);
+    expect(find.byType(SuggestionChipRow), findsNothing);
     final toast = await _showToast(tester);
     final field = tester.getRect(find.byType(AddItemAccessory));
     expect(toast.bottom, closeTo(field.top - 8, 0.5));
     await _settle(tester);
   });
 
-  testWidgets('empty focused field: 8 pt above the start suggestions', (
+  testWidgets('empty focused field: 8 pt above the start chips', (
     tester,
   ) async {
     await _pump(tester, focused: true);
     expect(find.text(_en('list_detail_start_1')), findsOneWidget);
-    final panel = tester.getRect(find.byType(AddSuggestionPanel));
+    final chips = tester.getRect(find.byType(SuggestionChipRow));
     final toast = await _showToast(tester);
-    expect(toast.bottom, closeTo(panel.top - 8, 0.5));
+    expect(toast.bottom, closeTo(chips.top - 8, 0.5));
 
-    // Typing hides the suggestions: the toast comes down to the field.
-    await tester.enterText(find.byType(EditableText), 'M');
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.pump();
+    // Typing keeps one row of chips (the typed text first): the toast stays
+    // above it.
+    await _type(tester, 'M');
+    final typed = tester.getRect(find.byType(SuggestionChipRow));
     final field = tester.getRect(find.byType(AddItemAccessory));
-    final lower = tester.getRect(
-      find
-          .ancestor(
-            of: find.text('Milch gelöscht'),
-            matching: find.byType(DecoratedBox),
-          )
-          .first,
+    final now = _toastRect(tester);
+    expect(now.bottom, lessThanOrEqualTo(typed.top - 7.5));
+    expect(now.bottom, lessThan(field.top));
+    expect(now.bottom, closeTo(toast.bottom, 0.5));
+    await _settle(tester);
+  });
+
+  testWidgets('a long typed text wraps its chip: the toast clears both lines', (
+    tester,
+  ) async {
+    await _pump(tester, focused: true);
+    await _showToast(tester);
+    await _type(
+      tester,
+      'Laktosefreie Bio-Vollmilch 3,8 % für den Kaffee am Morgen',
     );
-    expect(lower.bottom, greaterThan(toast.bottom));
-    expect(lower.bottom, lessThanOrEqualTo(field.top - 7.5));
+    final chips = tester.getRect(find.byType(SuggestionChipRow));
+    expect(chips.height, greaterThan(44), reason: 'two lines');
+    expect(_toastRect(tester).bottom, lessThanOrEqualTo(chips.top - 7.5));
+    await _settle(tester);
+  });
+
+  testWidgets('largest text: the toast clears the chips (two lines counted)', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      focused: true,
+      layout: const LayoutCase(width: 320, scale: 3.1),
+    );
+    final chips = tester.getRect(find.byType(SuggestionChipRow));
+    final toast = await _showToast(tester);
+    expect(toast.bottom, lessThanOrEqualTo(chips.top - 7.5));
     await _settle(tester);
   });
 }

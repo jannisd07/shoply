@@ -114,7 +114,7 @@ class _FakeItems extends ItemsNotifier {
   }
 
   @override
-  Future<void> addItem({
+  Future<ShoppingItemModel?> addItem({
     required String name,
     double quantity = 1.0,
     String? unit,
@@ -138,6 +138,7 @@ class _FakeItems extends ItemsNotifier {
       notes: notes,
       autoParse: autoParse,
     ));
+    return null;
   }
 }
 

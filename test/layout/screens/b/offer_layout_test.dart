@@ -14,7 +14,6 @@ import 'package:shoply/presentation/screens/lists/widgets/item_offer_badge.dart'
 import 'package:shoply/presentation/screens/lists/widgets/item_offer_card.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_offer_count_badge.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_offer_summary.dart';
-import 'package:shoply/presentation/screens/lists/widgets/offer_suggestions_bar.dart';
 import 'package:shoply/presentation/screens/lists/widgets/store_chip.dart';
 import 'package:shoply/presentation/screens/offers/offer_detail_screen.dart';
 import 'package:shoply/presentation/screens/offers/offer_paths.dart';
@@ -201,27 +200,6 @@ void main() {
       ),
     );
   }, scrollable: true);
-
-  layoutMatrix(
-    'OfferSuggestionsBar (S6)',
-    (context) {
-      return _inScreen(
-        _de(
-          const OfferSuggestionsBar(listId: testListId, query: '2 Haferdrink'),
-          overrides: offersOn(suggestions: [long, testOffer(broad: true)]),
-        ),
-      );
-    },
-    scrollable: true,
-    afterPump: (tester) async {
-      // Saved choices and the market load over a few frames.
-      await tester.pumpAndSettle();
-      expect(
-        find.text('Vemondo Haferdrink Barista Edition ungesüßt mit Calcium'),
-        findsWidgets,
-      );
-    },
-  );
 
   layoutMatrix('OfferSummaryCard list and still', (context) {
     return _inScreen(

@@ -21,7 +21,6 @@ import 'package:shoply/presentation/screens/lists/widgets/item_offer_badge.dart'
 import 'package:shoply/presentation/screens/lists/widgets/item_offer_card.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_offer_count_badge.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_offer_summary.dart';
-import 'package:shoply/presentation/screens/lists/widgets/offer_suggestions_bar.dart';
 import 'package:shoply/presentation/screens/lists/widgets/shopping_mode_header.dart';
 import 'package:shoply/presentation/screens/lists/widgets/store_chip.dart';
 import 'package:shoply/presentation/screens/offers/offer_detail_screen.dart';
@@ -32,6 +31,7 @@ import 'package:shoply/presentation/widgets/design/hint_row.dart';
 import 'package:shoply/presentation/widgets/design/item_row.dart';
 
 import 'offer_test_harness.dart';
+import 'typed_offer_probe.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -68,7 +68,7 @@ void main() {
               ItemOfferCard(listId: testListId, item: milk),
               const ListOfferSummary(listId: testListId),
               const ListOfferCountBadge(listId: testListId),
-              const OfferSuggestionsBar(listId: testListId, query: 'milch'),
+              const TypedOfferProbe(listId: testListId, typed: 'milch'),
             ],
           ),
           overrides: [
@@ -95,7 +95,7 @@ void main() {
           ItemOfferCard,
           if (!noRegion) ListOfferSummary,
           ListOfferCountBadge,
-          if (!noRegion) OfferSuggestionsBar,
+          if (!noRegion) TypedOfferProbe,
         ]) {
           expect(tester.getSize(find.byType(type)), Size.zero, reason: '$type');
         }
@@ -103,29 +103,13 @@ void main() {
         // set one (3.4); no offer, no number.
         expect(
           find.text('Für Angebote in deiner Region: Postleitzahl festlegen'),
-          noRegion ? findsNWidgets(2) : findsNothing,
+          noRegion ? findsOneWidget : findsNothing,
         );
-        if (noRegion) {
-          // The hint row in the suggestions panel has a hairline, no shadow
-          // (D2: no shadow in content, S6-10), so it stays visible on white
-          // list rows (A11b walkthrough).
-          final hint = find.descendant(
-            of: find.byType(OfferSuggestionsBar),
-            matching: find.text(
-              'Für Angebote in deiner Region: Postleitzahl festlegen',
-            ),
-          );
-          final boxes = [
-            tester
-                .widgetList<DecoratedBox>(
-                  find.ancestor(of: hint, matching: find.byType(DecoratedBox)),
-                )
-                .first,
-          ];
-          final decoration = boxes.single.decoration as BoxDecoration;
-          expect(decoration.boxShadow, isNull);
-          expect(decoration.border, isNotNull);
-        }
+        expect(
+          find.text(postcodeChipText),
+          noRegion ? findsOneWidget : findsNothing,
+          reason: 'the add field\'s postcode chip',
+        );
         expect(find.textContaining('€'), findsNothing);
         expect(asked, 0, reason: 'no request to the offers source');
       });
@@ -738,17 +722,17 @@ void main() {
     });
   });
 
-  group('S6 OfferSuggestionsBar', () {
-    testWidgets('rows without header, the item keeps the typed name', (
+  group('S6 offer for the typed text (G4: price badge on the typed chip)', () {
+    testWidgets('the badge shows the price; the item keeps the typed name', (
       tester,
     ) async {
       final notifier = RecordingItemsNotifier([bread]);
       var cleared = 0;
       await pumpOffers(
         tester,
-        OfferSuggestionsBar(
+        TypedOfferProbe(
           listId: testListId,
-          query: '2 Milch',
+          typed: '2 Milch',
           onAdded: () => cleared++,
         ),
         overrides: offersOn(
@@ -757,12 +741,15 @@ void main() {
           suggestions: [offer],
         ),
       );
-      expect(find.text('Milbona Frische Vollmilch 3,5 %'), findsOneWidget);
-      expect(find.text('Lidl · 1 l · bis Sa.'), findsOneWidget);
       expect(find.text('0,99 €'), findsOneWidget);
       expect(find.textContaining('Spare'), findsNothing);
+      expect(
+        find.text('Milbona Frische Vollmilch 3,5 %'),
+        findsNothing,
+        reason: 'no offer rows any more',
+      );
 
-      await tester.tap(find.text('Milbona Frische Vollmilch 3,5 %'));
+      await tester.tap(find.text('0,99 €'));
       await tester.pumpAndSettle();
       expect(notifier.added.single.name, 'Milch');
       expect(notifier.added.single.quantity, 2);
@@ -777,14 +764,14 @@ void main() {
       final notifier = RecordingItemsNotifier([milk]);
       await pumpOffers(
         tester,
-        OfferSuggestionsBar(listId: testListId, query: 'milch'),
+        const TypedOfferProbe(listId: testListId, typed: 'milch'),
         overrides: offersOn(
           items: [milk],
           notifier: notifier,
           suggestions: [offer],
         ),
       );
-      await tester.tap(find.text('Milbona Frische Vollmilch 3,5 %'));
+      await tester.tap(find.text('0,99 €'));
       await tester.pumpAndSettle();
       expect(notifier.added, isEmpty);
       expect(notifier.updates.single.$1, 'a');
@@ -797,10 +784,10 @@ void main() {
     ) async {
       await pumpOffers(
         tester,
-        OfferSuggestionsBar(listId: testListId, query: 'milch'),
+        const TypedOfferProbe(listId: testListId, typed: 'milch'),
         overrides: offersOn(suggestions: [offer]),
       );
-      await tester.longPress(find.text('Milbona Frische Vollmilch 3,5 %'));
+      await tester.longPress(find.text('0,99 €'));
       await tester.pumpAndSettle();
       expect(find.byType(OfferDetailScreen), findsOneWidget);
       expect(find.text('Auf die Liste'), findsOneWidget);
@@ -811,14 +798,14 @@ void main() {
       var cleared = 0;
       await pumpOffers(
         tester,
-        OfferSuggestionsBar(
+        TypedOfferProbe(
           listId: testListId,
-          query: 'milch',
+          typed: 'milch',
           onAdded: () => cleared++,
         ),
         overrides: offersOn(notifier: notifier, suggestions: [offer]),
       );
-      await tester.tap(find.text('Milbona Frische Vollmilch 3,5 %'));
+      await tester.tap(find.text('0,99 €'));
       await tester.pumpAndSettle();
       expect(find.text('Nicht hinzugefügt'), findsOneWidget);
       expect(cleared, 0);
@@ -829,9 +816,9 @@ void main() {
       var cleared = 0;
       await pumpOffers(
         tester,
-        OfferSuggestionsBar(
+        TypedOfferProbe(
           listId: testListId,
-          query: 'milch',
+          typed: 'milch',
           onAdded: () => cleared++,
         ),
         overrides: offersOn(
@@ -840,7 +827,7 @@ void main() {
           suggestions: [offer],
         ),
       );
-      await tester.tap(find.text('Milbona Frische Vollmilch 3,5 %'));
+      await tester.tap(find.text('0,99 €'));
       await tester.pumpAndSettle();
       expect(notifier.updates, hasLength(1));
       expect(find.text('Preis nicht gespeichert'), findsOneWidget);
@@ -852,19 +839,45 @@ void main() {
     ) async {
       await pumpOffers(
         tester,
-        OfferSuggestionsBar(listId: testListId, query: 'm'),
+        const TypedOfferProbe(listId: testListId, typed: 'm'),
         overrides: offersOn(suggestions: [offer]),
       );
-      expect(tester.getSize(find.byType(OfferSuggestionsBar)), Size.zero);
+      expect(tester.getSize(find.byType(TypedOfferProbe)), Size.zero);
       SharedPreferences.setMockInitialValues({
         offerDisplayPrefsKeyFor(testAccount): '{"off":["typingSuggestions"]}',
       });
       await pumpOffers(
         tester,
-        OfferSuggestionsBar(listId: testListId, query: 'milch'),
+        const TypedOfferProbe(listId: testListId, typed: 'milch'),
         overrides: offersOn(suggestions: [offer]),
       );
-      expect(tester.getSize(find.byType(OfferSuggestionsBar)), Size.zero);
+      expect(tester.getSize(find.byType(TypedOfferProbe)), Size.zero);
+    });
+
+    testWidgets('without a postcode the chip shows once per session', (
+      tester,
+    ) async {
+      final typed = ValueNotifier('milch');
+      addTearDown(typed.dispose);
+      await pumpOffers(
+        tester,
+        TypingProbe(listId: testListId, typed: typed),
+        overrides: offersOn(region: null),
+      );
+      expect(find.text(postcodeChipText), findsOneWidget);
+      typed.value = 'milch ';
+      await tester.pumpAndSettle();
+      expect(
+        find.text(postcodeChipText),
+        findsOneWidget,
+        reason: 'stays while she types on',
+      );
+
+      typed.value = '';
+      await tester.pumpAndSettle();
+      typed.value = 'brot';
+      await tester.pumpAndSettle();
+      expect(find.text(postcodeChipText), findsNothing);
     });
   });
 

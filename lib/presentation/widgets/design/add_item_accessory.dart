@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
@@ -96,15 +97,17 @@ const AvoIconData _sendIcon = AvoIconData([
 ///   it becomes a rectangle with a 26 pt radius.
 /// - Multi-line up to [maxLines] (two from AX3), then the field scrolls.
 /// - Return and the plus circle (once there is text) call [onSubmitted] with
-///   the trimmed text and keep the keyboard up. The accessory never clears
-///   itself: the caller decides (usually `controller.clear()` after adding).
+///   the trimmed text and keep the keyboard up. While the focused field is
+///   empty the plus is dimmed (nothing to add yet, like a disabled "Senden");
+///   a tap on it only ticks. The accessory never clears itself: the caller
+///   decides (usually `controller.clear()` after adding).
 ///   Return on a hardware keyboard submits too (handled here, not left to
 ///   the platform); while a word is still being composed it is left to the
 ///   input method.
 /// - The capsule keeps its place in the tree when [above] comes or goes, so
 ///   the text field keeps its keyboard connection (a rebuilt field lost it:
 ///   typing and Return went nowhere, F1 T4).
-/// - Tapping anywhere on the capsule focuses the field. No haptics.
+/// - Tapping anywhere on the capsule focuses the field, without haptics.
 /// - [above] holds the suggestion panel, 8 pt above the capsule.
 ///
 /// Place it with [AccessoryDock], which keeps it above the tab bar or the
@@ -186,6 +189,10 @@ class AddItemAccessory extends StatelessWidget {
   /// VoiceOver label of the plus circle while there is text; defaults to
   /// "Hinzufügen".
   final String? submitLabel;
+
+  /// Key of the plus circle (tests read its state from the first [Opacity]
+  /// below it: 40 % while the focused field is empty).
+  static const Key plusKey = ValueKey<String>('add-item-accessory-plus');
 
   @override
   Widget build(BuildContext context) {
@@ -366,7 +373,9 @@ class AddItemAccessory extends StatelessWidget {
           )
         else
           _PlusCircle(
+            key: plusKey,
             submits: input.canSubmit,
+            dimmed: input.hasFocus && !input.canSubmit,
             label: submitLabel ?? context.tr('add'),
             onSubmit: input.submit,
           ),
@@ -755,6 +764,7 @@ class _GlassInputState extends State<_GlassInput> {
   FocusNode? _ownFocus;
   bool _empty = true;
   bool _canSubmit = false;
+  bool _hasFocus = false;
 
   /// Characters in the field, tracked only near [_GlassInput.maxLength].
   int _length = 0;
@@ -768,10 +778,15 @@ class _GlassInputState extends State<_GlassInput> {
   /// There is text other than spaces.
   bool get canSubmit => _canSubmit;
 
+  /// The field has the focus (the keyboard is up).
+  bool get hasFocus => _hasFocus;
+
   @override
   void initState() {
     super.initState();
     _controller.addListener(_onText);
+    _focus.addListener(_onFocus);
+    _hasFocus = _focus.hasFocus;
     _read();
   }
 
@@ -787,18 +802,31 @@ class _GlassInputState extends State<_GlassInput> {
       _controller.addListener(_onText);
       _read();
     }
-    if (oldWidget.focusNode != widget.focusNode && widget.focusNode != null) {
-      _ownFocus?.dispose();
-      _ownFocus = null;
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _ownFocus)?.removeListener(_onFocus);
+      if (widget.focusNode != null) {
+        _ownFocus?.dispose();
+        _ownFocus = null;
+      }
+      _focus.addListener(_onFocus);
+      _hasFocus = _focus.hasFocus;
     }
   }
 
   @override
   void dispose() {
     _controller.removeListener(_onText);
+    _focus.removeListener(_onFocus);
     _ownController?.dispose();
     _ownFocus?.dispose();
     super.dispose();
+  }
+
+  /// Rebuilds only when the focus comes or goes.
+  void _onFocus() {
+    final hasFocus = _focus.hasFocus;
+    if (hasFocus == _hasFocus || !mounted) return;
+    setState(() => _hasFocus = hasFocus);
   }
 
   void _read() {
@@ -1102,22 +1130,81 @@ class _TintCircle extends StatelessWidget {
   }
 }
 
-/// The tinted plus circle. Decorative while the field is empty (a tap
-/// focuses the field through the capsule); a "Hinzufügen" button once there
-/// is text.
-class _PlusCircle extends StatelessWidget {
+/// The tinted plus circle in three states (G4):
+///
+/// - empty, not focused: a full plus as decoration; a tap reaches the
+///   capsule, which focuses the field;
+/// - empty and focused ([dimmed]): 40 % like a disabled button, nothing to
+///   add yet; a tap only ticks and the focus stays;
+/// - with text ([submits]): a full "Hinzufügen" button.
+///
+/// Empty it stays out of VoiceOver (the field is the target). The dimming
+/// springs (Reduce Motion: a short fade).
+class _PlusCircle extends StatefulWidget {
   const _PlusCircle({
+    super.key,
     required this.submits,
+    required this.dimmed,
     required this.label,
     required this.onSubmit,
   });
 
   final bool submits;
+  final bool dimmed;
   final String label;
   final VoidCallback onSubmit;
 
   @override
+  State<_PlusCircle> createState() => _PlusCircleState();
+}
+
+class _PlusCircleState extends State<_PlusCircle>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _opacity = AnimationController(
+    vsync: this,
+    value: _target(widget),
+  );
+
+  /// Read in build, used when the state changes.
+  bool _reduceMotion = false;
+
+  static double _target(_PlusCircle w) => w.dimmed ? _disabledOpacity : 1;
+
+  @override
+  void didUpdateWidget(covariant _PlusCircle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dimmed == widget.dimmed) return;
+    final target = _target(widget);
+    if (_reduceMotion) {
+      _opacity.animateTo(
+        target,
+        duration: AvoMotion.fadeReduced,
+        curve: Curves.easeInOut,
+      );
+    } else {
+      _opacity.animateWith(
+        SpringSimulation(
+          AvoMotion.quick,
+          _opacity.value,
+          target,
+          _opacity.velocity,
+          snapToEnd: true,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _opacity.dispose();
+    super.dispose();
+  }
+
+  void _tick() => unawaited(AvoHaptics.selection());
+
+  @override
   Widget build(BuildContext context) {
+    _reduceMotion = context.reduceMotion;
     final face = SizedBox.square(
       dimension: AvoSizes.hitTarget,
       child: Center(
@@ -1132,14 +1219,29 @@ class _PlusCircle extends StatelessWidget {
         ),
       ),
     );
-    if (!submits) return ExcludeSemantics(child: face);
-    return Semantics(
-      container: true,
-      button: true,
-      label: label,
-      onTap: onSubmit,
-      excludeSemantics: true,
-      child: PressableScale(onPressed: onSubmit, child: face),
+    final Widget plus = widget.submits
+        ? Semantics(
+            container: true,
+            button: true,
+            label: widget.label,
+            onTap: widget.onSubmit,
+            excludeSemantics: true,
+            child: PressableScale(onPressed: widget.onSubmit, child: face),
+          )
+        : ExcludeSemantics(
+            // Without a tap of its own the capsule gets it (focus).
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTap: widget.dimmed ? _tick : null,
+              child: face,
+            ),
+          );
+    return AnimatedBuilder(
+      animation: _opacity,
+      child: plus,
+      builder: (context, child) =>
+          Opacity(opacity: _opacity.value, child: child),
     );
   }
 }

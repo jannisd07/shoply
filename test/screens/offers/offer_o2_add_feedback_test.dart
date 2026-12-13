@@ -1,10 +1,11 @@
 // Audit fix O2 (audit-ios P1-5): "Auf die Liste" out of the offers answers in
 // the frame of the tap, not after the server. The row is optimistic, so the
 // toast comes with it; its "Widerrufen" is always truthful: it waits for the
-// save and removes the new row, puts back the quantity of a row the server
-// merged into (and says so), stops an add that has not been written yet, or
-// says honestly that it could not undo. A failed save turns the toast into
-// "Nicht hinzugefügt", unless she had already taken it back.
+// save and removes the new row, puts back the quantity of a row the add
+// joined (and says so), stops an add that has not been written yet, or says
+// honestly that it could not undo. Which row that is comes from
+// `ItemsNotifier.addItem` (G4 C1), never from the list. A failed save turns
+// the toast into "Nicht hinzugefügt", unless she had already taken it back.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -19,29 +20,38 @@ import 'package:shoply/presentation/screens/offers/offer_actions.dart';
 
 import 'offer_test_harness.dart';
 
-/// What the server does with the add once [_SlowItems.release] completes.
+/// What the add turns out to be once [_SlowItems.release] completes.
 enum _Save {
   /// A new row `saved-1`.
   fresh,
 
-  /// The list had a "Haferflocken" the device did not know yet (`old-1`,
-  /// quantity 1): the server adds the quantity to it.
+  /// The add joined `old-1`, a row the list had before the add (quantity
+  /// 1, see [_oldOats]), which now has the added quantity on top.
   merge,
 
-  /// Another member put "Haferflocken" (quantity 1) on a moment ago and
-  /// realtime has not brought it yet: the server adds to that new row
-  /// (`other-1`, made now).
-  mergeFresh,
-
-  /// Saved, but the row is not in the list afterwards.
+  /// Saved, but the notifier hands back no row.
   lost,
 
   /// The write fails (offline): the optimistic row goes again.
   fail,
 }
 
-/// Puts the offer on the list the way the server would, but only once
-/// [release] completes: the optimistic row first, then [save].
+/// The row a [_Save.merge] joins: on the list before the add. Ticked off,
+/// so the offer still takes the add path (an open "Haferflocken" would get
+/// the offer attached); this fake joins it anyway, as a stand-in for the
+/// notifier joining an open row of the same name and unit.
+ShoppingItemModel get _oldOats => ShoppingItemModel(
+  id: 'old-1',
+  listId: testListId,
+  name: 'Haferflocken',
+  isChecked: true,
+  createdAt: DateTime(2026, 11, 1),
+  updatedAt: DateTime(2026, 11, 1),
+);
+
+/// Puts the offer on the list like `ItemsNotifier.addItem`, but only once
+/// [release] completes: the optimistic row first, then [save], and hands
+/// back the row the add became.
 class _SlowItems extends RecordingItemsNotifier {
   _SlowItems(super.items, {this.save = _Save.fresh, this.also = const []});
 
@@ -71,7 +81,7 @@ class _SlowItems extends RecordingItemsNotifier {
   ];
 
   @override
-  Future<void> addItem({
+  Future<ShoppingItemModel?> addItem({
     required String name,
     double quantity = 1.0,
     String? unit,
@@ -117,22 +127,22 @@ class _SlowItems extends RecordingItemsNotifier {
         if (before != null) state = AsyncData(before);
         throw Exception('offline');
       case _Save.fresh:
-        state = AsyncData(
-          _withRealtime([...base, row('saved-1', quantity, now)]),
-        );
+        final saved = row('saved-1', quantity, now);
+        state = AsyncData(_withRealtime([...base, saved]));
+        return saved;
       case _Save.merge:
+        final joined = row('old-1', 1 + quantity, DateTime(2026, 11, 1));
         state = AsyncData(
           _withRealtime([
-            ...base,
-            row('old-1', 1 + quantity, DateTime(2026, 11, 1)),
+            for (final r in base)
+              if (r.id != joined.id) r,
+            joined,
           ]),
         );
-      case _Save.mergeFresh:
-        state = AsyncData(
-          _withRealtime([...base, row('other-1', 1 + quantity, now)]),
-        );
+        return joined;
       case _Save.lost:
         state = AsyncData(_withRealtime(base));
+        return null;
     }
   }
 }
@@ -286,7 +296,7 @@ void main() {
   testWidgets('a merge, undone after the save: the quantity goes back', (
     tester,
   ) async {
-    final notifier = _SlowItems(const [], save: _Save.merge);
+    final notifier = _SlowItems([_oldOats], save: _Save.merge);
     await _pumpButton(tester, notifier, _addOats);
     await _tapAdd(tester);
     notifier.release.complete();
@@ -305,7 +315,7 @@ void main() {
   testWidgets('a merge, undone before the save: the quantity goes back too', (
     tester,
   ) async {
-    final notifier = _SlowItems(const [], save: _Save.merge);
+    final notifier = _SlowItems([_oldOats], save: _Save.merge);
     await _pumpButton(tester, notifier, _addOats);
     await _tapAdd(tester);
     await tester.tap(find.text('Widerrufen'));
@@ -320,23 +330,38 @@ void main() {
     expect(find.text(_merged), findsOneWidget);
   });
 
-  testWidgets('a merge into a row made a moment ago is never deleted', (
+  // G4 C1: the row comes from the notifier. Guessed by name, unit, time and
+  // quantity, the other member's identical row (arriving last) was taken.
+  testWidgets("another member's identical row made a moment ago stays", (
     tester,
   ) async {
-    final notifier = _SlowItems(const [], save: _Save.mergeFresh);
+    final notifier = _SlowItems(const [], also: [_oatsRow('other-1')]);
     await _pumpButton(tester, notifier, _addOats);
     await _tapAdd(tester);
-    notifier.release.complete();
-    await tester.pump();
-    await tester.pump();
-    await tester.tap(find.text('Widerrufen'));
-    await tester.pumpAndSettle();
+    await _saveThenUndo(tester, notifier);
     expect(
       notifier.deleted,
-      isEmpty,
+      ['saved-1'],
       reason: 'the other member\'s Haferflocken stays',
     );
-    expect(notifier.updates.single.$1, 'other-1');
+    expect(notifier.updates, isEmpty);
+  });
+
+  testWidgets('a merge is told by the row the notifier hands back', (
+    tester,
+  ) async {
+    // Realtime brings another member's row with the joined row's quantity:
+    // still the joined row "old-1" is the one that goes back.
+    final notifier = _SlowItems(
+      [_oldOats],
+      save: _Save.merge,
+      also: [_oatsRow('other-1', quantity: 2)],
+    );
+    await _pumpButton(tester, notifier, _addOats);
+    await _tapAdd(tester);
+    await _saveThenUndo(tester, notifier);
+    expect(notifier.deleted, isEmpty);
+    expect(notifier.updates.single.$1, 'old-1');
     expect(notifier.updates.single.$2, {'quantity': 1.0});
     expect(find.text(_merged), findsOneWidget);
   });
@@ -472,7 +497,7 @@ void main() {
   testWidgets('"Angebot gilt dort nicht", merged: no word about a price', (
     tester,
   ) async {
-    final notifier = _SlowItems(const [], save: _Save.merge);
+    final notifier = _SlowItems([_oldOats], save: _Save.merge);
     await _pumpButton(
       tester,
       notifier,
@@ -504,8 +529,8 @@ void main() {
     expect(find.textContaining('Angebotspreis'), findsNothing);
   });
 
-  // Final review F3, minor 1: the saved row is found by name, unit and
-  // time, never in a row that was there before or is ticked off.
+  // Final review F3, minor 1: undo never touches a row that was there
+  // before, is ticked off or belongs to someone else.
   group('undo finds the right row', () {
     testWidgets('a row of another unit made a moment ago stays', (
       tester,
@@ -527,7 +552,7 @@ void main() {
 
     testWidgets('a merge never shrinks a row of another unit', (tester) async {
       final notifier = _SlowItems(
-        const [],
+        [_oldOats],
         save: _Save.merge,
         also: [
           _oatsRow(

@@ -24,8 +24,8 @@ import 'package:shoply/presentation/providers/app_flags_provider.dart';
 import 'package:shoply/presentation/providers/article_image_settings_provider.dart';
 import 'package:shoply/presentation/providers/offer_display_prefs_provider.dart';
 import 'package:shoply/presentation/providers/price_comparison_provider.dart';
+import 'package:shoply/presentation/screens/lists/widgets/add_suggestions.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_data.dart';
-import 'package:shoply/presentation/screens/lists/widgets/list_maybe_also.dart';
 import 'package:shoply/presentation/screens/profile/settings/data/list_preferences.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_home_data.dart';
 import 'package:shoply/presentation/screens/recipes/recipes_screen.dart';
@@ -417,7 +417,7 @@ List<Override> listScreenOverrides(PerfImageServer images) => [
   isOfflineProvider.overrideWithValue(false),
   offersAvailableProvider.overrideWithValue(false),
   listDetailActionsProvider.overrideWithValue(const _NoActions()),
-  maybeAlsoSourceProvider.overrideWithValue(const []),
+  addRestockNamesProvider.overrideWithValue(const []),
   listPreferencesProvider.overrideWith(
     (ref) =>
         ListPreferencesNotifier(null)

@@ -766,7 +766,14 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     return null;
   }
 
-  Future<void> addItem({
+  /// Puts [name] on the list, or raises the open row of the same name and
+  /// unit by [quantity]. Returns the row the add became, as the list shows
+  /// it once the first try is answered: the new row or the joined one with
+  /// its raised amount (the server's row once sent, the optimistic one
+  /// while it waits offline). A joined row keeps its id; a new row's id was
+  /// not on the list before the call. Null only when nothing was added.
+  /// Rethrows when the server refuses the add.
+  Future<ShoppingItemModel?> addItem({
     required String name,
     double quantity = 1.0,
     String? unit,
@@ -797,7 +804,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     push: ItemWritePush.added,
   );
 
-  Future<void> _add({
+  Future<ShoppingItemModel> _add({
     required String name,
     required double quantity,
     String? unit,
@@ -867,8 +874,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       // "Milch" while an open "Milch" is on the list: that row's amount
       // goes up by [quantity], counted on the server's amount when sent;
       // [placeholder] is the row it becomes should that row be gone.
-      await _queued(
-        itemId: target.id,
+      return _queuedAdd(
         write: ItemWrite.increase(
           listId: listId,
           itemId: target.id,
@@ -887,15 +893,17 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
                   })
                 : i,
         ],
+        shown: _patched(target, {
+          'quantity': target.quantity + quantity,
+          ...priceColumns,
+        }),
       );
-      return;
     }
 
     // The row's id is made here and sent with the insert: a repeated try
     // finds the row instead of adding it twice, and every later write of
     // the queue reaches exactly this row.
-    await _queued(
-      itemId: placeholder.id,
+    return _queuedAdd(
       write: ItemWrite.add(
         placeholder: placeholder,
         userId: _userId,
@@ -903,7 +911,41 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
         request: request,
       ),
       optimistic: (items) => [...items, placeholder],
+      shown: placeholder,
     );
+  }
+
+  /// [_queued] for an add or increase, returning the row it became: the
+  /// server's row once sent (its id may be the server's own), else the row
+  /// the list shows (raised, or its own row when the raised one is gone),
+  /// else [shown], the optimistic row (list not loaded, or left meanwhile).
+  Future<ShoppingItemModel> _queuedAdd({
+    required ItemWrite write,
+    required List<ShoppingItemModel> Function(List<ShoppingItemModel> items)
+    optimistic,
+    required ShoppingItemModel shown,
+  }) async {
+    ShoppingItemModel? saved;
+    // Sync broadcast: the answer arrives before the first try's waiter.
+    final sent = _queue.events.listen((event) {
+      if (event is ItemWriteSent && event.write.id == write.id) {
+        saved = event.saved;
+      }
+    });
+    try {
+      await _queued(itemId: write.itemId, write: write, optimistic: optimistic);
+    } finally {
+      unawaited(sent.cancel());
+    }
+    final server = saved;
+    if (server != null) return (mounted ? _row(server.id) : null) ?? server;
+    if (mounted) {
+      for (final id in [write.itemId, ?write.rowModel?.id]) {
+        final row = _row(id);
+        if (row != null) return row;
+      }
+    }
+    return shown;
   }
 
   /// Puts reviewed items (photo import) on the list one after the other,

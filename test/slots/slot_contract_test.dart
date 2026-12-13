@@ -25,7 +25,6 @@ import 'package:shoply/presentation/screens/lists/widgets/item_offer_badge.dart'
 import 'package:shoply/presentation/screens/lists/widgets/item_offer_card.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_offer_count_badge.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_offer_summary.dart';
-import 'package:shoply/presentation/screens/lists/widgets/offer_suggestions_bar.dart';
 import 'package:shoply/presentation/screens/lists/widgets/store_chip.dart';
 import 'package:shoply/presentation/screens/recipes/widgets/recipe_offers_card.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
@@ -34,6 +33,7 @@ import 'package:shoply/presentation/widgets/article_image.dart';
 import 'package:shoply/presentation/widgets/deals/offers_setup_step.dart';
 
 import '../screens/calories/calorie_fakes.dart';
+import '../screens/offers/typed_offer_probe.dart';
 
 /// P0.3 (request A-2, contract 3.3): the slot widgets Teil A builds the new
 /// screens against. Offer slots stay empty, and never ask the offers source,
@@ -92,13 +92,15 @@ void main() {
       ...spy.overrides,
     ];
 
-    testWidgets('OfferSuggestionsBar', (tester) async {
+    testWidgets('typedOfferFor (the typed chip\'s price badge)', (
+      tester,
+    ) async {
       await _pumpSlot(
         tester,
-        OfferSuggestionsBar(listId: listId, query: 'milch'),
+        const TypedOfferProbe(listId: listId, typed: 'milch'),
         overrides: offersOff(),
       );
-      _expectEmpty(tester, find.byType(OfferSuggestionsBar));
+      _expectEmpty(tester, find.byType(TypedOfferProbe));
       expect(spy.calls, 0, reason: 'no request to the offers source');
     });
 
@@ -164,38 +166,39 @@ void main() {
   });
 
   group('offers hidden on one list', () {
-    testWidgets('OfferSuggestionsBar stays empty and asks nothing', (
-      tester,
-    ) async {
+    testWidgets('typedOfferFor has no badge and asks nothing', (tester) async {
       final spy = _OfferSourceSpy(offer);
       SharedPreferences.setMockInitialValues({
         hiddenOfferListsPrefsKey: [listId],
       });
       await _pumpSlot(
         tester,
-        OfferSuggestionsBar(listId: listId, query: 'milch'),
+        const TypedOfferProbe(listId: listId, typed: 'milch'),
         overrides: [
           offersAvailableProvider.overrideWithValue(true),
           ...spy.overrides,
         ],
       );
-      _expectEmpty(tester, find.byType(OfferSuggestionsBar));
+      _expectEmpty(tester, find.byType(TypedOfferProbe));
       expect(spy.calls, 0);
     });
   });
 
-  group('OfferSuggestionsBar with offers on', () {
-    testWidgets('shows the offers of the query', (tester) async {
+  group('typedOfferFor with offers on', () {
+    testWidgets('the typed text gets the price of the market\'s offer', (
+      tester,
+    ) async {
       final spy = _OfferSourceSpy(offer);
       await _pumpSlot(
         tester,
-        OfferSuggestionsBar(listId: listId, query: 'milch'),
+        const TypedOfferProbe(listId: listId, typed: 'milch'),
         overrides: [
           offersAvailableProvider.overrideWithValue(true),
           ...spy.overrides,
         ],
       );
-      expect(find.text('Weidemilch 1,5 %'), findsOneWidget);
+      expect(find.text('€0.99'), findsOneWidget);
+      expect(spy.calls, greaterThan(0));
     });
 
     testWidgets('adds the tapped offer to its list', (tester) async {
@@ -203,7 +206,7 @@ void main() {
       final items = _RecordingItemsNotifier(listId);
       await _pumpSlot(
         tester,
-        const OfferSuggestionsBar(listId: listId, query: 'milch'),
+        const TypedOfferProbe(listId: listId, typed: 'milch'),
         overrides: [
           offersAvailableProvider.overrideWithValue(true),
           currentUserProvider.overrideWith((ref) async => null),
@@ -211,7 +214,7 @@ void main() {
           ...spy.overrides,
         ],
       );
-      await tester.tap(find.text('Weidemilch 1,5 %'));
+      await tester.tap(find.text('€0.99'));
       await tester.pump();
 
       expect(items.added, hasLength(1));
@@ -659,7 +662,7 @@ class _RecordingItemsNotifier extends ItemsNotifier {
   Future<void> loadItems() async {}
 
   @override
-  Future<void> addItem({
+  Future<ShoppingItemModel?> addItem({
     required String name,
     double quantity = 1.0,
     String? unit,
@@ -680,6 +683,7 @@ class _RecordingItemsNotifier extends ItemsNotifier {
       retailer: priceRetailer,
       autoParse: autoParse,
     ));
+    return null;
   }
 }
 

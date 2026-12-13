@@ -34,8 +34,16 @@ export 'package:shoply/presentation/screens/lists/widgets/list_offer_count_badge
     show ListOfferCountBadge;
 export 'package:shoply/presentation/screens/lists/widgets/list_offer_summary.dart'
     show ListOfferSummary;
+// The offer for the typed text: a price badge on the "as typed" chip and
+// the postcode chip (G4, decision 6).
 export 'package:shoply/presentation/screens/lists/widgets/offer_suggestions_bar.dart'
-    show OfferSuggestionsBar;
+    show
+        TypedOfferMatch,
+        addTypedOffer,
+        openPostcodeHint,
+        openTypedOffer,
+        postcodeHintVisible,
+        typedOfferFor;
 export 'package:shoply/presentation/screens/lists/widgets/store_chip.dart'
     show StoreChip;
 // "Markt wählen" (S2) for the list info row "Markt" and "Neue Liste"; the

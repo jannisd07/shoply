@@ -3,21 +3,31 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
-import 'package:shoply/presentation/screens/lists/widgets/add_suggestion_panel.dart';
+import 'package:shoply/presentation/screens/lists/widgets/add_suggestions.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_composer.dart';
+import 'package:shoply/presentation/screens/lists/widgets/list_maybe_also.dart';
+import 'package:shoply/presentation/screens/offers/offer_detail_screen.dart';
+import 'package:shoply/presentation/screens/offers/region_screen.dart';
+import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
 import 'package:shoply/presentation/widgets/common/liquid_glass_container.dart';
 import 'package:shoply/presentation/widgets/design/add_item_accessory.dart';
+import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/glass_surface.dart';
+import 'package:shoply/presentation/widgets/design/suggestion_chips.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 
 import '../../layout/layout_matrix.dart';
+import '../offers/offer_test_harness.dart';
 
 /// A3 for the add field of the list: on iOS the old composer clipped its
 /// text (owner's mother, iPhone 13 Pro, display zoom "Larger Text" =
 /// 320 pt, and larger text sizes at 390 pt). The list's [ListDetailComposer]
 /// must never be shorter than its text at any width from 320 to 440 pt and
 /// any text size up to 3.1×, with and without the "≈ … €" sum.
+///
+/// G4: the glass suggestion chips above it (start chips, the typed text,
+/// completions, the offer badge, the postcode chip).
 const _long = 'Laktosefreie Bio-Vollmilch 3,8 % für den Kaffee am Morgen';
 const _sum = '≈ 23,80 €';
 
@@ -29,7 +39,7 @@ Future<void> _pump(
   TextEditingController? controller,
   FocusNode? focus,
   ValueChanged<String>? onSubmitted,
-  List<Override> overrides = const [],
+  List<Override>? chips,
   bool Function()? refocusAllowed,
 }) async {
   await loadLayoutFonts();
@@ -44,7 +54,10 @@ Future<void> _pump(
     ProviderScope(
       overrides: [
         offersAvailableProvider.overrideWithValue(false),
-        ...overrides,
+        offersRemoteEnabledProvider.overrideWithValue(false),
+        authUserIdProvider.overrideWithValue(null),
+        // Typing focuses the field, and the chips read the list's items.
+        ...chips ?? _chipOverrides(),
       ],
       child: layoutHarness(
         layout,
@@ -89,13 +102,93 @@ class _Items extends StateNotifier<AsyncValue<List<ShoppingItemModel>>>
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-List<Override> _panelOverrides({
+/// "Nicht mehr vorschlagen" without storage: records every hidden name.
+class _RecordingHidden extends MaybeAlsoHiddenNotifier {
+  _RecordingHidden(Ref ref, this.log) : super(ref, null);
+
+  final List<String> log;
+
+  @override
+  void hide(String name) {
+    log.add(name);
+    super.hide(name);
+  }
+}
+
+/// The chip sources (B's providers) without a server.
+List<Override> _chipOverrides({
   List<ShoppingItemModel> items = const [],
   List<String> frequent = const [],
+  List<String> restock = const [],
+  List<String>? hiddenLog,
 }) => [
   itemsNotifierProvider.overrideWith((ref, id) => _Items(items)),
   addFrequentItemNamesProvider.overrideWith((ref) async => frequent),
+  addRestockNamesProvider.overrideWithValue(restock),
+  addTripCandidatesProvider.overrideWithValue(const []),
+  maybeAlsoHiddenProvider.overrideWith(
+    (ref) => _RecordingHidden(ref, hiddenLog ?? <String>[]),
+  ),
 ];
+
+/// The chips the row was given (in order; the row shows those that fit).
+List<SuggestionChipData> _chips(WidgetTester tester) {
+  final row = find.byType(SuggestionChipRow);
+  if (row.evaluate().isEmpty) return const [];
+  return tester.widget<SuggestionChipRow>(row).chips;
+}
+
+List<String> _labels(WidgetTester tester) => [
+  for (final chip in _chips(tester)) chip.label,
+];
+
+/// A visible chip by its text (not the field's own text).
+Finder _chip(String label) => find.descendant(
+  of: find.byType(SuggestionChipRow),
+  matching: find.text(label),
+);
+
+/// The composer on a stand-in list in Teil B's offer harness (router,
+/// toasts, German), focused. Offers come from [overrides] (`offersOn`).
+Future<
+  ({TextEditingController controller, FocusNode focus, List<String> submitted})
+>
+_pumpWithOffers(WidgetTester tester, List<Override> overrides) async {
+  final controller = TextEditingController();
+  final focus = FocusNode();
+  addTearDown(controller.dispose);
+  addTearDown(focus.dispose);
+  final submitted = <String>[];
+  await pumpOffers(
+    tester,
+    SizedBox(
+      width: 390,
+      height: 520,
+      child: Stack(
+        children: [
+          AccessoryDock(
+            child: ListDetailComposer(
+              listId: testListId,
+              controller: controller,
+              focusNode: focus,
+              onSubmitted: submitted.add,
+            ),
+          ),
+        ],
+      ),
+    ),
+    overrides: [
+      ...overrides,
+      authUserIdProvider.overrideWithValue(null),
+      addFrequentItemNamesProvider.overrideWith((ref) async => const []),
+      addRestockNamesProvider.overrideWithValue(const []),
+      addTripCandidatesProvider.overrideWithValue(const []),
+    ],
+  );
+  focus.requestFocus();
+  await tester.pumpAndSettle();
+  return (controller: controller, focus: focus, submitted: submitted);
+}
 
 void _expectFieldNotClipped(WidgetTester tester, String label) {
   final box = tester.renderObject<RenderBox>(find.byType(CupertinoTextField));
@@ -202,47 +295,85 @@ void main() {
       await tester.pump();
       expect(submitted, ['2 Milch']);
     });
-
-    testWidgets('offer suggestions appear from two letters, after a pause', (
-      tester,
-    ) async {
-      final controller = TextEditingController();
-      addTearDown(controller.dispose);
-      await _pump(tester, layout: layout, controller: controller);
-      expect(find.byType(OfferSuggestionsBar), findsNothing);
-
-      controller.text = 'M';
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byType(OfferSuggestionsBar), findsNothing);
-
-      controller.text = 'Mi';
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(
-        find.byType(OfferSuggestionsBar),
-        findsNothing,
-        reason: 'waits for the typing pause',
-      );
-      await tester.pump(const Duration(milliseconds: 300));
-      final bar = tester.widget<OfferSuggestionsBar>(
-        find.byType(OfferSuggestionsBar),
-      );
-      expect(bar.listId, 'l1');
-      expect(bar.query, 'Mi');
-
-      // A tapped offer is added by Teil B, then the field empties.
-      bar.onAdded!();
-      await tester.pump();
-      expect(controller.text, isEmpty);
-      expect(find.byType(OfferSuggestionsBar), findsNothing);
-    });
   });
 
-  group('A-C4 suggestion panel', () {
+  group('G4 suggestion chips', () {
     const layout = LayoutCase(width: 390, scale: 1);
 
-    testWidgets('before the first letter: the start suggestions', (
+    testWidgets('before the first letter: own items, then the fixed ones, '
+        'none open on the list', (tester) async {
+      final submitted = <String>[];
+      final focus = FocusNode();
+      final controller = TextEditingController();
+      addTearDown(focus.dispose);
+      addTearDown(controller.dispose);
+      await _pump(
+        tester,
+        layout: layout,
+        focus: focus,
+        controller: controller,
+        onSubmitted: submitted.add,
+        chips: _chipOverrides(
+          items: [_item('Eggs'), _item('Bread', checked: true)],
+          frequent: ['Tofu'],
+        ),
+      );
+      expect(
+        find.byType(SuggestionChipRow),
+        findsNothing,
+        reason: 'no keyboard, no chips',
+      );
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+
+      // "Eggs" is open on the list already; a checked "Bread" is not.
+      expect(_labels(tester), ['Tofu', 'Milk', 'Bread', 'Bananas', 'Butter']);
+      final first = _chips(tester).first;
+      expect(first.primary, isFalse);
+      expect(first.badge, isNull);
+      expect(first.semanticLabel, 'Add Tofu');
+      expect(first.onLongPress, isNotNull);
+      expect(
+        tester
+            .widget<SuggestionChipRow>(find.byType(SuggestionChipRow))
+            .semanticLabel,
+        'Suggestions',
+      );
+
+      await tester.tap(_chip('Tofu'));
+      await tester.pump();
+      expect(submitted, ['Tofu']);
+      expect(controller.text, isEmpty, reason: 'the empty field stays');
+      expect(focus.hasFocus, isTrue, reason: 'the keyboard stays');
+    });
+
+    testWidgets('rhythm and own items replace the fixed ones from five', (
       tester,
     ) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await _pump(
+        tester,
+        layout: layout,
+        focus: focus,
+        chips: _chipOverrides(
+          restock: ['Joghurt'],
+          frequent: ['Hafermilch', 'Tofu', 'Äpfel', 'Kaffee'],
+        ),
+      );
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(_labels(tester), [
+        'Joghurt',
+        'Hafermilch',
+        'Tofu',
+        'Äpfel',
+        'Kaffee',
+      ]);
+    });
+
+    testWidgets('typing: the typed text first and tinted, then at most two '
+        'completions with the quantity kept', (tester) async {
       final submitted = <String>[];
       final focus = FocusNode();
       addTearDown(focus.dispose);
@@ -251,29 +382,74 @@ void main() {
         layout: layout,
         focus: focus,
         onSubmitted: submitted.add,
-        overrides: _panelOverrides(
-          items: [_item('Eggs'), _item('Bread', checked: true)],
+        chips: _chipOverrides(
+          frequent: ['Milchreis', 'Milchschnitte', 'Milchbrötchen', 'Mehl'],
         ),
       );
-      expect(find.byType(AddSuggestionPanel), findsNothing);
       focus.requestFocus();
       await tester.pump();
-      await tester.pump();
-      // "Eggs" is open on the list already; a checked "Bread" is not.
-      for (final name in ['Milk', 'Bread', 'Bananas', 'Butter']) {
-        expect(find.text(name), findsOneWidget, reason: name);
-      }
-      expect(find.text('Eggs'), findsNothing);
-      await tester.tap(find.text('Bananas'));
-      expect(submitted, ['Bananas']);
 
-      // Typing replaces them.
-      await tester.enterText(find.byType(CupertinoTextField), 'M');
+      // Slot 0 is always exactly the typed text: nothing moves under the
+      // finger while typing.
+      for (final typed in ['2', '2 M', '2 Mi', '2 Mil']) {
+        await tester.enterText(find.byType(CupertinoTextField), typed);
+        await tester.pump();
+        final first = _chips(tester).first;
+        expect(first.label, typed);
+        expect(first.primary, isTrue, reason: typed);
+        expect(first.semanticLabel, 'Add $typed');
+        expect(first.badge, isNull, reason: 'no offers');
+        expect(first.onLongPress, isNull, reason: 'no offer to open');
+      }
+      expect(_labels(tester), ['2 Mil', '2 Milchreis', '2 Milchschnitte']);
+      expect(_chips(tester).skip(1).any((c) => c.primary), isFalse);
+      expect(_chips(tester)[1].semanticLabel, 'Add 2 Milchreis');
+
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('2 Milchreis'));
       await tester.pump();
-      expect(find.text('Butter'), findsNothing);
+      expect(submitted, ['2 Milchreis']);
+
+      await tester.tap(_chip('2 Mil'));
+      await tester.pump();
+      expect(submitted, ['2 Milchreis', '2 Mil'], reason: 'same as Return');
+      expect(focus.hasFocus, isTrue);
+
+      focus.unfocus();
+      // Focus changes apply after the next frame, the row goes one later.
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(SuggestionChipRow), findsNothing);
     });
 
-    testWidgets('five own frequent items replace the fixed ones', (
+    testWidgets('long press on a start chip: "Don’t suggest again" hides it', (
+      tester,
+    ) async {
+      final hidden = <String>[];
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await _pump(
+        tester,
+        layout: layout,
+        focus: focus,
+        chips: _chipOverrides(hiddenLog: hidden),
+      );
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(_labels(tester), contains('Milk'));
+
+      await tester.longPress(_chip('Milk'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Don’t suggest again'));
+      await tester.pumpAndSettle();
+
+      expect(hidden, ['Milk']);
+      expect(focus.hasFocus, isTrue, reason: 'the keyboard comes back');
+      expect(_labels(tester), isNot(contains('Milk')));
+      expect(_labels(tester), contains('Bread'));
+    });
+
+    testWidgets('focus comes back after a route opened from the add field', (
       tester,
     ) async {
       final focus = FocusNode();
@@ -282,49 +458,12 @@ void main() {
         tester,
         layout: layout,
         focus: focus,
-        overrides: _panelOverrides(
-          frequent: ['Hafermilch', 'Tofu', 'Äpfel', 'Kaffee', 'Reis', 'Salz'],
-        ),
-      );
-      focus.requestFocus();
-      await tester.pumpAndSettle();
-      for (final name in ['Hafermilch', 'Tofu', 'Äpfel', 'Kaffee', 'Reis']) {
-        expect(find.text(name), findsOneWidget, reason: name);
-      }
-      expect(find.text('Salz'), findsNothing);
-      expect(find.text('Milk'), findsNothing);
-    });
-
-    testWidgets('fewer than five own items: the fixed ones', (tester) async {
-      final focus = FocusNode();
-      addTearDown(focus.dispose);
-      await _pump(
-        tester,
-        layout: layout,
-        focus: focus,
-        overrides: _panelOverrides(frequent: ['Tofu']),
-      );
-      focus.requestFocus();
-      await tester.pumpAndSettle();
-      expect(find.text('Milk'), findsOneWidget);
-      expect(find.text('Tofu'), findsNothing);
-    });
-
-    testWidgets('focus comes back after a route opened from the panel', (
-      tester,
-    ) async {
-      final focus = FocusNode();
-      addTearDown(focus.dispose);
-      await _pump(
-        tester,
-        layout: layout,
-        focus: focus,
-        overrides: _panelOverrides(),
+        chips: _chipOverrides(),
       );
       focus.requestFocus();
       await tester.pump();
       final context = tester.element(find.byType(ListDetailComposer));
-      // Like "Postleitzahl festlegen": keyboard down, then the route.
+      // Like the postcode chip: keyboard down, then the route.
       focus.unfocus();
       Navigator.of(
         context,
@@ -345,7 +484,7 @@ void main() {
           tester,
           layout: layout,
           focus: focus,
-          overrides: _panelOverrides(),
+          chips: _chipOverrides(),
           refocusAllowed: () => false,
         );
         focus.requestFocus();
@@ -371,7 +510,7 @@ void main() {
         tester,
         layout: layout,
         focus: focus,
-        overrides: _panelOverrides(),
+        chips: _chipOverrides(),
       );
       final context = tester.element(find.byType(ListDetailComposer));
       Navigator.of(
@@ -382,56 +521,103 @@ void main() {
       await tester.pumpAndSettle();
       expect(focus.hasFocus, isFalse);
     });
+  });
 
-    testWidgets('B block: at most five rows high, scrolls inside', (
-      tester,
-    ) async {
-      await loadLayoutFonts();
-      tester.view.physicalSize = const Size(390 * 3, kLayoutHeight * 3);
-      tester.view.devicePixelRatio = 3;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        layoutHarness(
-          layout,
-          const Align(
-            alignment: Alignment.bottomCenter,
-            child: AddSuggestionPanel(
-              offers: SizedBox(height: 2000, child: Text('offers')),
-            ),
-          ),
-        ),
+  group('G4 offers on the typed chip', () {
+    final offer = testOffer();
+
+    testWidgets('the badge follows the typed text; a tap adds the item with '
+        'the offer and empties the field', (tester) async {
+      final notifier = RecordingItemsNotifier(const []);
+      final field = await _pumpWithOffers(
+        tester,
+        offersOn(notifier: notifier, suggestions: [offer]),
       );
-      final height = tester.getSize(find.byType(AddSuggestionPanel)).height;
-      expect(height, lessThanOrEqualTo(kAddPanelMaxRows * 52 + 0.5));
-      expect(height, greaterThan(0));
-      expect(find.byType(SingleChildScrollView), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      final input = find.byType(CupertinoTextField);
+
+      await tester.enterText(input, 'Milch');
+      await tester.pumpAndSettle();
+      expect(_chips(tester).first.badge, '0,99 €');
+      expect(_chips(tester).first.onLongPress, isNotNull);
+
+      // Only for an offer of this text.
+      await tester.enterText(input, 'Brot');
+      await tester.pumpAndSettle();
+      expect(_chips(tester).first.label, 'Brot');
+      expect(_chips(tester).first.badge, isNull);
+
+      await tester.enterText(input, '2 Milch');
+      await tester.pumpAndSettle();
+      expect(_chips(tester).first.label, '2 Milch');
+      expect(_chips(tester).first.badge, '0,99 €');
+
+      await tester.tap(_chip('2 Milch'));
+      await tester.pumpAndSettle();
+      final added = notifier.added.single;
+      expect(added.name, 'Milch');
+      expect(added.quantity, 2);
+      expect(added.price, 0.99);
+      expect(field.submitted, isEmpty, reason: 'added by Teil B, not Return');
+      expect(field.controller.text, isEmpty);
     });
 
-    testWidgets('nothing to show: no panel', (tester) async {
-      await tester.pumpWidget(
-        layoutHarness(layout, const AddSuggestionPanel()),
-      );
-      expect(find.byType(SingleChildScrollView), findsNothing);
+    testWidgets('a long press on the typed chip opens the offer', (
+      tester,
+    ) async {
+      await _pumpWithOffers(tester, offersOn(suggestions: [offer]));
+      await tester.enterText(find.byType(CupertinoTextField), 'Milch');
+      await tester.pumpAndSettle();
+      await tester.longPress(_chip('Milch'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OfferDetailScreen), findsOneWidget);
+    });
+
+    testWidgets('without a postcode: the postcode chip once, after the '
+        'typed text', (tester) async {
+      await _pumpWithOffers(tester, offersOn(region: null));
+      final input = find.byType(CupertinoTextField);
+
+      await tester.enterText(input, 'Mi');
+      await tester.pumpAndSettle();
+      final chips = _chips(tester);
+      expect(chips.first.label, 'Mi');
+      expect(chips.first.badge, isNull);
+      expect(chips.where((c) => c.label == 'PLZ für Angebote'), hasLength(1));
+      expect(chips[1].label, 'PLZ für Angebote');
+      expect(chips[1].icon, AvoIcons.location);
+      expect(chips[1].primary, isFalse);
+
+      await tester.enterText(input, 'Milch');
+      await tester.pumpAndSettle();
+      expect(_labels(tester), contains('PLZ für Angebote'));
+
+      // The field empties (the item was added): the chip is done.
+      await tester.enterText(input, '');
+      await tester.pumpAndSettle();
+      expect(_labels(tester), isNot(contains('PLZ für Angebote')));
+      await tester.enterText(input, 'Brot');
+      await tester.pumpAndSettle();
+      expect(_labels(tester), isNot(contains('PLZ für Angebote')));
+    });
+
+    testWidgets('the postcode chip opens the region setting', (tester) async {
+      await _pumpWithOffers(tester, offersOn(region: null));
+      await tester.enterText(find.byType(CupertinoTextField), 'Mi');
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('PLZ für Angebote'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RegionScreen), findsOneWidget);
     });
   });
 
   layoutMatrix(
-    'AddSuggestionPanel start suggestions',
-    (context) => Align(
-      alignment: Alignment.bottomCenter,
-      child: AddSuggestionPanel(
-        starts: const ['Milch', 'Brot', 'Eier', 'Bananen', 'Butter'],
-        onPick: (_) {},
-      ),
-    ),
-    checkTapTargets: true,
-  );
-
-  layoutMatrix(
     'ListDetailComposer with sum',
     (context) => ProviderScope(
-      overrides: [offersAvailableProvider.overrideWithValue(false)],
+      overrides: [
+        offersAvailableProvider.overrideWithValue(false),
+        offersRemoteEnabledProvider.overrideWithValue(false),
+        authUserIdProvider.overrideWithValue(null),
+      ],
       child: SizedBox(
         height: kLayoutHeight,
         child: Stack(

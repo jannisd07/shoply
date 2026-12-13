@@ -19,7 +19,6 @@ void main() {
     );
     final widgets = <Widget>[
       const StoreChip(listId: 'l'),
-      OfferSuggestionsBar(listId: 'l', query: 'milch', onAdded: () {}),
       ItemOfferBadge(listId: 'l', item: item, compact: true),
       ItemOfferCard(listId: 'l', item: item),
       const ListOfferSummary(listId: 'l'),
@@ -27,12 +26,11 @@ void main() {
       ArticleImage(item: item, size: 88, radius: 20),
       OffersSetupStep(onDone: () {}),
     ];
-    expect(widgets, hasLength(8));
+    expect(widgets, hasLength(7));
 
     final Future<bool> Function(BuildContext, String) checkout =
         openCheckoutFlow;
-    final Future<void> Function(BuildContext, Recipe) logRecipe =
-        openLogRecipe;
+    final Future<void> Function(BuildContext, Recipe) logRecipe = openLogRecipe;
     final Future<void> Function(WidgetRef, String, bool) hide =
         setOffersHiddenForList;
     final ProviderListenable<bool> hidden = offersHiddenForListProvider('l');
@@ -46,6 +44,32 @@ void main() {
     ];
     expect([checkout, logRecipe, hide, hidden, store, restock], hasLength(6));
     expect(providers, hasLength(3));
+  });
+
+  test('the typed offer replaces OfferSuggestionsBar (G4)', () {
+    final TypedOfferMatch? Function(
+      WidgetRef, {
+      required String listId,
+      required String typed,
+    })
+    match = typedOfferFor;
+    final Future<void> Function(
+      BuildContext,
+      WidgetRef, {
+      required String listId,
+      required TypedOfferMatch match,
+    })
+    add = addTypedOffer;
+    final void Function(
+      BuildContext,
+      WidgetRef, {
+      required String listId,
+      required TypedOfferMatch match,
+    })
+    open = openTypedOffer;
+    final bool Function(WidgetRef, String) hint = postcodeHintVisible;
+    final void Function(BuildContext, WidgetRef) openHint = openPostcodeHint;
+    expect([match, add, open, hint, openHint], hasLength(5));
   });
 
   test('the recipe slots take a recipe, a list and an ingredient', () {

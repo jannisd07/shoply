@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,8 +12,9 @@ import 'package:shoply/data/repositories/item_repository.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
 import 'package:shoply/data/services/item_write_queue.dart';
 import 'package:shoply/presentation/screens/lists/list_detail_screen.dart';
+import 'package:shoply/presentation/screens/lists/widgets/add_suggestions.dart';
 import 'package:shoply/presentation/screens/lists/widgets/list_detail_data.dart';
-import 'package:shoply/presentation/screens/lists/widgets/list_maybe_also.dart';
+import 'package:shoply/presentation/screens/lists/widgets/list_detail_parts.dart';
 import 'package:shoply/presentation/screens/onboarding/onboarding_steps.dart';
 import 'package:shoply/presentation/screens/profile/settings/data/list_preferences.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
@@ -21,8 +23,10 @@ import 'package:shoply/presentation/widgets/design/add_item_accessory.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/empty_state.dart';
 import 'package:shoply/presentation/widgets/design/item_row.dart';
+import 'package:shoply/presentation/widgets/design/row_highlight.dart';
 import 'package:shoply/presentation/widgets/design/skeleton.dart';
 import 'package:shoply/presentation/widgets/design/status_row.dart';
+import 'package:shoply/presentation/widgets/design/suggestion_chips.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
 import 'package:shoply/presentation/widgets/slots/b_slots.dart';
 
@@ -94,6 +98,14 @@ final _items = [
   _item('n', 'Nudeln', category: 'staples', checked: true, order: 5),
 ];
 
+/// 40 open rows in one aisle, then "Zucchini" alone in the last one ("Other"):
+/// that aisle starts far below the screen and is not built at first.
+final _longList = [
+  for (var i = 0; i < 40; i++)
+    _item('v$i', 'Gemüse $i', category: 'fruits_vegetables', order: i),
+  _item('z', 'Zucchini', order: 40),
+];
+
 ShoppingListModel _list({bool shared = true, String owner = 'u1'}) =>
     ShoppingListModel(
       id: _listId,
@@ -125,7 +137,8 @@ class _FakeRepository extends Fake implements ItemRepository {
 
 typedef _Added = ({String name, double quantity, String? unit, bool autoParse});
 
-/// Applies toggles and deletes to its state; records adds; never loads.
+/// Applies toggles, deletes and adds to its state; records adds; never
+/// loads.
 class _FakeItems extends ItemsNotifier {
   _FakeItems(
     ItemRepository repository,
@@ -231,7 +244,7 @@ class _FakeItems extends ItemsNotifier {
   }
 
   @override
-  Future<void> addItem({
+  Future<ShoppingItemModel?> addItem({
     required String name,
     double quantity = 1.0,
     String? unit,
@@ -252,6 +265,32 @@ class _FakeItems extends ItemsNotifier {
       unit: unit,
       autoParse: autoParse,
     ));
+    // Like the notifier: an open row of that name and unit takes the
+    // amount and is handed back; else a new row at the end of "Other".
+    final key = name.trim().toLowerCase();
+    for (final row in _current) {
+      if (row.isChecked ||
+          row.name.trim().toLowerCase() != key ||
+          (row.unit ?? '') != (unit ?? '')) {
+        continue;
+      }
+      final joined = row.copyWith(quantity: row.quantity + quantity);
+      state = AsyncData([
+        for (final i in _current) i.id == row.id ? joined : i,
+      ]);
+      return joined;
+    }
+    final row = _item(
+      'new-${added.length}',
+      name,
+      category: category ?? 'other',
+      quantity: quantity,
+      unit: unit,
+      notes: notes,
+      order: _current.length,
+    );
+    state = AsyncData([..._current, row]);
+    return row;
   }
 }
 
@@ -345,7 +384,7 @@ class _Setup {
     this.offers = false,
     this.offline = false,
     this.arrival,
-    this.maybeAlso = const [],
+    this.restock = const [],
     this.prefs = const ListPreferences(),
   }) : repository = _FakeRepository() {
     notifier = _FakeItems(repository, items ?? AsyncData(_items));
@@ -359,7 +398,9 @@ class _Setup {
   final bool offers;
   final bool offline;
   final OnboardingArrival? arrival;
-  final List<MaybeAlsoSuggestion> maybeAlso;
+
+  /// Due rhythm items (Avo's restock), the first start chips.
+  final List<String> restock;
   final ListPreferences prefs;
   final List<String> members = const ['Lena'];
 
@@ -373,7 +414,10 @@ class _Setup {
     isOfflineProvider.overrideWithValue(offline),
     offersAvailableProvider.overrideWithValue(offers),
     listDetailActionsProvider.overrideWithValue(actions),
-    maybeAlsoSourceProvider.overrideWithValue(maybeAlso),
+    // The add field's chips: local sources only, no network.
+    addRestockNamesProvider.overrideWithValue(restock),
+    addFrequentItemNamesProvider.overrideWith((ref) async => const []),
+    addTripCandidatesProvider.overrideWithValue(const []),
     listPreferencesProvider.overrideWith(
       (ref) => ListPreferencesNotifier(null)..state = prefs,
     ),
@@ -431,6 +475,51 @@ Future<void> _tapCircle(WidgetTester tester, String name) async {
   await tester.tapAt(Offset(rect.left + 30, rect.center.dy));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 50));
+}
+
+/// Types [text] into the add field and presses Return.
+Future<void> _add(WidgetTester tester, String text) async {
+  await tester.enterText(find.byType(EditableText), text);
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+}
+
+/// Lets an add's reveal run: the frame with the row, a jump towards an
+/// aisle off screen, the highlight's own scroll (0.2 s) and the lift above
+/// the add field (0.5 s). The fill holds for 1 s after its scroll.
+Future<void> _reveal(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+/// The fill on the row of [id] while it is lit up ([HighlightableRow]).
+Finder _highlightOf(String id) => find.descendant(
+  of: find.byWidgetPredicate((w) => w is HighlightableRow && w.id == id),
+  matching: find.byType(DecoratedBox),
+);
+
+/// The row [name] stands between the toolbar and the add field with its
+/// chips, nothing covers it.
+void _expectInView(WidgetTester tester, String name) {
+  final row = tester.getRect(_row(name));
+  final toolbar = tester.getRect(find.byType(ListDetailToolbar));
+  var cover = tester
+      .getRect(find.byKey(const ValueKey<String>('accessory-capsule')))
+      .top;
+  final chips = find.byType(SuggestionChipRow);
+  if (chips.evaluate().isNotEmpty) {
+    cover = math.min(cover, tester.getRect(chips).top);
+  }
+  expect(
+    row.top,
+    greaterThanOrEqualTo(toolbar.bottom - 0.5),
+    reason: '$name starts at ${row.top}, the toolbar ends at ${toolbar.bottom}',
+  );
+  expect(
+    row.bottom,
+    lessThanOrEqualTo(cover + 0.5),
+    reason: '$name ends at ${row.bottom}, the add field starts at $cover',
+  );
 }
 
 Finder get _more => find.byWidgetPredicate(
@@ -771,6 +860,9 @@ void main() {
         tester.widget<EditableText>(find.byType(EditableText)).controller.text,
         isEmpty,
       );
+      // The new row's highlight runs out (its scroll, then 1 s).
+      await _reveal(tester);
+      await _settleTimers(tester);
     });
 
     testWidgets('"500 g Mehl" keeps the unit', (tester) async {
@@ -781,6 +873,8 @@ void main() {
       await tester.pump();
       expect(setup.notifier.added.single.unit, 'g');
       expect(setup.notifier.added.single.quantity, 500);
+      await _reveal(tester);
+      await _settleTimers(tester);
     });
 
     testWidgets('a batch with the name of a row just swiped away deletes that '
@@ -852,6 +946,124 @@ void main() {
             .onDictate,
         isNull,
       );
+    });
+  });
+
+  group('added row (G4 §4.8)', () {
+    testWidgets('Return: the new row is lit up above the field, the focus '
+        'stays, no toast', (tester) async {
+      final setup = _Setup();
+      await _pump(tester, setup);
+      await _add(tester, 'Zucchini');
+      await _reveal(tester);
+      final row = setup.notifier.state.value!.last;
+      expect(row.name, 'Zucchini');
+      expect(_highlightOf(row.id), findsOneWidget);
+      _expectInView(tester, 'Zucchini');
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+      expect(
+        find.text(_en('list_detail_added_one', {'name': 'Zucchini'})),
+        findsNothing,
+      );
+      // The fill fades a second after its scroll.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_highlightOf(row.id), findsNothing);
+      await _settleTimers(tester);
+    });
+
+    testWidgets('VoiceOver hears the added item', (tester) async {
+      final setup = _Setup();
+      await _pump(tester, setup);
+      tester.takeAnnouncements();
+      await _add(tester, 'Zucchini');
+      await _reveal(tester);
+      expect(
+        tester.takeAnnouncements().map((a) => a.message),
+        contains(_en('item_added_announcement', {'name': 'Zucchini'})),
+      );
+      await _settleTimers(tester);
+    });
+
+    testWidgets('an add that joins an open row lights that row up, again on '
+        'the next add', (tester) async {
+      final setup = _Setup();
+      await _pump(tester, setup);
+      final rows = setup.notifier.state.value!.length;
+      await _add(tester, '2 Avocados');
+      await _reveal(tester);
+      expect(setup.notifier.state.value!.length, rows, reason: 'no new row');
+      expect(find.text('5 pcs'), findsOneWidget);
+      expect(_highlightOf('a'), findsOneWidget);
+      _expectInView(tester, 'Avocados');
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_highlightOf('a'), findsNothing);
+
+      await _add(tester, 'Avocados');
+      await _reveal(tester);
+      expect(_highlightOf('a'), findsOneWidget, reason: 'lit up again');
+      await _settleTimers(tester);
+    });
+
+    for (final layout in const [
+      LayoutCase(width: 390, scale: 1),
+      LayoutCase(width: 320, scale: 3.1),
+    ]) {
+      testWidgets('a row in an aisle far below is brought above the field at '
+          '$layout', (tester) async {
+        final setup = _Setup(items: AsyncData(_longList));
+        await _pump(tester, setup, layout: layout);
+        expect(_row('Zucchini'), findsNothing, reason: 'aisle not built yet');
+        await _add(tester, 'Zucchini');
+        await _reveal(tester);
+        expect(
+          setup.notifier.state.value!.singleWhere((i) => i.id == 'z').quantity,
+          2,
+        );
+        expect(_row('Zucchini'), findsOneWidget);
+        expect(_highlightOf('z'), findsOneWidget);
+        _expectInView(tester, 'Zucchini');
+        await _settleTimers(tester);
+      });
+    }
+
+    testWidgets('Reduce Motion: no scroll animation, the row is in place at '
+        'once', (tester) async {
+      final setup = _Setup(items: AsyncData(_longList));
+      await _pump(
+        tester,
+        setup,
+        layout: const LayoutCase(width: 390, scale: 1, reduceMotion: true),
+      );
+      await _add(tester, 'Zucchini');
+      // Frames only, no time: the row is found, jumped to and lifted.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+      }
+      expect(_highlightOf('z'), findsOneWidget);
+      _expectInView(tester, 'Zucchini');
+      await _settleTimers(tester);
+    });
+
+    testWidgets('a batch lights no row up (its toast says it)', (tester) async {
+      final setup = _Setup();
+      await _pump(tester, setup);
+      tester.takeAnnouncements();
+      await _add(tester, 'Milch, Eier');
+      await _reveal(tester);
+      expect(find.byType(HighlightableRow), findsNothing);
+      expect(
+        tester.takeAnnouncements().map((a) => a.message),
+        isNot(contains(_en('item_added_announcement', {'name': 'Milch'}))),
+      );
+      await _settleTimers(tester);
     });
   });
 
@@ -993,57 +1205,88 @@ void main() {
       expect(find.byType(EmptyState), findsNothing);
     });
 
-    testWidgets('"Vielleicht auch": rhythm items, a tap adds with undo', (
+    testWidgets('no "Vielleicht auch" section in the list (G4)', (
       tester,
     ) async {
-      final setup = _Setup(
-        maybeAlso: const [
-          MaybeAlsoSuggestion(name: 'Kaffee', everyDays: 14),
-          // Open on the list already: left out.
-          MaybeAlsoSuggestion(name: 'Feta', everyDays: 7),
-        ],
-      );
-      await _pump(tester, setup);
-      final row = find.text('Kaffee');
-      await tester.scrollUntilVisible(
-        row,
-        200,
-        scrollable: find
-            .descendant(
-              of: find.byType(CustomScrollView),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
-      expect(
-        find.text(_en('list_detail_maybe_also_rhythm', {'n': '14'})),
-        findsOneWidget,
-      );
+      await _pump(tester, _Setup(restock: const ['Kaffee']));
+      // To the end, where the section stood (a drag would overscroll past
+      // it with the bouncing physics).
+      final position = tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(CustomScrollView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      expect(find.text('DONE'), findsOneWidget, reason: 'scrolled to the end');
       expect(
         find.text(_en('list_detail_maybe_also').toUpperCase()),
-        findsOneWidget,
+        findsNothing,
       );
-      await tester.tap(row);
+      expect(find.text('Kaffee'), findsNothing);
+    });
+
+    testWidgets('rhythm items are the first start chip; a tap adds and shows '
+        'the row', (tester) async {
+      final setup = _Setup(
+        restock: const [
+          'Kaffee',
+          // Open on the list already: left out.
+          'Feta',
+        ],
+      );
+      await _pump(tester, setup, focusAdd: true);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(setup.repository.batches.single.single.name, 'Kaffee');
+      await tester.pump();
+      final chip = find.descendant(
+        of: find.byType(SuggestionChipRow),
+        matching: find.text('Kaffee'),
+      );
+      expect(chip, findsOneWidget);
+      expect(find.text('Kaffee'), findsOneWidget, reason: 'no row in the list');
+      expect(
+        find.descendant(
+          of: find.byType(SuggestionChipRow),
+          matching: find.text('Feta'),
+        ),
+        findsNothing,
+      );
+      await tester.tap(chip);
+      await tester.pump();
+      expect(setup.notifier.added.single.name, 'Kaffee');
+      await _reveal(tester);
+      expect(_row('Kaffee'), findsOneWidget);
+      expect(_highlightOf(setup.notifier.state.value!.last.id), findsOneWidget);
+      _expectInView(tester, 'Kaffee');
+      // A single add keeps its feedback: no toast.
       expect(
         find.text(_en('list_detail_added_one', {'name': 'Kaffee'})),
-        findsOneWidget,
+        findsNothing,
       );
       await _settleTimers(tester);
     });
 
-    testWidgets('"Vielleicht auch" off in Listen: no section', (tester) async {
+    testWidgets('"Vorschläge" off in Listen: no rhythm chip', (tester) async {
       await _pump(
         tester,
         _Setup(
-          maybeAlso: const [MaybeAlsoSuggestion(name: 'Kaffee', everyDays: 14)],
+          restock: const ['Kaffee'],
           prefs: const ListPreferences(suggestions: false),
         ),
+        focusAdd: true,
       );
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -2000));
       await tester.pump();
+      await tester.pump();
+      expect(
+        find.byType(SuggestionChipRow),
+        findsOneWidget,
+        reason: 'the fixed start chips still show',
+      );
       expect(find.text('Kaffee'), findsNothing);
     });
 

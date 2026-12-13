@@ -159,8 +159,9 @@ class RecordingItemsNotifier extends ItemsNotifier {
   @override
   Future<void> deleteItem(String itemId) async => deleted.add(itemId);
 
+  /// Records the add; nothing joins this fake's list, so no row comes back.
   @override
-  Future<void> addItem({
+  Future<ShoppingItemModel?> addItem({
     required String name,
     double quantity = 1.0,
     String? unit,
@@ -183,6 +184,7 @@ class RecordingItemsNotifier extends ItemsNotifier {
       retailer: priceRetailer,
     ));
     if (fail) throw Exception('offline');
+    return null;
   }
 }
 

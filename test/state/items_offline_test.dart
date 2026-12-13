@@ -490,6 +490,83 @@ void main() {
     );
   });
 
+  // G4 C1: callers (offer undo, scrolling to the new row) get the row the
+  // add became instead of guessing it from the list.
+  group('G4 C1: addItem hands back the row', () {
+    test('a new item: its row, as the list shows it', () async {
+      final n = await notifier();
+      final row = await n.addItem(name: 'Tofu', autoParse: false);
+      expect(row, isNotNull);
+      expect(row!.name, 'Tofu');
+      expect(row.quantity, 1);
+      expect(ids(n), contains(row.id));
+      expect(server.rows.containsKey(row.id), isTrue, reason: 'saved');
+    });
+
+    test('the same name and unit again: the joined row, raised', () async {
+      final n = await notifier();
+      final row = await n.addItem(name: 'milch ', autoParse: false);
+      expect(row!.id, 'm', reason: 'the row that was there');
+      expect(row.quantity, 2);
+      expect(n.state.value, hasLength(3), reason: 'no second row');
+    });
+
+    test('offline: the waiting row, with the id it will keep', () async {
+      final n = await notifier();
+      online = false;
+      final row = await n.addItem(
+        name: 'Hafermilch',
+        quantity: 2,
+        autoParse: false,
+      );
+      expect(row!.id, named(n, 'Hafermilch').single.id);
+      expect(row.quantity, 2);
+      expect(queue.pendingFor(listId), hasLength(1), reason: 'still waits');
+
+      online = true;
+      await queue.retryAll();
+      await pumpEventQueue();
+      expect(server.rows[row.id]!.name, 'Hafermilch');
+    });
+
+    test('offline join: the shown row with the raised amount', () async {
+      final n = await notifier();
+      online = false;
+      final row = await n.addItem(name: 'Milch', autoParse: false);
+      expect(row!.id, 'm');
+      expect(row.quantity, 2);
+    });
+
+    test('a server that picks its own id: the row under that id', () async {
+      final n = await notifier();
+      server.refuseOwnIds = true;
+      final row = await n.addItem(name: 'Tofu', autoParse: false);
+      expect(row!.id, startsWith('srv-'));
+      expect(row.id, named(n, 'Tofu').single.id);
+    });
+
+    test('the joined row is gone on the server: the row of its own', () async {
+      final n = await notifier();
+      // The partner bought and removed "Milch"; this device still shows it.
+      server.rows.remove('m');
+      final row = await n.addItem(name: 'Milch', autoParse: false);
+      expect(row!.id, isNot('m'));
+      expect(row.quantity, 1);
+      expect(server.rows.containsKey(row.id), isTrue);
+      expect(ids(n), contains(row.id));
+    });
+
+    test('a refusal still rolls back and rethrows', () async {
+      final n = await notifier();
+      server.refuse = true;
+      await expectLater(
+        n.addItem(name: 'Tofu', autoParse: false),
+        throwsA(_refused),
+      );
+      expect(named(n, 'Tofu'), isEmpty);
+    });
+  });
+
   group('N2: joining an open row', () {
     test("a partner's change to the amount in between is kept", () async {
       final n = await notifier();

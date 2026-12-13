@@ -30,13 +30,6 @@ const Duration _itemsWait = Duration(seconds: 3);
 /// How long "Nicht dieses Angebot" holds for an offer without an end date.
 const Duration _declineWithoutEnd = Duration(days: 7);
 
-/// A row created this long before the add counts as the one just added
-/// (server clocks drift a little).
-const Duration _addedWindow = Duration(minutes: 1);
-
-/// Quantities closer than this are the same (they are doubles).
-const double _quantityTolerance = 0.0001;
-
 /// The price an offer writes onto an item (A-D1 `ItemPrice`). The market is
 /// stored in the directory's spelling ("Lidl", "Aldi Süd"), which the trip
 /// history reads back as the chain.
@@ -199,9 +192,9 @@ Future<void> declineOffer(
 /// is optimistic (`ItemsNotifier.addItem`), so the toast appears with it.
 /// Its "Widerrufen" is always truthful ([_undoAdd]): tapped before the list
 /// even loaded, nothing is written; tapped before or after the save, it
-/// waits for the save and removes the new row, or, when the server merged
-/// into a "Milch" that was already there, puts that row's quantity back and
-/// says so. A list that still has to load first shows the toast at once too
+/// waits for the save and removes the row `addItem` handed back, or, when
+/// the add joined a "Milch" that was already there, puts that row's
+/// quantity back and says so. A list that still has to load first shows the toast at once too
 /// and swaps it in place for the attach toast when "Milch" turns out to be
 /// on it. Once saved, VoiceOver hears "Milch hinzugefügt, im Angebot" or
 /// "Angebot an Milch angehängt" (not after an undo). Returns (once saved)
@@ -345,7 +338,6 @@ Future<bool> _addOfferToList(
     return saved;
   }
 
-  final started = DateTime.now();
   final before = _rowIds(container, listId);
   final price = offerItemPrice(offer);
   // Optimistic: the row is on the list from this call on, so the toast
@@ -364,17 +356,7 @@ Future<bool> _addOfferToList(
   showToast();
   unawaited(
     write.then(
-      (_) => outcome.complete(
-        _savedRow(
-          container,
-          listId,
-          key: key,
-          unit: unit,
-          started: started,
-          quantity: quantity,
-          before: before,
-        ),
-      ),
+      (row) => outcome.complete(_savedAdd(row, before)),
       onError: (Object _) => outcome.completeError(const _NotAdded()),
     ),
   );
@@ -428,62 +410,14 @@ class _NotAdded implements Exception {
 }
 
 /// What a saved add turned out to be: a new [row], or, [merged], the
-/// existing row the server added the quantity to.
+/// existing row the add joined (its quantity went up).
 typedef _SavedAdd = ({ShoppingItemModel row, bool merged});
 
-/// The add's row in the list once it is saved, among the open rows with
-/// that name and [unit] (the server merges by both): a row that was not
-/// there [before] the add, made after [started] with exactly the added
-/// [quantity], else one changed after [started] (the server merged into
-/// it; it is found by name, unit and time, the notifier does not hand the
-/// saved row out), one the device did not know before first. A row made a
-/// moment ago with another quantity counts as merged too: it is someone
-/// else's that realtime had not brought yet, and undo must only take back
-/// the added quantity, never delete it. Null when neither is found.
-_SavedAdd? _savedRow(
-  ProviderContainer container,
-  String listId, {
-  required String key,
-  required String? unit,
-  required DateTime started,
-  required double quantity,
-  required Set<String> before,
-}) {
-  final since = started.subtract(_addedWindow);
-  final unitKey = _unitKey(unit);
-  final rows =
-      (container.read(itemsNotifierProvider(listId)).valueOrNull ??
-              const <ShoppingItemModel>[])
-          .where(
-            (i) =>
-                i.name.trim().toLowerCase() == key &&
-                _unitKey(i.unit) == unitKey &&
-                !i.isChecked &&
-                !i.id.startsWith('pending-'),
-          )
-          .toList();
-  final fresh = rows
-      .where(
-        (i) =>
-            !before.contains(i.id) &&
-            !i.createdAt.isBefore(since) &&
-            (i.quantity - quantity).abs() < _quantityTolerance,
-      )
-      .lastOrNull;
-  if (fresh != null) return (row: fresh, merged: false);
-  final changed = rows.where((i) => !i.updatedAt.isBefore(since));
-  // An open row the device knew takes the attach path, so a merge goes
-  // into one realtime had not brought yet, rarely into one ticked off here
-  // and put back meanwhile.
-  final merged =
-      changed.where((i) => !before.contains(i.id)).lastOrNull ??
-      changed.lastOrNull;
-  return merged == null ? null : (row: merged, merged: true);
-}
-
-/// A unit as the server's merge compares it ("kg " and "KG" are one, no
-/// unit is "").
-String _unitKey(String? unit) => (unit ?? '').trim().toLowerCase();
+/// [row] as `ItemsNotifier.addItem` handed it back: joined when its id was
+/// on the list [before] the add (a new row's never was). Null when the
+/// notifier handed back none: nothing to take back.
+_SavedAdd? _savedAdd(ShoppingItemModel? row, Set<String> before) =>
+    row == null ? null : (row: row, merged: before.contains(row.id));
 
 /// The ids on [listId] right now; taken before an add, none of them is the
 /// add's new row.
@@ -705,7 +639,6 @@ Future<bool> _addWithoutOffer(
     AvoToast.show(toastContext, message: message);
     return true;
   }
-  final started = DateTime.now();
   final before = _rowIds(container, listId);
   // Optimistic like [addOfferToList]: the toast comes with the row.
   final write = notifier.addItem(
@@ -716,17 +649,7 @@ Future<bool> _addWithoutOffer(
   showToast();
   unawaited(
     write.then(
-      (_) => outcome.complete(
-        _savedRow(
-          container,
-          listId,
-          key: key,
-          unit: null,
-          started: started,
-          quantity: quantity,
-          before: before,
-        ),
-      ),
+      (row) => outcome.complete(_savedAdd(row, before)),
       onError: (Object _) => outcome.completeError(const _NotAdded()),
     ),
   );
