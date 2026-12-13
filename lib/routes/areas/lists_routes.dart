@@ -116,5 +116,5 @@ String sharedListTargetFor(Uri uri, String? listIdParam) {
 /// everybody, G9).
 String listNameOf(BuildContext context, GoRouterState state) {
   final name = state.uri.queryParameters['name']?.trim();
-  return name == null || name.isEmpty ? context.tr('sys_widget_list') : name;
+  return name == null || name.isEmpty ? context.tr('list_fallback_title') : name;
 }

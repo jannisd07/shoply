@@ -42,7 +42,8 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
 - „Liste beitreten“ per Link: wer schon Mitglied ist, sieht kein „beigetreten“ mehr, auch wenn die eigenen Listen noch
   laden (`ListRepository.joinListWithCodeResult` meldet, ob der Aufruf jemanden hinzugefügt hat).
 - `shoply://`-Links werden nur noch an einer Stelle übersetzt (`mapCustomSchemeLink`); `DeepLinkService` und Router
-  landen gleich (`shoply://lists` öffnet den Listen-Tab statt Home, Rezeptsuche mit „&“ bleibt ganz).
+  landen gleich (`shoply://lists` öffnet den Listen-Tab statt Home, Rezeptsuche mit „&“ bleibt ganz; über Siri noch
+  offen, OPEN-ISSUES §5).
 - Konto löschen bestätigt mit einer wirklich verknüpften Identität (Apple, Google, sonst E-Mail-Code) statt immer mit
   der, mit der das Konto angelegt wurde.
 - „Offene Beträge“: „Bezahlt“ und „Widerrufen“ kurz hintereinander schicken der anderen Person keine zweite Push mehr.

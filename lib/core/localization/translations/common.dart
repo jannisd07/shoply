@@ -26,7 +26,6 @@ const Map<String, String> commonEn = {
   'quantity': 'Quantity',
   'unit': 'Unit',
   'notes': 'Notes',
-  'complete_shopping': 'Complete Shopping',
   // Categories
   'category': 'Category',
   // Recipes
@@ -231,7 +230,6 @@ const Map<String, String> commonDe = {
   'quantity': 'Menge',
   'unit': 'Einheit',
   'notes': 'Notizen',
-  'complete_shopping': 'Einkauf abschließen',
   // Categories
   'category': 'Kategorie',
   // Recipes

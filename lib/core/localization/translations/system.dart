@@ -37,6 +37,9 @@ const Map<String, String> systemEn = {
   'sys_kw_siri_phrases': 'Hey Siri, voice, say, add by voice, sentence',
   'sys_kw_shortcuts': 'Shortcuts app, automation, Action Button',
   'sys_kw_widgets_add': 'add widget, home screen, edit home screen',
+  // Title of a list whose name is not known yet (route without ?name=,
+  // home-screen widget).
+  'list_fallback_title': 'Shopping list',
 };
 
 const Map<String, String> systemDe = {
@@ -72,4 +75,5 @@ const Map<String, String> systemDe = {
   'sys_kw_siri_phrases': 'Hey Siri, Stimme, sagen, per Sprache hinzufügen, Satz',
   'sys_kw_shortcuts': 'Kurzbefehle-App, Automation, Action Button',
   'sys_kw_widgets_add': 'Widget hinzufügen, Home-Bildschirm, Startbildschirm bearbeiten',
+  'list_fallback_title': 'Einkaufsliste',
 };
