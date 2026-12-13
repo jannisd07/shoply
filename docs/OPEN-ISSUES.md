@@ -156,6 +156,7 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 | Zuletzt geöffnete Liste beim Start öffnen | Wird jetzt pro Nutzer lokal gespeichert, aber nicht mehr automatisch geöffnet. Gewünscht? |
 | Listen-Hintergründe | Menüpunkt entfernt, weil Hintergründe nie angezeigt wurden. Im Redesign wieder einbauen? |
 | Push-Erlaubnis | Wird beim ersten Start gefragt. Lieber im Onboarding oder beim ersten Teilen fragen? |
+| Crash-Reporter | Im Release zeigt ein Widget, das beim Bauen scheitert, eine leere Stelle statt der grauen Box; der Fehler steht nur im Geräte-Log (G10). Von solchen Fehlern erfahren wir nur, wenn jemand sich meldet. Sentry oder Firebase Crashlytics einbauen (Datenschutzerklärung, Kosten) oder so lassen? |
 | "Verlauf löschen" | Soll das auch die Kaufstatistik (Grundlage der Empfehlungen) löschen? |
 | Mehrere Geräte | Nur das zuletzt benutzte Gerät bekommt Pushes (`users.fcm_token`). Auf `user_devices` umstellen? |
 | Mengenlimit für Pushes | `send-push-notification` hat kein Limit je Aufrufer: ein Konto kann sich und seinen Listenpartnern beliebig oft Pushes schicken (G8-Folge, Sicherheits-Review 13.12.). Vorschlag: höchstens n Aufrufe pro Minute je Konto (z. B. 30), gezählt in einer kleinen Tabelle wie `list_join_attempts`; braucht eine Migration (Claude baut sie, du wendest sie an). Einführen, und mit welchem n? |
