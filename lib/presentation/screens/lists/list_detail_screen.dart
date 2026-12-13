@@ -1090,12 +1090,16 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     final colors = context.colors;
     final itemsAsync = ref.watch(itemsNotifierProvider(_listId));
     _listenForRejections(_items);
-    final list = ref.watch(listDetailListProvider(_listId));
-    final name = list?.name ?? _listName;
+    // Only name and sharing: the whole model changes with every check
+    // (counts, updated_at) and would rebuild the screen once more (G10).
+    final (listName, shared) = ref.watch(
+      listDetailListProvider(_listId).select((l) => (l?.name, l?.isShared)),
+    );
+    final name = listName ?? _listName;
     final offline = ref.watch(isOfflineProvider);
     final offers = ref.watch(offersAvailableProvider);
     final images = listImagesShown(context, ref);
-    final members = list?.isShared ?? false
+    final members = shared ?? false
         ? ref.watch(listDetailMembersProvider(_listId)).valueOrNull ??
               const <String>[]
         : const <String>[];
@@ -1143,7 +1147,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
       SliverToBoxAdapter(
         child: ListTipSection(
           items: view?.items,
-          shared: list?.isShared,
+          shared: shared,
           arrival: widget.arrival,
         ),
       ),

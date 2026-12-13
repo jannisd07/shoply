@@ -1123,6 +1123,51 @@ void main() {
     });
   });
 
+  group('back online (G10)', () {
+    test('reloads while the list is open', () async {
+      final changes = StreamController<bool>.broadcast();
+      addTearDown(changes.close);
+      final n = ItemsNotifier(
+        server,
+        listId,
+        queue: queue,
+        connectivityChanges: changes.stream,
+      );
+      addTearDown(() {
+        if (n.mounted) n.dispose();
+      });
+      await pumpEventQueue();
+      n.startRealtime();
+      // Someone else added a row while this device was offline.
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      expect(ids(n), isNot(contains('k')));
+
+      changes.add(true);
+      await pumpEventQueue();
+      expect(ids(n), contains('k'));
+    });
+
+    test('nobody looking: no reload (startRealtime catches up)', () async {
+      final changes = StreamController<bool>.broadcast();
+      addTearDown(changes.close);
+      final n = ItemsNotifier(
+        server,
+        listId,
+        queue: queue,
+        connectivityChanges: changes.stream,
+      );
+      addTearDown(() {
+        if (n.mounted) n.dispose();
+      });
+      await pumpEventQueue();
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+
+      changes.add(true);
+      await pumpEventQueue();
+      expect(ids(n), isNot(contains('k')));
+    });
+  });
+
   group('start', () {
     /// A check-off an earlier start could not send, stored for u1.
     Future<void> leaveOneWaiting() async {

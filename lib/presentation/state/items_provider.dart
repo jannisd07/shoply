@@ -276,17 +276,37 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
 
   static const _realtimeDebounceDelay = Duration(milliseconds: 300);
 
+  /// A load that gets no answer (Wi-Fi without throughput in the shop)
+  /// gives up after this and falls back like any other failed load.
+  static const loadTimeout = Duration(seconds: 10);
+
+  /// Back online: catch up with what changed meanwhile (G10).
+  StreamSubscription<bool>? _connectivity;
+
   /// Seeds from the warmed in-memory cache when one exists, so the detail
   /// screen's very first frame is already populated instead of showing a
   /// spinner until Supabase answers (stale-while-revalidate). [loadItems]
   /// then reconciles with the server.
-  ItemsNotifier(ItemRepository repository, this.listId, {ItemWriteQueue? queue})
-    : _repository = repository,
-      _queue = queue ?? _memoryQueue(repository),
-      _ownsQueue = queue == null,
-      super(_seed(listId)) {
+  ItemsNotifier(
+    ItemRepository repository,
+    this.listId, {
+    ItemWriteQueue? queue,
+    Stream<bool>? connectivityChanges,
+  }) : _repository = repository,
+       _queue = queue ?? _memoryQueue(repository),
+       _ownsQueue = queue == null,
+       super(_seed(listId)) {
     _queueEvents = _queue.events.listen(_onQueueEvent);
+    _connectivity =
+        (connectivityChanges ?? ConnectivityService.instance.onStatusChanged)
+            .listen(_onConnectivity);
     loadItems();
+  }
+
+  /// Reloads when the connection is back while someone looks at the list
+  /// (realtime on); otherwise [startRealtime] catches up later.
+  void _onConnectivity(bool online) {
+    if (online && mounted && _realtimeActive) loadItems();
   }
 
   static ItemWriteQueue _memoryQueue(ItemRepository repository) =>
@@ -358,6 +378,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       _saveLocal();
     }
     stopRealtime();
+    unawaited(_connectivity?.cancel());
     unawaited(_queueEvents?.cancel());
     unawaited(_rejections.close());
     if (_ownsQueue) _queue.dispose();
@@ -374,7 +395,9 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       state = const AsyncValue.loading();
     }
     try {
-      final items = await _repository.getListItems(listId);
+      final items = await _repository
+          .getListItems(listId)
+          .timeout(loadTimeout);
       // The waiting writes go on top, so they must be read from disk first.
       if (!_queue.isLoaded) await _queue.ready;
       if (!mounted || generation != _generation) return;
