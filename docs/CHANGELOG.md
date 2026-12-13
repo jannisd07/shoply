@@ -12,6 +12,12 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
 - Push (G8-Folge-Fix, nicht deployt): Abmelden gibt nur das Token dieses Geräts ab; die Function hält bei einem
   fehlerhaften oder gekürzten Prüf-Block nur dessen Tokens zurück statt 500 für alle, zählt exakt, Token höchstens 512
   Zeichen.
+- Avo hakt offline ab: `check_items` geht über die Warteschlange der Liste, die Karte zeigt „wird gesendet“ und bietet
+  „Widerrufen“ erst nach dem Senden; der Haken auf einer Avo-Karte geht denselben Weg. Lehnt der Server einzelne
+  Haken ab, zeigt die Karte „x Artikel nicht abgehakt“ und behält den Rest.
+- Gemeinsame Listen: Löscht der Partner einen Artikel, verschwindet er jetzt sofort (Supabase kann Lösch-Ereignisse
+  nicht nach Liste filtern; die App hört sie ungefiltert und nimmt nur IDs der offenen Liste). Nachladen nach Fehlern
+  wartet auf laufende Direkt-Writes.
 - Tests: `pending` in den Avo-Werkzeug-Ergebnissen, Übersetzungstest mit Ausnahmen je Datei und Interpolation,
   Deep-Link-Test folgt Umleitungen. Avo-Werkzeug-Abgleich in `docs/redesign/b-avo-tool-abdeckung.md` §11. Spec:
   `docs/superpowers/specs/2026-12-13-rest-b.md`.

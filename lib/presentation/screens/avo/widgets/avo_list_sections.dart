@@ -352,7 +352,11 @@ class AvoListChangeSection extends ConsumerWidget {
       semanticLabel: sentence,
       pendingOffline: c.pendingOffline,
       partialText: c.failedCount > 0
-          ? avoTrCount(context, 'avo_row_partial_moved', c.failedCount)
+          ? avoTrCount(context, switch (c.kind) {
+              AvoListChangeKind.checked => 'avo_row_partial_checked',
+              AvoListChangeKind.unchecked => 'avo_row_partial_not_saved',
+              _ => 'avo_row_partial_moved',
+            }, c.failedCount)
           : null,
       onRetryPartial: c.retryFailed == null
           ? null

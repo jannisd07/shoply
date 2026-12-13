@@ -176,8 +176,8 @@ mixin _AvoCardActions on ChangeNotifier {
             }
             if (!_waitsInQueue(key)) _settle(key, sent: true);
           case ItemWriteRejected() || ItemWriteCancelled():
-            // A move goes on with its other items (G12-B: "2 von 3").
-            if (_isMoveCard(key)) {
+            // A move or check-off goes on with its other items (G12-B).
+            if (_keepsPartial(key)) {
               (_queueRefusedItems[key] ??= {}).add(itemId);
               if (!_waitsInQueue(key)) _settle(key, sent: true);
             } else {
@@ -207,8 +207,8 @@ mixin _AvoCardActions on ChangeNotifier {
     for (final id in gone) {
       final itemId = _queuedItems.remove(id);
       for (final key in _queuedCards.remove(id) ?? const <Object>{}) {
-        // A move keeps what went through; only this item did not move.
-        if (_isMoveCard(key) && itemId != null) {
+        // A move or check-off keeps what went through; only this item not.
+        if (_keepsPartial(key) && itemId != null) {
           (_queueRefusedItems[key] ??= {}).add(itemId);
           if (!_waitsInQueue(key)) _settle(key, sent: true);
         } else {
@@ -223,8 +223,9 @@ mixin _AvoCardActions on ChangeNotifier {
   AvoListChange? _cardChange(Object key) =>
       key is AvoWidgetPayload ? changeOf(key) : _rowChanges[key];
 
-  bool _isMoveCard(Object key) =>
-      _cardChange(key)?.kind == AvoListChangeKind.moved;
+  /// A move or check-off: one write per item, so a refused one leaves the
+  /// others standing (G12-B: "2 von 3").
+  bool _keepsPartial(Object key) => _cardChange(key)?.keepsPartial ?? false;
 
   /// The card [key] once its waiting writes are through ([sent]; a move may
   /// have some refused) or one of them was refused.
@@ -654,15 +655,12 @@ mixin _AvoCardActions on ChangeNotifier {
     _checked[item.id] = checked;
     notifyListeners();
     try {
+      // Through the list's offline queue like Avo's own check_items: works
+      // without signal, and an Avo write of the same row still waiting can
+      // never overtake it (G12-B).
       await ref
-          .read(itemRepositoryProvider)
+          .read(itemsNotifierProvider(item.listId).notifier)
           .toggleItemChecked(item.id, checked);
-      // Refresh an open list without creating a notifier for closed ones.
-      if (ref.exists(itemsNotifierProvider(item.listId))) {
-        unawaited(
-          ref.read(itemsNotifierProvider(item.listId).notifier).loadItems(),
-        );
-      }
     } catch (e) {
       debugPrint('❌ [AVO_TAB] Check failed: $e');
       if (_cardsGone) return;

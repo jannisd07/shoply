@@ -382,6 +382,24 @@ class FakeItemRepository extends Fake implements ItemRepository {
   }
 }
 
+/// A list's items notifier without a server: a check-off goes to the
+/// repository's record ([FakeItemRepository.toggled]).
+class FakeItemsNotifier extends ItemsNotifier {
+  FakeItemsNotifier(this._items, String listId) : super(_items, listId) {
+    state = const AsyncData([]);
+  }
+
+  final ItemRepository _items;
+
+  @override
+  Future<void> loadItems() async {}
+
+  @override
+  Future<void> toggleItemChecked(String itemId, bool isChecked) async {
+    await _items.toggleItemChecked(itemId, isChecked);
+  }
+}
+
 /// A pro hint gate that always allows (or never).
 class FakeProHints implements AvoProHintGate {
   FakeProHints({this.allow = true});
@@ -424,6 +442,10 @@ List<Override> avoOverrides({
   storeForListProvider.overrideWith((ref, id) => stores[id]),
   avoProQuestionLimitProvider.overrideWithValue(proLimit),
   itemRepositoryProvider.overrideWithValue(items ?? FakeItemRepository()),
+  itemsNotifierProvider.overrideWith(
+    (ref, listId) =>
+        FakeItemsNotifier(ref.watch(itemRepositoryProvider), listId),
+  ),
 ];
 
 /// The tab as the app shows it: design scope, toast host, providers.

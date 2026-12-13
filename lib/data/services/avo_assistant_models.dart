@@ -155,11 +155,12 @@ class AvoListChange {
   /// This change once the server refused a waiting write of it.
   AvoListChange refused() => _settled(undo: null, notSaved: true);
 
-  /// A move whose waiting writes went through except those of
-  /// [refusedItemIds]: the card names what moved and counts the rest as
-  /// "nicht verschoben" instead of "Nicht gespeichert" for all (G12-B). No
-  /// undo and no retry (the server refused them; an undo would find the
-  /// items split). Other kinds, or nothing moved: [refused].
+  /// A move or check-off whose waiting writes went through except those of
+  /// [refusedItemIds]: the card names what went through and counts the rest
+  /// ("nicht verschoben", "nicht abgehakt") instead of "Nicht gespeichert"
+  /// for all (G12-B). No undo and no retry (the server refused them; an
+  /// undo would find the items split). Other kinds, or nothing went
+  /// through: [refused].
   AvoListChange partlyRefused(Set<String> refusedItemIds) {
     final kept = [
       for (final i in items)
@@ -168,9 +169,7 @@ class AvoListChange {
     // Every id is one of this move's items (from its queued writes), also
     // one the card could not name.
     final refusedCount = refusedItemIds.length;
-    if (kind != AvoListChangeKind.moved ||
-        refusedCount == 0 ||
-        count - refusedCount <= 0) {
+    if (!keepsPartial || refusedCount == 0 || count - refusedCount <= 0) {
       return refused();
     }
     return AvoListChange(
@@ -183,6 +182,15 @@ class AvoListChange {
       failedCount: failedCount + refusedCount,
     );
   }
+
+  /// Whether a refusal of some of its items leaves the rest standing
+  /// ([partlyRefused]): one write per item, each on its own.
+  bool get keepsPartial => switch (kind) {
+    AvoListChangeKind.moved ||
+    AvoListChangeKind.checked ||
+    AvoListChangeKind.unchecked => true,
+    _ => false,
+  };
 
   AvoListChange _settled({
     required Future<AvoUndoResult> Function()? undo,

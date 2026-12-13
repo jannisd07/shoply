@@ -527,6 +527,62 @@ void main() {
       expect(find.text('Seife'), findsOneWidget);
     });
 
+    testWidgets('a check-off with one item refused: "1 item not checked '
+        'off", the rest done (G12-B)', (tester) async {
+      final q = queue();
+      final writes = [
+        for (final id in ['a', 'b'])
+          ItemWrite.update(
+            listId: 'w',
+            itemId: id,
+            columns: const {'is_checked': true},
+          ),
+      ];
+      for (final w in writes) {
+        unawaited(q.enqueue(w));
+      }
+      await tester.pump();
+      final backend = FakeAvoBackend([
+        AvoScript(
+          payloads: [
+            AvoWidgetPayload.listChange(
+              AvoListChange(
+                kind: AvoListChangeKind.checked,
+                listId: 'w',
+                listName: 'Wocheneinkauf',
+                count: 2,
+                items: [sampleItem('a', 'Seife'), sampleItem('b', 'Zahnpasta')],
+                pendingOffline: true,
+                queuedWriteIds: [for (final w in writes) w.id],
+                undoOnceSent: () async => AvoUndoResult.undone,
+              ),
+            ),
+          ],
+        ),
+      ]);
+      await _pump(
+        tester,
+        backend,
+        extra: [itemWriteQueueProvider.overrideWithValue(q)],
+      );
+      await _ask(tester, 'Seife und Zahnpasta abhaken');
+      expect(find.text(_pending), findsOneWidget);
+
+      // Only "b" is refused by the server.
+      online = true;
+      refuseOnly = 'b';
+      unawaited(q.retryAll());
+      await settle(tester);
+      expect(q.writes, isEmpty);
+      expect(sent, ['a']);
+      expect(find.text('Not saved'), findsNothing);
+      expect(find.text(_pending), findsNothing);
+      expect(find.text('1 item not checked off'), findsOneWidget);
+      expect(find.text('Undo'), findsNothing);
+      expect(find.text('Zahnpasta'), findsNothing);
+      expect(find.text('Seife'), findsOneWidget);
+    });
+
     testWidgets('a move with one item dropped without an event (deleted '
         'before it was sent): "1 item not moved", the rest done (G12-B)', (
       tester,
@@ -897,8 +953,8 @@ void main() {
     expect(waiting.refused().notSaved, isTrue);
   });
 
-  test('partly refused: a move keeps what moved, other kinds are not saved '
-      '(model, G12-B)', () {
+  test('partly refused: a move or check-off keeps what went through, other '
+      'kinds are not saved (model, G12-B)', () {
     AvoListChange change(AvoListChangeKind kind) => AvoListChange(
       kind: kind,
       listId: 'd',
@@ -924,8 +980,21 @@ void main() {
 
     final all = change(AvoListChangeKind.moved).partlyRefused({'a', 'b', 'c'});
     expect(all.notSaved, isTrue);
+    final checked = change(AvoListChangeKind.checked).partlyRefused({'b'});
+    expect(checked.notSaved, isFalse);
+    expect(checked.count, 2);
+    expect(checked.failedCount, 1);
+    expect(checked.undo, isNull);
     expect(
-      change(AvoListChangeKind.checked).partlyRefused({'b'}).notSaved,
+      change(AvoListChangeKind.unchecked).partlyRefused({'b'}).failedCount,
+      1,
+    );
+    expect(
+      change(AvoListChangeKind.updated).partlyRefused({'b'}).notSaved,
+      isTrue,
+    );
+    expect(
+      change(AvoListChangeKind.added).partlyRefused({'b'}).notSaved,
       isTrue,
     );
   });
