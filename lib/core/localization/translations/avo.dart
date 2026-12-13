@@ -163,7 +163,9 @@ const Map<String, String> avoEn = {
   'avo_show_details': 'Show details',
   'avo_row_partial_moved': '{n} items not moved',
   'avo_row_partial_moved_one': '1 item not moved',
-  'avo_row_pending_offline': "Will be sent when you're back online",
+  'avo_row_pending_offline': 'Still sending',
+  'avo_deleting': 'Deleting',
+  'avo_removing': 'Removing',
   'avo_slow_connection': 'Weak connection. Avo may answer more slowly.',
   'avo_err_partly_done': 'The changes above are saved.',
   'avo_retry_done_note': "Already done, don't do it again: {changes}",
@@ -243,7 +245,6 @@ const Map<String, String> avoEn = {
   'avo_set_age': 'Age',
   'avo_set_gender': 'Gender',
   'avo_set_height': 'Height',
-  'avo_set_region': 'Region',
   'avo_set_allergies': 'Allergies',
   'avo_set_diet': 'Diet',
   'avo_val_light': 'Light',
@@ -440,6 +441,8 @@ const Map<String, String> avoEn = {
   'avo_kw_consent_diet': 'privacy, consent, share, allergies, diet, vegetarian',
   'avo_kw_consent_health': 'privacy, consent, share, calories, weight, goals, health data',
   'avo_kw_conversation': 'chat, history, conversation, delete chat, kept, AI, Claude, Anthropic',
+  // G7 photo
+  'avo_photo_refused_meal': "I can't estimate this photo.",
 };
 
 const Map<String, String> avoDe = {
@@ -603,7 +606,9 @@ const Map<String, String> avoDe = {
   'avo_show_details': 'Einzelheiten zeigen',
   'avo_row_partial_moved': '{n} Artikel nicht verschoben',
   'avo_row_partial_moved_one': '1 Artikel nicht verschoben',
-  'avo_row_pending_offline': 'Wird gesendet, sobald du online bist',
+  'avo_row_pending_offline': 'Wird noch gesendet',
+  'avo_deleting': 'Wird gelöscht',
+  'avo_removing': 'Wird entfernt',
   'avo_slow_connection': 'Verbindung schlecht. Avo antwortet vielleicht langsamer.',
   'avo_err_partly_done': 'Die Änderungen oben bleiben gespeichert.',
   'avo_retry_done_note': 'Schon erledigt, bitte nicht noch einmal: {changes}',
@@ -683,7 +688,6 @@ const Map<String, String> avoDe = {
   'avo_set_age': 'Alter',
   'avo_set_gender': 'Geschlecht',
   'avo_set_height': 'Größe',
-  'avo_set_region': 'Region',
   'avo_set_allergies': 'Allergien',
   'avo_set_diet': 'Ernährung',
   'avo_val_light': 'Hell',
@@ -880,4 +884,6 @@ const Map<String, String> avoDe = {
   'avo_kw_consent_diet': 'Datenschutz, Einwilligung, teilen, Allergien, Ernährung, vegetarisch',
   'avo_kw_consent_health': 'Datenschutz, Einwilligung, teilen, Kalorien, Gewicht, Ziele, Gesundheitsdaten',
   'avo_kw_conversation': 'Chat, Verlauf, Gespräch, Chat löschen, gespeichert, KI, Claude, Anthropic',
+  // G7 photo
+  'avo_photo_refused_meal': 'Dieses Foto kann ich nicht schätzen.',
 };

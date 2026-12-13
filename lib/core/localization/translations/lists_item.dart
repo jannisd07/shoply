@@ -65,8 +65,16 @@ const Map<String, String> listsItemEn = {
   'list_item_import_slow': 'Taking a little longer …',
   'list_item_import_no_items': 'No list found in this picture.',
   'list_item_import_unreadable': 'This file can\'t be read.',
-  'list_item_import_failed': 'That didn\'t work.',
-  'list_item_import_rate_limited': 'Too many in a row. Try again in a minute.',
+  'list_item_import_failed': 'Your list couldn\'t be read right now.',
+  'list_item_import_no_connection':
+      'Your list wasn\'t read. Check your connection.',
+  'list_item_import_timeout': 'Reading took too long.',
+  'list_item_import_rate_limited':
+      'Avo is busy right now. Try again in a moment.',
+  'list_item_import_unavailable':
+      'Reading lists isn\'t available right now. Type your items instead.',
+  'list_item_import_read_again': 'Read last note again',
+  'list_item_import_read_again_wait': 'Available again in a moment',
   'list_item_import_signed_out': 'Sign in to read lists.',
   'list_item_import_other_picture': 'Other picture',
   'list_item_import_camera_off': 'Camera is off.',
@@ -155,9 +163,16 @@ const Map<String, String> listsItemDe = {
   'list_item_import_slow': 'Dauert etwas länger …',
   'list_item_import_no_items': 'Auf dem Bild wurde keine Liste erkannt.',
   'list_item_import_unreadable': 'Diese Datei lässt sich nicht lesen.',
-  'list_item_import_failed': 'Das hat nicht geklappt.',
+  'list_item_import_failed': 'Der Zettel konnte gerade nicht gelesen werden.',
+  'list_item_import_no_connection':
+      'Der Zettel wurde nicht gelesen. Prüf deine Verbindung.',
+  'list_item_import_timeout': 'Das Lesen hat zu lange gedauert.',
   'list_item_import_rate_limited':
-      'Gerade zu viele auf einmal. In einer Minute geht es wieder.',
+      'Gerade ist viel los. Versuch es gleich noch einmal.',
+  'list_item_import_unavailable':
+      'Zettel lesen geht gerade nicht. Tipp die Artikel einfach ein.',
+  'list_item_import_read_again': 'Letzten Zettel erneut lesen',
+  'list_item_import_read_again_wait': 'Gleich wieder möglich',
   'list_item_import_signed_out': 'Zum Auslesen bitte anmelden.',
   'list_item_import_other_picture': 'Anderes Bild',
   'list_item_import_camera_off': 'Kamera ist aus.',
