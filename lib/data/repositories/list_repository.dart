@@ -3,8 +3,10 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shoply/core/constants/app_config.dart';
+import 'package:shoply/core/utils/server_features.dart';
 import 'package:shoply/core/utils/share_code.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
+import 'package:shoply/data/services/public_profile_service.dart';
 import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -12,10 +14,21 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class ListRepository {
   static final ListRepository instance = ListRepository();
   final SupabaseService _supabase;
+  final PublicProfileService _profiles;
   RealtimeChannel? _itemsChannel;
 
-  ListRepository({SupabaseService? supabase})
-    : _supabase = supabase ?? SupabaseService.instance;
+  /// Set once `join_list_with_code` turned out to be missing (the G8
+  /// migration is not applied yet); kept until the app restarts so no join
+  /// asks for it twice.
+  bool _joinRpcMissing = false;
+
+  ListRepository({SupabaseService? supabase, PublicProfileService? profiles})
+    : _supabase = supabase ?? SupabaseService.instance,
+      _profiles =
+          profiles ??
+          (supabase == null
+              ? PublicProfileService.instance
+              : PublicProfileService(supabase: supabase));
 
   /// Get all lists the current user is a member of (owner included), with
   /// their total and open item counts, in one round trip.
@@ -178,6 +191,14 @@ class ListRepository {
   /// Joins the list with [shareCode] (typed or pasted, see
   /// [normalizeShareCode]). Null when no list has it or it is no valid
   /// code; an invalid code makes no request.
+  ///
+  /// The server does the joining (RPC `join_list_with_code`: it sets role
+  /// and join time itself and limits wrong guesses; a refused try is a
+  /// [PostgrestException], e.g. `P0001` `too_many_attempts`, which the
+  /// caller shows as "did not work"). Until the migration is applied the RPC
+  /// is missing and the old select + insert is used, remembered until the
+  /// next start (docs/superpowers/specs/2026-12-13-server-rechte.md,
+  /// decisions 3 and 6).
   Future<ShoppingListModel?> joinListWithCode(String shareCode) async {
     final userId = _supabase.currentUser?.id;
     if (userId == null) throw Exception('User not authenticated');
@@ -185,6 +206,44 @@ class ListRepository {
     final code = normalizeShareCode(shareCode);
     if (code == null) return null;
 
+    if (!_joinRpcMissing) {
+      final dynamic answer;
+      try {
+        answer = await _supabase.client.rpc<dynamic>(
+          'join_list_with_code',
+          params: {'p_code': code},
+        );
+      } catch (e) {
+        if (!isMissingServerFunction(e)) rethrow;
+        _joinRpcMissing = true;
+        debugPrint('⚠️ [LIST_REPO] join_list_with_code missing, old way');
+        return _joinListWithCodeLegacy(code, userId);
+      }
+      return _joinedByRpc(answer, userId);
+    }
+    return _joinListWithCodeLegacy(code, userId);
+  }
+
+  /// The list of a `join_list_with_code` [answer] (null: no list has the
+  /// code); tells the owner when this call added [userId] as a member.
+  Future<ShoppingListModel?> _joinedByRpc(dynamic answer, String userId) async {
+    if (answer == null) return null;
+    if (answer is! Map || answer['list'] is! Map) {
+      // No silent success on a shape we do not know.
+      throw StateError('join_list_with_code answered an unexpected shape');
+    }
+    final row = Map<String, dynamic>.from(answer['list'] as Map);
+    if (answer['joined'] == true) await _notifyOwnerOfNewMember(row, userId);
+    return ShoppingListModel.fromJson(row);
+  }
+
+  /// The way before the G8 migration: read the list by its code, check the
+  /// membership, insert the `member` row. Goes together with the open read
+  /// rule once every device has the RPC path.
+  Future<ShoppingListModel?> _joinListWithCodeLegacy(
+    String code,
+    String userId,
+  ) async {
     // Find list with share code
     final listResponse = await _supabase
         .from('shopping_lists')
@@ -216,43 +275,51 @@ class ListRepository {
       'role': 'member',
     });
 
-    // 🔔 Send notification to list owner about new member
-    if (Platform.isIOS || Platform.isAndroid) {
-      try {
-        final listName = listResponse['name'] as String;
-        final ownerId = listResponse['owner_id'] as String;
-
-        // Get new member's name
-        final memberResponse = await _supabase
-            .from('users')
-            .select('display_name')
-            .eq('id', userId)
-            .single();
-
-        final memberName =
-            memberResponse['display_name'] as String? ?? 'Someone';
-
-        // Send PUSH notification to owner (not to self!)
-        if (ownerId != userId) {
-          await PushNotificationService.instance.sendToUsers(
-            userIds: [ownerId],
-            title: 'New List Member!',
-            body: '$memberName joined "$listName"',
-            data: {
-              'type': 'list_member_joined',
-              // NavigationService.handleNotificationData reads 'listId'.
-              'listId': listResponse['id'],
-              'list_id': listResponse['id'],
-            },
-          );
-          debugPrint('✅ [LIST_REPO] Join push sent to the list owner');
-        }
-      } catch (e) {
-        debugPrint('⚠️ [LIST_REPO] Failed to send invitation notification: $e');
-      }
-    }
+    await _notifyOwnerOfNewMember(listResponse, userId);
 
     return ShoppingListModel.fromJson(listResponse);
+  }
+
+  /// 🔔 Push to the owner of [list] that [userId] has just joined. Never
+  /// throws: the join itself already worked.
+  Future<void> _notifyOwnerOfNewMember(
+    Map<String, dynamic> list,
+    String userId,
+  ) async {
+    if (!(Platform.isIOS || Platform.isAndroid)) return;
+    try {
+      final listName = list['name'] as String;
+      final ownerId = list['owner_id'] as String;
+
+      // Get new member's name
+      final memberResponse = await _supabase
+          .from('users')
+          .select('display_name')
+          .eq('id', userId)
+          .single();
+
+      final memberName = memberResponse['display_name'] as String? ?? 'Someone';
+
+      // Send PUSH notification to owner (not to self!)
+      if (ownerId != userId) {
+        await PushNotificationService.instance.sendToUsers(
+          userIds: [ownerId],
+          title: 'New List Member!',
+          body: '$memberName joined "$listName"',
+          data: {
+            'type': 'list_member_joined',
+            // NavigationService.handleNotificationData reads 'listId'.
+            'listId': list['id'],
+            'list_id': list['id'],
+          },
+        );
+        debugPrint('✅ [LIST_REPO] Join push sent to the list owner');
+      }
+    } catch (e) {
+      debugPrint(
+        '⚠️ [LIST_REPO] Failed to send invitation notification: ${e.runtimeType}',
+      );
+    }
   }
 
   /// Join a list using share link
@@ -267,14 +334,40 @@ class ListRepository {
     return joinListWithCode(shareCode);
   }
 
-  /// Get list members
+  /// The members of [listId] as `list_members` rows, each with a `user` map
+  /// (`id`, `display_name`, `avatar_url`; null when the person has no
+  /// visible profile). Two steps: the rows first, then the names of the
+  /// people on them through [PublicProfileService]. `users` no longer shows
+  /// other people's rows once the G8 migration is closed, so the old
+  /// `users(*)` embed is gone and the private columns never leave the
+  /// server (docs/superpowers/specs/2026-12-13-server-rechte.md, decision
+  /// 5). A failing name lookup fails the whole call, so no nameless result
+  /// is cached for the session.
   Future<List<Map<String, dynamic>>> getListMembers(String listId) async {
     final response = await _supabase
         .from('list_members')
-        .select('*, user:users(*)')
+        .select('id, list_id, user_id, role, joined_at')
         .eq('list_id', listId);
+    final rows = (response as List).cast<Map<String, dynamic>>();
 
-    return (response as List).cast<Map<String, dynamic>>();
+    final profiles = await _profiles.fetch([
+      for (final row in rows)
+        if (row['user_id'] is String) row['user_id'] as String,
+    ]);
+    return [
+      for (final row in rows)
+        {
+          ...row,
+          'user': switch (profiles[row['user_id']]) {
+            final profile? => <String, dynamic>{
+              'id': profile.id,
+              'display_name': profile.displayName,
+              'avatar_url': profile.avatarUrl,
+            },
+            null => null,
+          },
+        },
+    ];
   }
 
   /// Takes the signed-in person off [listId]. The owner cannot leave

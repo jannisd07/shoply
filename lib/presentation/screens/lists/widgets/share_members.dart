@@ -9,7 +9,8 @@ import 'package:shoply/presentation/state/lists_provider.dart';
 import 'package:shoply/presentation/screens/lists/widgets/all_lists_data.dart';
 import 'package:shoply/presentation/widgets/design/avatar.dart';
 
-/// One member of a list (`list_members` with the joined `users` row).
+/// One member of a list (a `list_members` row of `ListRepository.getListMembers`
+/// with its `user` map: the public profile, `id`, `display_name`, `avatar_url`).
 @immutable
 class ListMember {
   const ListMember({

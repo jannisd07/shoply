@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/services/deep_link_service.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
+import 'package:shoply/data/services/public_profile_service.dart';
 import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/recipe_auto_labeler.dart';
 import 'package:shoply/data/services/supabase_service.dart';
@@ -110,20 +111,7 @@ class RecipeService {
       for (final row in rows)
         if (row['author_id'] is String) row['author_id'] as String,
     };
-    final authors = <String, Map<String, dynamic>>{};
-    if (authorIds.isNotEmpty) {
-      try {
-        final users = await _supabase
-            .from('users')
-            .select('id, display_name, avatar_url')
-            .inFilter('id', authorIds.toList());
-        for (final user in users) {
-          authors[user['id'] as String] = user;
-        }
-      } catch (e) {
-        debugPrint('⚠️ [RECIPE_SERVICE] Could not fetch user data: $e');
-      }
-    }
+    final authors = await _fetchAuthors(authorIds);
 
     return [
       for (final row in rows)
@@ -133,6 +121,33 @@ class RecipeService {
           userId,
         ),
     ];
+  }
+
+  /// Current name and avatar of the authors [ids] as `{id, display_name,
+  /// avatar_url}` maps by id, through [PublicProfileService] (other people's
+  /// `users` rows are not readable once the G8 migration is closed). A
+  /// failure is logged and gives an empty map: recipes then show the
+  /// author name stored with them.
+  Future<Map<String, Map<String, dynamic>>> _fetchAuthors(
+    Set<String> ids,
+  ) async {
+    if (ids.isEmpty) return {};
+    try {
+      final profiles = await PublicProfileService.instance.fetch(ids);
+      return {
+        for (final profile in profiles.values)
+          profile.id: {
+            'id': profile.id,
+            'display_name': profile.displayName,
+            'avatar_url': profile.avatarUrl,
+          },
+      };
+    } catch (e) {
+      debugPrint(
+        '⚠️ [RECIPE_SERVICE] Could not fetch user data: ${e.runtimeType}',
+      );
+      return {};
+    }
   }
 
   Recipe _recipeFromRow(
@@ -771,19 +786,7 @@ class RecipeService {
           .order('created_at', ascending: false);
 
       // Fetch author display name
-      Map<String, Map<String, dynamic>> authorData = {};
-      try {
-        final usersResponse = await _supabase
-            .from('users')
-            .select('id, display_name, avatar_url')
-            .eq('id', authorId);
-        
-        for (final user in usersResponse as List) {
-          authorData[user['id'] as String] = user;
-        }
-      } catch (e) {
-        debugPrint('⚠️ [RECIPE_SERVICE] Could not fetch user data: $e');
-      }
+      final authorData = await _fetchAuthors({authorId});
 
       final recipes = (response as List).map((json) {
         final ratings = (json['recipe_ratings'] as List?) ?? [];

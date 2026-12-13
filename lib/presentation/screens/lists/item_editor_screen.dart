@@ -11,7 +11,7 @@ import 'package:shoply/data/models/custom_category.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/services/category_order_service.dart';
 import 'package:shoply/data/services/connectivity_service.dart';
-import 'package:shoply/data/services/supabase_service.dart';
+import 'package:shoply/data/services/public_profile_service.dart';
 import 'package:shoply/presentation/screens/lists/widgets/item_editor_parts.dart';
 import 'package:shoply/presentation/state/auth_provider.dart';
 import 'package:shoply/presentation/state/items_provider.dart';
@@ -88,18 +88,13 @@ Future<ItemDraft?> openItemDraftEditor(
   );
 }
 
-/// Display name of the person who added an item (`users.display_name`),
-/// null when unknown. Overridden in tests.
+/// Display name of the person who added an item (their public profile, see
+/// `PublicProfileService`), null when unknown or held back. Overridden in
+/// tests.
 final itemAuthorNameProvider = FutureProvider.autoDispose
     .family<String?, String>((ref, userId) async {
       try {
-        final row = await SupabaseService.instance.client
-            .from('users')
-            .select('display_name')
-            .eq('id', userId)
-            .maybeSingle();
-        final name = row?['display_name'];
-        return name is String && name.trim().isNotEmpty ? name.trim() : null;
+        return await PublicProfileService.instance.displayName(userId);
       } catch (e) {
         debugPrint('⚠️ [ITEM_EDITOR] Author not loaded: ${e.runtimeType}');
         return null;

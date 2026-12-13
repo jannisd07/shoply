@@ -166,9 +166,10 @@
     </div>
 
     <script>
-        const SUPABASE_URL = 'https://rtwzzerhgieyxsijemsd.supabase.co';
-        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ0d3p6ZXJoZ2lleXhzaWplbXNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA1MDAyOTgsImV4cCI6MjA3NjA3NjI5OH0.modgHtr0QcRd6TTm0-R4eqwynb_jvGYpz-pBmvO6OmA';
-
+        // This page loads no list data. Lists are readable only by their
+        // owner and members, never by a visitor without an account, so the page
+        // shows a general text, the code (if the link has one) and the deep
+        // link into the app.
         const pathParts = window.location.pathname.split('/').filter(Boolean);
         const listId = pathParts[pathParts.length - 1] || '';
 
@@ -216,29 +217,6 @@
         const metaTag = document.querySelector('meta[name="apple-itunes-app"]');
         if (metaTag) metaTag.content = `app-id=6743532834, app-argument=${deepLink}`;
 
-        // Fetch list details from Supabase (not for a code: the page knows no
-        // list id then)
-        async function fetchListDetails() {
-            if (joinCode || !/^[0-9a-fA-F-]{36}$/.test(listId)) return;
-            try {
-                const res = await fetch(
-                    `${SUPABASE_URL}/rest/v1/shopping_lists?id=eq.${listId}&select=name`,
-                    { headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${SUPABASE_ANON_KEY}` } }
-                );
-
-                if (!res.ok) return;
-                const data = await res.json();
-                if (!data || data.length === 0) return;
-
-                const list = data[0];
-                document.getElementById('listName').textContent = list.name;
-                document.title = `${list.name} - Shoply`;
-                document.querySelector('meta[property="og:title"]').content = `🛒 ${list.name}`;
-            } catch (e) {
-                console.log('Could not fetch list details:', e);
-            }
-        }
-
         // Try to open app on mobile
         function tryOpenApp() {
             const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -253,7 +231,6 @@
             document.getElementById('loading').style.display = 'block';
         });
 
-        fetchListDetails();
         tryOpenApp();
     </script>
 </body>

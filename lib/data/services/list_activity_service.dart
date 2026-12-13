@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoply/data/models/list_activity.dart';
+import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
 
 /// Tracks list activities (item added, category reordered, ...).
@@ -39,7 +40,9 @@ class ListActivityService {
       }
       return name ?? 'Someone';
     } catch (e) {
-      debugPrint('⚠️ [LIST_ACTIVITY] Failed to get user name: $e');
+      debugPrint(
+        '⚠️ [LIST_ACTIVITY] Failed to get user name: ${e.runtimeType}',
+      );
       return 'Someone';
     }
   }
@@ -52,8 +55,7 @@ class ListActivityService {
   }) async {
     final user = SupabaseService.instance.currentUser;
     final userId = user?.id ?? 'unknown';
-    final userName =
-        user != null ? await _currentUserName(user.id) : 'Someone';
+    final userName = user != null ? await _currentUserName(user.id) : 'Someone';
 
     final activity = ListActivity(
       id: '${DateTime.now().millisecondsSinceEpoch}_${type.name}',
@@ -147,18 +149,6 @@ class ListActivityService {
 
       final userName = await _currentUserName(userId);
 
-      // Get all list members except current user
-      final membersResponse = await SupabaseService.instance
-          .from('list_members')
-          .select('user_id')
-          .eq('list_id', listId)
-          .neq('user_id', userId);
-
-      if ((membersResponse as List).isEmpty) {
-        debugPrint('⚠️ [LIST_ACTIVITY] No other members to notify');
-        return;
-      }
-
       // Build notification message
       String title = listName;
       String body;
@@ -177,40 +167,25 @@ class ListActivityService {
           return; // Only handle category-related notifications
       }
 
-      // One query for all members' tokens, then send in parallel.
-      final memberIds =
-          membersResponse.map((m) => m['user_id'] as String).toList();
-      final tokenRows = await SupabaseService.instance
-          .from('users')
-          .select('id, fcm_token')
-          .inFilter('id', memberIds);
-
-      await Future.wait(tokenRows.map((row) async {
-        final fcmToken = row['fcm_token'] as String?;
-        if (fcmToken == null || fcmToken.isEmpty) return;
-        try {
-          await SupabaseService.instance.client.functions.invoke(
-            'send-push-notification',
-            body: {
-              'token': fcmToken,
-              'notification': {
-                'title': title,
-                'body': body,
-              },
-              'data': {
-                'type': 'list_activity',
-                'listId': listId,
-                'listName': listName,
-                'activityType': type.name,
-              },
-            },
-          );
-        } catch (e) {
-          debugPrint('❌ [LIST_ACTIVITY] Failed to notify member ${row['id']}: $e');
-        }
-      }));
+      // The members and their tokens are the push function's business; the app
+      // only says whom to notify (and never reads other people's tokens).
+      await PushNotificationService.instance.sendToListMembers(
+        listId: listId,
+        excludeUserId: userId,
+        title: title,
+        body: body,
+        data: {
+          'type': 'list_activity',
+          'listId': listId,
+          'listName': listName,
+          'activityType': type.name,
+        },
+      );
     } catch (e) {
-      debugPrint('❌ [LIST_ACTIVITY] Failed to send category notifications: $e');
+      debugPrint(
+        '❌ [LIST_ACTIVITY] Failed to send category notifications: '
+        '${e.runtimeType}',
+      );
     }
   }
 }

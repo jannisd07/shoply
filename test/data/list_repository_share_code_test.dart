@@ -8,22 +8,51 @@ import 'package:shoply/data/services/supabase_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// A tiny PostgREST for `shopping_lists` and `list_members`: GET with
-/// `col=eq.value` filters and DELETE (which answers the removed rows).
-/// Every request is recorded as "METHOD table?query".
+/// `col=eq.value` filters and DELETE (which answers the removed rows), plus
+/// the RPC `join_list_with_code` (G8; [rpcMissing] switches it off, as before
+/// the migration). Every request is recorded as "METHOD table?query".
 class _Postgrest {
   final List<Map<String, dynamic>> lists = [];
   final List<Map<String, dynamic>> members = [];
   final List<String> requests = [];
 
+  /// The `p_code` of every `join_list_with_code` call.
+  final List<String> joinCodes = [];
+
+  /// The RPC answers "could not find the function" (PGRST202).
+  bool rpcMissing = false;
+
   Future<http.Response> handle(http.Request request) async {
     final table = request.url.pathSegments.last;
     requests.add('${request.method} $table?${request.url.query}');
-    http.Response ok(Object body) => http.Response(
+    http.Response ok(Object? body) => http.Response(
       jsonEncode(body),
       200,
       headers: {'content-type': 'application/json'},
       request: request,
     );
+    if (request.url.path.contains('/rpc/')) {
+      if (rpcMissing) {
+        return http.Response(
+          jsonEncode({
+            'code': 'PGRST202',
+            'details': null,
+            'hint': null,
+            'message':
+                'Could not find the function public.$table(p_code) in the schema cache',
+          }),
+          404,
+          headers: {'content-type': 'application/json'},
+          request: request,
+        );
+      }
+      final code =
+          (jsonDecode(request.body) as Map<String, dynamic>)['p_code']
+              as String;
+      joinCodes.add(code);
+      final found = lists.where((l) => l['share_code'] == code).firstOrNull;
+      return ok(found == null ? null : {'list': found, 'joined': true});
+    }
     final rows = switch (table) {
       'shopping_lists' => lists,
       'list_members' => members,
@@ -134,10 +163,24 @@ void main() {
         expect(db.requests, isEmpty);
       });
 
-      test('looks the code up normalised', () async {
+      test('asks the server with the code normalised', () async {
         final list = await repo(userId: 'kid').joinListWithCode(' ab3-x9k ');
         expect(list?.id, 'l1');
-        expect(db.requests.first, contains('share_code=eq.AB3X9K'));
+        expect(db.requests, ['POST join_list_with_code?']);
+        expect(db.joinCodes, ['AB3X9K']);
+      });
+
+      test('looks the code up normalised before the migration', () async {
+        db.rpcMissing = true;
+        final list = await repo(userId: 'kid').joinListWithCode(' ab3-x9k ');
+        expect(list?.id, 'l1');
+        expect(db.requests.first, startsWith('POST join_list_with_code'));
+        expect(db.requests[1], contains('share_code=eq.AB3X9K'));
+      });
+
+      test('a code no list has is null', () async {
+        expect(await repo(userId: 'kid').joinListWithCode('ZZZZZZ'), isNull);
+        expect(db.joinCodes, ['ZZZZZZ']);
       });
 
       test('throws when nobody is signed in', () async {

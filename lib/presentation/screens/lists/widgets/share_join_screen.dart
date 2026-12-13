@@ -114,7 +114,7 @@ class _JoinListScreenState extends ConsumerState<JoinListScreen> {
       }
       Navigator.of(context).pop(list);
     } catch (e) {
-      debugPrint('❌ [JOIN_LIST] Failed to join: $e');
+      debugPrint('❌ [JOIN_LIST] Failed to join: ${e.runtimeType}');
       if (!mounted) return;
       AvoHaptics.error();
       setState(() {
@@ -231,10 +231,7 @@ class _JoinListScreenState extends ConsumerState<JoinListScreen> {
               ),
             ),
           ),
-          if (status != null) ...[
-            const SizedBox(height: AvoSpacing.m),
-            status,
-          ],
+          if (status != null) ...[const SizedBox(height: AvoSpacing.m), status],
         ],
       ),
     );
