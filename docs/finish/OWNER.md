@@ -109,8 +109,8 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       Zeile `[send-push-notification] mode=user_ids recipients=1 sent=1 skipped=0 removed=0 failed=0 not_allowed=0`.
       Solange APNs nicht geklärt ist (§3), steht dort `failed=1 fcm_errors=…` statt `sent=1`; wichtig ist
       `not_allowed=0`. Ab (a) bekommen **Bewertungs-Pushes alter Builds 403** (sie schicken ein Token, und auf diesem
-      Weg erlaubt die neue Function nur sich selbst und Listenpartner); mit dem G8-Build gehen sie wieder, sobald (b)
-      angewendet ist.
+      Weg erlaubt die neue Function nur sich selbst und Listenpartner; teilen Bewerterin und Autorin eine Liste, geht der
+      alte Weg weiter, mit dem Text des alten Builds); mit dem G8-Build gehen sie wieder, sobald (b) angewendet ist.
 - [ ] **(b) Stufe 1 anwenden**, gleich nach (a) (bricht nichts; bis dahin gehen auch neue Bewertungs-Pushes nicht,
       weil ihr Merker `recipe_rating_pushes` fehlt): Inhalt von
       `supabase/migrations/20261213000000_g8_server_rights.sql` im **SQL-Editor** ausführen. Neu: RPCs
@@ -126,7 +126,8 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       beitreten (zweites Konto) und die Mitglieder einer geteilten Liste ansehen (Namen da).
 - [ ] **(c) Den Build mit G8 auf alle Geräte bringen** (TestFlight, Mama, Jannis, beide Macs). Prüfsignal, dass kein
       altes Gerät mehr läuft: **14 Tage lang keine Zeile `mode=token`** in den Logs von `send-push-notification`
-      (Dashboard → Logs, Suche `mode=token`). Erst dann (d).
+      (Dashboard → Logs, Suche `mode=token`). Die Logs reichen dort je nach Tarif nur wenige Tage zurück: darum
+      mindestens alle 2–3 Tage nachsehen oder im Log Explorer den ganzen Zeitraum abfragen. Erst dann (d).
 - [ ] **(d) Stufe 2 anwenden**, erst nach (a)–(c): Inhalt von
       `supabase/migrations/20261213000100_g8_close_open_reads.sql` im SQL-Editor ausführen (bricht mit klarer
       Meldung ab und ändert nichts, wenn Stufe 1 fehlt oder danach noch eine offene Regel übrig wäre). **Nicht mit
