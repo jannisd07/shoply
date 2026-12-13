@@ -99,7 +99,9 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
 
 - `ListRepository.getUserLists()` holt alle Listen **in einer Abfrage** samt Artikelzahl und offenen Artikeln
   (PostgREST-Count-Embeds). Früher war das 1+1+N.
-- `ListsNotifier` hört per Realtime auf Änderungen, **entprellt mit 400 ms**. Laden mit 10 s Frist, neu laden nach
+- `ListsNotifier` hört per Realtime auf Änderungen, **entprellt mit 400 ms**, eine Tabelle je Kanal
+  (`ListRepository.overviewRealtimeTables`: eine Tabelle außerhalb der Publikation `supabase_realtime` legt sonst den
+  ganzen Kanal still; `shopping_lists` ist nicht darin, G11). Laden mit 10 s Frist, neu laden nach
   dem Wiederverbinden (`ConnectivityService.onStatusChanged`); eine gleiche Liste setzt keinen neuen Zustand. Das
   Home-Widget bekommt die Listenauswahl nur bei geänderten Namen, die Häufig-gekauft-Vorschläge höchstens alle 10 min
   (G10).

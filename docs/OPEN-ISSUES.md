@@ -153,6 +153,7 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 | Eigene Kategorien und Kategorie-Reihenfolge | Bisher nur auf dem eigenen Gerät. Für alle Listenmitglieder teilen (Supabase-Tabelle) oder so lassen? |
 | Listen-Aktivitätsverlauf | Nur lokal, und es schreibt nichts mehr hinein. In eine Tabelle `list_activities` verschieben oder Feature (Screen, Route, Push-Typ) entfernen? |
 | Akzentfarbe | `accentColorProvider` wirkt nirgends. Ins Theme einbauen oder samt Avo-Tool "Akzentfarbe ändern" entfernen? |
+| Listen live bei Partner-Änderungen (G11) | `shopping_lists` steht nicht in der Realtime-Publikation; Umbenennen, Farbe oder Löschen durch Partner zeigt die Übersicht erst beim nächsten Laden (Artikel-Änderungen kommen live). Aufnehmen: `alter publication supabase_realtime add table public.shopping_lists;` (RLS gilt auch für Realtime) oder so lassen? |
 | Zuletzt geöffnete Liste beim Start öffnen | Wird jetzt pro Nutzer lokal gespeichert, aber nicht mehr automatisch geöffnet. Gewünscht? |
 | Listen-Hintergründe | Menüpunkt entfernt, weil Hintergründe nie angezeigt wurden. Im Redesign wieder einbauen? |
 | Push-Erlaubnis | Wird beim ersten Start gefragt. Lieber im Onboarding oder beim ersten Teilen fragen? |
