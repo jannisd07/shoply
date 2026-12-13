@@ -12,6 +12,7 @@ Paket G11 der Nachtschicht (Familie B, `docs/finish/NACHT-2026-12-13.md`). Stand
   am Ende zurückgestellt.
 - Nur in der neuen Liste **„Avo-Test“** (Markt Lidl) gearbeitet. Keine andere Liste, kein Profil, kein Modul, keine
   Einstellung geändert. Module im Konto: Avo und Angebote aus (nicht umgeschaltet).
+- Der Mac schlief von 04:27 bis 10:37 (Akku leer). Danach nur noch W4 und Abschluss, kein neuer Prüfblock.
 - Tippen per Bildschirmtastatur (das Simulator-Werkzeug kann keinen Text einfügen), also so wie die Mutter.
 - Skill `idiotensicher-testen` sinngemäß: Ablauf als Laie, jede Unklarheit ist ein Fund. Die Mehr-Agenten-Wellen des
   Skills sind für Web gebaut (ein Browser); hier gab es einen Simulator, darum ein Durchgang in der Sitzung.
@@ -33,10 +34,15 @@ Paket G11 der Nachtschicht (Familie B, `docs/finish/NACHT-2026-12-13.md`). Stand
 | Listen-Info, Listen-Menü | grün; Menü-Glas mit wenig Kontrast (Fund A4) |
 | Rezept ansehen, „Zutaten auf die Liste“ → Avo-Test vorgewählt, Kochmodus | grün |
 | Profil ansehen, Module, Hilfe | grün (nichts geändert) |
+| Home, „Dein Dezember“ → Verlauf mit Monatsbalken | grün |
+| Artikel-Editor „Hinzugefügt von Du · heute, 3:01“ (Artikel von 4:01) | **rot → behoben** (`6773709`), nachgeprüft „4:01“ |
+| Listen-Kanal nach `01ea52c` (W3): Liste öffnen, Log | grün: „Realtime joined“ (subscribed, kein Binding-Mismatch); Probe mit zwei Geräten nicht gemacht (27.0 belegt, Mac schlief), Owner-Test |
 | Listen-Übersicht nach eigenen Änderungen | **rot → behoben** (`b5b0e93`) |
 | Listen-Übersicht „vor 1 Std.“ für eine neue Liste | **rot → behoben** (`b5b0e93`) |
 | Avo-Tab | nicht im Simulator: Modul im Konto aus (nicht umgeschaltet). Widget-Tests `avo_chat_failures_test` + Layout B grün (19), Meldungen deutsch |
 | Sprache (Diktieren) | nicht geprüft: braucht Mikrofon-Freigabe |
+| „Artikel hinzufügen“ nach der G4-Nacharbeit | nicht geprüft: Nacharbeit bis 04:27 nicht auf `main`, danach schlief der Mac; nur der Stand vor der Nacharbeit (Text, Chips, Plus) ist oben grün |
+| Release-Build `--no-codesign` | siehe Release-Check |
 | Angebote, PLZ 80331 | nicht geprüft: Modul aus, nur mit Kontoänderung sichtbar |
 
 ## Behobene Funde (Familie B)
@@ -52,6 +58,25 @@ Paket G11 der Nachtschicht (Familie B, `docs/finish/NACHT-2026-12-13.md`). Stand
    Zone = UTC), Cache schreibt UTC mit „Z“. Nachgeprüft: „gerade eben“.
 3. **Teilen-Code mit 0 und O** (P2): „0TV 6S0“ wird leicht als „OTV6SO“ abgetippt. Neue Codes ohne 0/O/1/I
    (`3d43778`), alte bleiben gültig.
+4. **Artikel-Editor „Hinzugefügt von Du · heute, 3:01“** für einen Artikel von 4:01 (P2, dieselbe Ursache wie 2:
+   `shopping_items.created_at` ist `timestamp` ohne Zone). Fix: `parseServerTime` (`lib/data/models/server_time.dart`)
+   für Listen und Artikel, Cache und `restoreItem` schreiben UTC mit „Z“ (`6773709`). `checked_at` und `updated_at`
+   der Artikel bleiben unverändert: die App schreibt sie selbst (teils Ortszeit ohne Zone), sie werden nur verglichen.
+
+5. **W4 (Review Dirigent B): Übersicht lud bei jeder Löschung aller Nutzer neu.** Mit Fix 1 hörte die Übersicht
+   `shopping_items` mit `all` ohne Filter; DELETE-Ereignisse filtert RLS nicht. Jetzt nur INSERT/UPDATE
+   (`ListRepository.overviewRealtimeEvents`), der Listener ignoriert DELETE zusätzlich; Tests „fremde Löschung → kein
+   Laden“ und „neuer/geänderter Artikel → Laden“. **Offen:** eigene und Partner-Löschungen zeigt die Übersicht erst
+   beim nächsten Laden (Ziehen, Wiederverbinden, Listen-Aktion), wie vor G11. Lösung später: ein lokales Signal aus
+   `ItemRepository.deleteItem/removeItems/undoAddItems` an `ListsNotifier`.
+
+## Release-Check
+
+- Version `1.3.0+33` (`e37c114`).
+- `flutter build ios --release --no-codesign`: läuft (10:47 gestartet, Last um 500)
+- Sicherheits-Review der A-Änderungen dieser Nacht (Agent, nur lesen, 04:0x): release-tauglich, 0 kritisch, 0 wichtig;
+  4 kleine Funde (Overlay ohne Route über der Kapsel, Hinweis-Kapsel-Überlappung, Doppeltipp auf Chip, kein
+  `maxLength` im Hinzufügen-Feld), als Funde für A eingetragen und von Dirigent A eingeplant (G1, G4).
 
 ## Funde für Familie A
 
@@ -60,6 +85,5 @@ Stehen in der Nachtdatei unter „Funde für die andere Familie“ (13.12. 04:xx
 
 ## Hinweise ohne Fix
 
-- `shopping_items` hat dasselbe Zonen-Muster (`timestamp`), wird aber nur verglichen, nicht als „vor …“ gezeigt.
 - `shopping_lists` in die Realtime-Publikation aufzunehmen (Umbenennen/Löschen durch Partner live) ist eine
   Owner-Entscheidung (OPEN-ISSUES).
