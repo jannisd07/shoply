@@ -89,7 +89,7 @@ Steht in [`START-PROMPT.md`](START-PROMPT.md).
 
 | Simulator | iOS | Angemeldet | Belegt von |
 |---|---|---|---|
-| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | **g4-hinzufuegen (13.12. 03:28, Nacharbeit: 10 Artikel per Hardware-Tastatur)** |
+| iPhone 17 Pro `8D683CF3-FEA0-45F7-932A-63FFE64BEF8C` | 27.0 | ja (Dominik, 27.11.2026) | frei (g4-hinzufuegen hatte ihn 13.12. 03:28–11:40; G4-Nacharbeit installiert, App beendet; hell, Kontrast aus, Schrift large) |
 | iPhone 17 `EB7F5DAF-8C04-4864-AD5B-6053F2C9DA7C` | 26.5 | nein (am 27./28.11. nie angemeldet) | frei |
 | iPhone 17 Pro `81B02A59-B29C-4CAC-B661-1587006A0764` | 26.0 | ja (Dominik, Pro aktiv; 27.11.2026) | frei (g1-tab-bar hatte ihn 13.12. 10:58–11:31; G1-Build mit `covered` installiert; dunkel, Schrift large, en-US wie von G11 hinterlassen) |
 | iPhone 15 Pro `295F62EC-26AC-490D-B283-1DA215BFAA68` | 17.2 | nein | frei |
