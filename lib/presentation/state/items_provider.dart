@@ -272,10 +272,23 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   /// to reload the list is filtered now (G10 Abnahme 1).
   int _loadsStarted = 0;
 
-  /// The list may be behind the server: the newest load failed, or a
-  /// reload was cancelled with the realtime channel. The next sign that the
-  /// connection works (a sent write, realtime opened again) loads again.
+  /// The list may be behind the server: the newest load failed or got no
+  /// answer in time, or a reload was cancelled with the realtime channel.
+  /// While someone looks at the list it loads again with a backoff
+  /// ([retryDelays]); a sent write, the connection coming back and opening
+  /// the list again load at once.
   bool _behind = false;
+  Timer? _retry;
+  int _retries = 0;
+
+  /// Pauses between the loads after a failed one (the last one repeats).
+  static const defaultRetryDelays = [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 15),
+    Duration(seconds: 60),
+  ];
+  final List<Duration> _retryDelays;
 
   /// Direct writes in flight ([_mutate]). Realtime echoes are held back
   /// until all of them landed, so a reload never shows a half-written state.
@@ -308,8 +321,10 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     ItemWriteQueue? queue,
     Stream<bool>? connectivityChanges,
     Duration loadTimeout = defaultLoadTimeout,
+    List<Duration> retryDelays = defaultRetryDelays,
   }) : _repository = repository,
        _loadTimeout = loadTimeout,
+       _retryDelays = retryDelays,
        _queue = queue ?? _memoryQueue(repository),
        _ownsQueue = queue == null,
        super(_seed(listId)) {
@@ -377,6 +392,7 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     // A reload that was about to run is owed when the list opens again.
     if (_realtimeDebounce?.isActive ?? false) _behind = true;
     _realtimeDebounce?.cancel();
+    _retry?.cancel();
     _repository.unsubscribeFromItemChanges(listId);
   }
 
@@ -430,18 +446,18 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       items = await request.timeout(_loadTimeout);
     } on TimeoutException catch (error, stackTrace) {
       // No answer yet: fall back now, but keep waiting for it (G10 Abnahme 2).
+      if (load == _loadsStarted) _markBehind();
       if (mounted && generation == _generation) {
         await _loadFailed(error, stackTrace);
       }
       try {
         items = await request;
       } catch (_) {
-        if (load == _loadsStarted) _behind = true;
-        return; // Failed after all: the fallback already shows.
+        return; // Failed after all: behind already, the fallback shows.
       }
       if (load != _loadsStarted) return; // A newer load answers instead.
     } catch (error, stackTrace) {
-      if (load == _loadsStarted) _behind = true;
+      if (load == _loadsStarted) _markBehind();
       if (!mounted || generation != _generation) return;
       await _loadFailed(error, stackTrace);
       return;
@@ -457,9 +473,24 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
       return;
     }
     _behind = false;
+    _retries = 0;
+    _retry?.cancel();
     _lastSyncedAt = DateTime.now();
     _serverRows = {for (final i in items) i.id: i};
     _commit(items);
+  }
+
+  /// The newest load failed: load again after a pause while someone looks
+  /// at the list (an older load it overtook may have carried a partner's
+  /// change, and a server error does not change the connectivity).
+  void _markBehind() {
+    _behind = true;
+    if (!mounted || !_realtimeActive || (_retry?.isActive ?? false)) return;
+    final delay = _retryDelays[_retries.clamp(0, _retryDelays.length - 1)];
+    _retries++;
+    _retry = Timer(delay, () {
+      if (mounted && _behind && _realtimeActive) loadItems();
+    });
   }
 
   /// A load that failed or got no answer in time: whatever is on screen

@@ -782,28 +782,23 @@ class ItemRepository {
             onUpdate();
           },
         )
-        .subscribe(reloadOnRejoin(onUpdate));
+        .subscribe(reloadOnJoin(onUpdate));
     debugPrint('✅ [ITEM_REPO] Realtime subscription opened for list $listId');
   }
 
-  /// The status callback of a list channel. Every `subscribed` after the
-  /// first is a rejoin (the socket came back after the app was in the
-  /// background or the network dropped); Realtime does not replay the
-  /// events missed meanwhile, so a rejoin counts as a change ([onUpdate]
-  /// reloads). Until G10 the echo of the next own write did that by chance.
+  /// The status callback of a list channel: every `subscribed` counts as a
+  /// change ([onUpdate] reloads). Realtime delivers only what happens after
+  /// the join, which comes some 100 ms after the list's first load, and
+  /// after a rejoin (app back from the background, network back) it does
+  /// not replay what was missed. Until G10 the echo of the next own write
+  /// covered both by chance. Costs one load per opening of a list.
   @visibleForTesting
   static void Function(RealtimeSubscribeStatus status, Object? error)
-  reloadOnRejoin(void Function() onUpdate) {
-    var joined = false;
-    return (status, _) {
-      if (status != RealtimeSubscribeStatus.subscribed) return;
-      if (joined) {
-        debugPrint('🔵 [ITEM_REPO] Realtime rejoined, reloading the list');
-        onUpdate();
-      }
-      joined = true;
-    };
-  }
+  reloadOnJoin(void Function() onUpdate) => (status, _) {
+    if (status != RealtimeSubscribeStatus.subscribed) return;
+    debugPrint('🔵 [ITEM_REPO] Realtime joined, reloading the list');
+    onUpdate();
+  };
 
   /// Whether [payload] only echoes a row this repository just wrote and
   /// remembered. Any doubt (unknown event, unreadable row) means no.

@@ -58,7 +58,9 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
   /// when it comes later and no newer load started meanwhile.
   static const _loadTimeout = Duration(seconds: 10);
 
-  /// Loads started so far: a late answer of an overtaken load is dropped.
+  /// Loads started (and reorders made) so far: the answer of a load that
+  /// is no longer the newest is dropped, so an older snapshot never
+  /// replaces a newer one or a reorder made meanwhile.
   int _loadsStarted = 0;
 
   /// The widget's frequently-bought suggestions change with trips, not with
@@ -165,6 +167,9 @@ class ListsNotifier extends StateNotifier<AsyncValue<List<ShoppingListModel>>> {
       await _loadFailed(error, stackTrace);
       return;
     }
+    // Overtaken by a newer load, or the lists were reordered meanwhile (the
+    // reorder's own realtime events load again after its writes).
+    if (load != _loadsStarted) return;
     _show(lists);
   }
 

@@ -1199,7 +1199,10 @@ void main() {
     /// Longer than the realtime debounce (300 ms) of a reload.
     const settle = Duration(milliseconds: 400);
 
-    Future<(ItemsNotifier, StreamController<bool>)> openList() async {
+    Future<(ItemsNotifier, StreamController<bool>)> openList({
+      List<Duration> retryDelays = ItemsNotifier.defaultRetryDelays,
+      Duration loadTimeout = ItemsNotifier.defaultLoadTimeout,
+    }) async {
       final changes = StreamController<bool>.broadcast();
       addTearDown(changes.close);
       final n = ItemsNotifier(
@@ -1207,6 +1210,8 @@ void main() {
         listId,
         queue: queue,
         connectivityChanges: changes.stream,
+        retryDelays: retryDelays,
+        loadTimeout: loadTimeout,
       );
       addTearDown(() {
         if (n.mounted) n.dispose();
@@ -1413,6 +1418,62 @@ void main() {
 
       n.startRealtime();
       await settleAll();
+      expect(ids(n), contains('k'));
+    });
+
+    test('the newest load fails on a working socket: tried again', () async {
+      const retry = [Duration(milliseconds: 100), Duration(milliseconds: 200)];
+      final (n, _) = await openList(retryDelays: retry);
+      final hold = server.holdNextLoad = Completer<void>();
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      final first = n.loadItems(); // has Käse, answers late
+      await pumpEventQueue();
+      server.offline = true; // like a 5xx: connectivity says nothing
+      await n.loadItems();
+      hold.complete();
+      await first; // overtaken: dropped
+      expect(ids(n), isNot(contains('k')));
+
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(ids(n), isNot(contains('k')), reason: 'still failing');
+      server.offline = false;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await pumpEventQueue();
+      expect(ids(n), contains('k'));
+
+      final loads = server.loads;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(server.loads, loads, reason: 'caught up: no more retries');
+    });
+
+    test('a load past the time limit is tried again', () async {
+      const retry = [Duration(milliseconds: 100)];
+      final (n, _) = await openList(
+        retryDelays: retry,
+        loadTimeout: const Duration(milliseconds: 50),
+      );
+      server.holdNextLoad = Completer<void>(); // hangs for good
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      unawaited(n.loadItems());
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await pumpEventQueue();
+      expect(ids(n), contains('k'));
+    });
+
+    test('nobody looking: a failed load waits for the list to open', () async {
+      const retry = [Duration(milliseconds: 50)];
+      final (n, _) = await openList(retryDelays: retry);
+      n.stopRealtime();
+      server.offline = true;
+      await n.loadItems();
+      server.offline = false;
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      final loads = server.loads;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(server.loads, loads, reason: 'no retries while closed');
+
+      n.startRealtime();
+      await pumpEventQueue();
       expect(ids(n), contains('k'));
     });
   });

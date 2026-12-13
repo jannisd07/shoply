@@ -151,6 +151,40 @@ void main() {
     n.dispose();
   });
 
+  test('an older answer never replaces a newer one or a reorder', () async {
+    ShoppingListModel named(String id, int order) => ShoppingListModel(
+      id: id,
+      name: id,
+      ownerId: 'me',
+      orderIndex: order,
+      createdAt: DateTime.utc(2026, 12, 1),
+      updatedAt: DateTime.utc(2026, 12, 13),
+    );
+    final repo = _Repo()..lists = [named('a', 0), named('b', 1)];
+    final n = notifier(repo, 'u-order');
+    await _settle();
+
+    // A load from before the reorder answers (within the limit) after it.
+    final slow = Completer<List<ShoppingListModel>>();
+    repo.answer = () => slow.future;
+    final before = n.loadLists();
+    await n.reorderLists(1, 0);
+    slow.complete([named('a', 0), named('b', 1)]);
+    await before;
+    expect([for (final l in n.state.value!) l.id], ['b', 'a']);
+
+    // Two loads: the older answers last.
+    final older = Completer<List<ShoppingListModel>>();
+    repo.answer = () => older.future;
+    final first = n.loadLists();
+    repo.lists = [named('b', 0), named('a', 1), named('c', 2)];
+    await n.loadLists();
+    older.complete([named('a', 0)]);
+    await first;
+    expect([for (final l in n.state.value!) l.id], ['b', 'a', 'c']);
+    n.dispose();
+  });
+
   testWidgets('a late answer a newer load overtook is dropped', (tester) async {
     final late = Completer<List<ShoppingListModel>>();
     final repo = _Repo()..answer = () => late.future;

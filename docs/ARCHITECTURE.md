@@ -148,7 +148,11 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   Warteschlange, Preise und `restoreItem` geschrieben bzw. gelöscht hat (`RealtimeEchoFilter`); deren Realtime-Echo
   meldet es nicht weiter, denn die Liste zeigt die Serverzeile schon. Direktaufrufer (`addItems`,
   `toggleItemChecked`, `updateItemKeepingEcho`) und ein Umzug in eine andere Liste (`list_id`) behalten das Echo, im
-  Zweifel wird wie bisher neu geladen.
+  Zweifel wird wie bisher neu geladen. **Darum verlässt sich nichts auf das eigene Echo** (G10-Fixrunde): ein Laden,
+  das ein eigener Write verwirft, lädt erneut, solange es das neueste ist (`_loadsStarted`); jedes `subscribed` des
+  Kanals (erster Join, Rejoin nach Hintergrund) lädt; ein gescheitertes oder hängendes neuestes Laden wird bei offener
+  Liste mit Pausen 2/5/15/60 s wiederholt (`_behind`). Eine späte Antwort nach der Frist gilt, solange kein neueres
+  Laden lief (auch in `ListsNotifier`, wo nur die Antwort des neuesten Ladens gilt).
 - Push an Mitglieder läuft im Hintergrund (`unawaited`) und blockiert keine Eingabe mehr.
 - Neuer Artikel: Menge und Einheit liest `parseIngredient` auf dem Gerät, nur wenn der Text eine Ziffer enthält
   ("2 Liter Milch"). Die Kategorie kommt sofort aus `AiCategorizationService.categorizeLocal` (gelernt, Claude-Cache,
