@@ -96,7 +96,9 @@ class PublicProfileService {
             if (row is Map) Map<String, dynamic>.from(row),
         ];
       } catch (e) {
-        if (!isMissingServerFunction(e)) rethrow;
+        if (!isMissingServerFunction(e, function: 'get_public_profiles')) {
+          rethrow;
+        }
         _rpcMissing = true;
         debugPrint('⚠️ [PROFILES] get_public_profiles missing, reading users');
       }

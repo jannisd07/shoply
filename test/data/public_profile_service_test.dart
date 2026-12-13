@@ -229,16 +229,36 @@ void main() {
       expect(server.count('GET users'), 2);
     });
 
-    test('42883 counts as missing as well', () async {
+    test('42883 about this function counts as missing as well', () async {
       server.rpcOverride = _Server.json(404, {
         'code': '42883',
-        'message': 'function does not exist',
+        'message': 'function public.get_public_profiles(uuid[]) does not exist',
       }, http.Request('POST', Uri()));
 
       final profiles = await service.fetch(['anna']);
 
       expect(profiles['anna']?.displayName, 'Anna');
       expect(server.count('GET users'), 1);
+    });
+
+    test('a 42883 about another function is a fault, no fallback', () async {
+      server.rpcOverride = _Server.json(404, {
+        'code': '42883',
+        'message': 'function public.some_helper(uuid) does not exist',
+      }, http.Request('POST', Uri()));
+
+      await expectLater(
+        service.fetch(['anna']),
+        throwsA(
+          isA<PostgrestException>().having((e) => e.code, 'code', '42883'),
+        ),
+      );
+      expect(server.count('GET users'), 0);
+
+      // Not remembered either: the RPC is asked again.
+      server.rpcOverride = null;
+      expect((await service.fetch(['anna']))['anna']?.displayName, 'Anna');
+      expect(server.count('POST get_public_profiles'), 2);
     });
 
     test(

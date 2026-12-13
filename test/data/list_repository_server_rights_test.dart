@@ -308,6 +308,45 @@ void main() {
       },
     );
 
+    test(
+      'a 42883 about another function is thrown, not worked around',
+      () async {
+        server.joinFailure = (
+          404,
+          {
+            'code': '42883',
+            'message':
+                'function public.g8_guard_member_insert() does not exist',
+          },
+        );
+
+        await expectLater(
+          repo().joinListWithCode('AB3X9K'),
+          throwsA(
+            isA<PostgrestException>().having((e) => e.code, 'code', '42883'),
+          ),
+        );
+        expect(server.count('GET'), 0);
+        expect(server.inserts, isEmpty);
+      },
+    );
+
+    test('a 42883 about this function takes the old way', () async {
+      server.members.removeWhere((m) => m['user_id'] == 'kid');
+      server.joinFailure = (
+        404,
+        {
+          'code': '42883',
+          'message': 'function public.join_list_with_code(text) does not exist',
+        },
+      );
+
+      final joined = await repo().joinListWithCode('AB3X9K');
+
+      expect(joined?.id, 'l1');
+      expect(server.inserts, hasLength(1));
+    });
+
     test('a server fault (500) is thrown, not worked around', () async {
       server.joinFailure = (500, {'message': 'boom'});
 
@@ -529,6 +568,51 @@ void main() {
       expect(members.first.isOwner, isTrue);
       expect(members.last.userId, 'kid');
       expect(members.last.joinedAt, DateTime.parse('2026-11-02T09:30:00'));
+    });
+  });
+
+  group('joinPushText', () {
+    test('German joiner: German title and body', () {
+      final text = ListRepository.joinPushText(
+        language: 'de',
+        memberName: 'Kim',
+        listName: 'Familie',
+      );
+      expect(text.title, 'Neues Mitglied');
+      expect(text.body, 'Kim ist „Familie“ beigetreten');
+    });
+
+    test('English joiner: English title and body', () {
+      final text = ListRepository.joinPushText(
+        language: 'en',
+        memberName: 'Kim',
+        listName: 'Family',
+      );
+      expect(text.title, 'New member');
+      expect(text.body, 'Kim joined "Family"');
+    });
+
+    test('a joiner without a usable name is "Jemand" / "Someone"', () {
+      for (final name in [null, '', '  ', 'kim@example.org']) {
+        expect(
+          ListRepository.joinPushText(
+            language: 'de',
+            memberName: name,
+            listName: 'Familie',
+          ).body,
+          'Jemand ist „Familie“ beigetreten',
+          reason: '$name',
+        );
+        expect(
+          ListRepository.joinPushText(
+            language: 'en',
+            memberName: name,
+            listName: 'Family',
+          ).body,
+          'Someone joined "Family"',
+          reason: '$name',
+        );
+      }
     });
   });
 }

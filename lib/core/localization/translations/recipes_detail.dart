@@ -10,6 +10,13 @@ const Map<String, String> recipesDetailEn = {
   'recipe_detail_edit': 'Edit',
   'recipe_detail_share_text': '{name} by {author}. Recipe in Avo:',
   'recipe_detail_share_text_plain': '{name}. Recipe in Avo:',
+  // Text of the share sheet built by RecipeService.getShareText; {rating} is
+  // formatted with one decimal.
+  'recipe_share_text':
+      '🍳 Check out this recipe: {name}\n\n⏱ Ready in {minutes} min\n⭐ {rating} rating\n\n{link}',
+  // Shown when a recipe has no usable author name (stored name empty or an
+  // e-mail address, and no profile name).
+  'recipe_author_unknown': 'Unknown',
 
   // Title, meta, author
   'recipe_detail_minutes': '{n} min',
@@ -206,6 +213,13 @@ const Map<String, String> recipesDetailDe = {
   'recipe_detail_edit': 'Bearbeiten',
   'recipe_detail_share_text': '{name} von {author}. Rezept in Avo:',
   'recipe_detail_share_text_plain': '{name}. Rezept in Avo:',
+  // Text des Teilen-Dialogs, gebaut in RecipeService.getShareText; {rating}
+  // hat eine Nachkommastelle.
+  'recipe_share_text':
+      '🍳 Schau dir dieses Rezept an: {name}\n\n⏱ Fertig in {minutes} Min.\n⭐ {rating} Bewertung\n\n{link}',
+  // Steht, wenn ein Rezept keinen brauchbaren Autorennamen hat (gespeicherter
+  // Name leer oder eine E-Mail-Adresse, und kein Profilname).
+  'recipe_author_unknown': 'Unbekannt',
 
   // Title, meta, author
   'recipe_detail_minutes': '{n} Min',

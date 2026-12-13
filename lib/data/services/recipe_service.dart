@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:shoply/core/localization/app_localizations.dart';
+import 'package:shoply/core/localization/app_translations.dart';
 import 'package:shoply/data/models/recipe.dart';
 import 'package:shoply/data/services/deep_link_service.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
@@ -9,6 +11,8 @@ import 'package:shoply/data/services/public_profile_service.dart';
 import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/recipe_auto_labeler.dart';
 import 'package:shoply/data/services/supabase_service.dart';
+import 'package:shoply/data/services/trip_money_format.dart'
+    show pushLanguageCode;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Recipes: queries, create/edit/delete, ratings and saved recipes.
@@ -175,9 +179,11 @@ class RecipeService {
     // Prefer the author's current profile, fall back to the stored copy.
     return Recipe.fromJson({
       ...json,
-      'author_name': author?['display_name'] as String? ??
-          json['author_name'] as String? ??
-          'Unknown',
+      'author_name': authorNameToShow(
+        profileName: author?['display_name'] as String?,
+        storedName: json['author_name'] as String?,
+        language: AppLocalizations.currentLanguageCode,
+      ),
       'author_avatar_url':
           author?['avatar_url'] as String? ?? json['author_avatar_url'] as String?,
       'average_rating': averageRating,
@@ -229,8 +235,10 @@ class RecipeService {
 
     debugPrint('📝 [RECIPE_SERVICE] Creating recipe: ${recipe.name}');
 
-    // Get user's display name from users table
-    String authorName = user.email ?? 'Anonymous';
+    // The author name stored with the recipe: the profile's display name,
+    // never an e-mail address (everybody can read recipes). Without a usable
+    // name it stays empty and readers see the translated "Unknown".
+    String? profileName;
     String? authorAvatarUrl;
     try {
       final userProfile = await _supabase
@@ -239,12 +247,13 @@ class RecipeService {
           .eq('id', user.id)
           .maybeSingle();
       if (userProfile != null) {
-        authorName = userProfile['display_name'] as String? ?? authorName;
+        profileName = userProfile['display_name'] as String?;
         authorAvatarUrl = userProfile['avatar_url'] as String?;
       }
     } catch (_) {
-      // Use email as fallback
+      // No profile: the name stays empty.
     }
+    final authorName = storableAuthorName(profileName);
 
     // Auto-categorize recipe if no labels provided
     final ingredientMaps = recipe.ingredients.map((i) => i.toJson()).toList();
@@ -281,7 +290,14 @@ class RecipeService {
 
       _invalidateRecipes();
       debugPrint('✅ [RECIPE_SERVICE] Recipe created: ${response['id']}');
-      return Recipe.fromJson(response);
+      return Recipe.fromJson({
+        ...response,
+        'author_name': authorNameToShow(
+          profileName: profileName,
+          storedName: response['author_name'] as String?,
+          language: AppLocalizations.currentLanguageCode,
+        ),
+      });
     } catch (e) {
       debugPrint('❌ [RECIPE_SERVICE] Failed to create recipe: $e');
       rethrow;
@@ -435,13 +451,20 @@ class RecipeService {
     final authorId = recipeRow?['author_id'] as String?;
     if (isNewRating && recipeRow != null && authorId != null && authorId != userId) {
       final recipeName = recipeRow['name'] as String? ?? '';
-      final raterName = _supabase.auth.currentUser?.userMetadata?['display_name']
-              as String? ??
-          'Someone';
+      // The text is built here in the sender's language for the old push
+      // function; the new one builds its own (in the recipient's language)
+      // and ignores this one.
+      final text = ratingPushText(
+        language: pushLanguageCode(),
+        raterName:
+            _supabase.auth.currentUser?.userMetadata?['display_name'] as String?,
+        recipeName: recipeName,
+        rating: rating,
+      );
       unawaited(PushNotificationService.instance.sendToUsers(
         userIds: [authorId],
-        title: 'New Rating!',
-        body: '$raterName rated "$recipeName" ${'⭐' * rating} ($rating/5)',
+        title: text.title,
+        body: text.body,
         data: {
           'type': 'recipe_rating',
           // Tap handlers (NavigationService.handleNotificationData) read
@@ -455,12 +478,78 @@ class RecipeService {
   // ========== SHARING / IMAGES ==========
 
   /// Get share text with recipe details
-  String getShareText(Recipe recipe) {
-    final webLink = DeepLinkService.getRecipeShareUrl(recipe.id);
-    return '🍳 Check out this recipe: ${recipe.name}\n\n'
-        '⏱ Ready in ${recipe.totalTimeMinutes} min\n'
-        '⭐ ${recipe.averageRating.toStringAsFixed(1)} rating\n\n'
-        '$webLink';
+  String getShareText(Recipe recipe) => shareTextFor(
+    recipe,
+    language: AppLocalizations.currentLanguageCode,
+    link: DeepLinkService.getRecipeShareUrl(recipe.id),
+  );
+
+  /// The share text of [recipe] in [language] with [link] at the end.
+  @visibleForTesting
+  static String shareTextFor(
+    Recipe recipe, {
+    required String language,
+    required String link,
+  }) {
+    final rating = recipe.averageRating.toStringAsFixed(1);
+    return AppTranslations.get(
+      'recipe_share_text',
+      language,
+      params: {
+        'name': recipe.name,
+        'minutes': '${recipe.totalTimeMinutes}',
+        'rating': language == 'de' ? rating.replaceAll('.', ',') : rating,
+        'link': link,
+      },
+    );
+  }
+
+  /// Title and text of the push to a recipe's author about a new rating, in
+  /// [language] (the rater's app language). Same wording as the server's
+  /// (send-push-notification): a rater name that is empty or an e-mail
+  /// address becomes "Someone".
+  @visibleForTesting
+  static ({String title, String body}) ratingPushText({
+    required String language,
+    required String? raterName,
+    required String recipeName,
+    required int rating,
+  }) => (
+    title: AppTranslations.get('notif_rating_title', language),
+    body: AppTranslations.get(
+      'notif_rating_body',
+      language,
+      params: {
+        'name':
+            PushNotificationService.personNameForPush(raterName) ??
+            AppTranslations.get('notif_someone', language),
+        'recipe': recipeName,
+        'stars': '⭐' * rating,
+        'rating': '$rating',
+      },
+    ),
+  );
+
+  /// What goes into `recipes.author_name`: [displayName] trimmed, or an empty
+  /// text when there is none or it is an e-mail address (never store one,
+  /// every reader can see the column).
+  @visibleForTesting
+  static String storableAuthorName(String? displayName) =>
+      PushNotificationService.personNameForPush(displayName) ?? '';
+
+  /// The author name to show: the current profile name, else the name stored
+  /// with the recipe (not when it is empty or an e-mail address, older
+  /// recipes may hold one), else the translated "Unknown".
+  @visibleForTesting
+  static String authorNameToShow({
+    required String? profileName,
+    required String? storedName,
+    required String language,
+  }) {
+    final profile = profileName?.trim();
+    if (profile != null && profile.isNotEmpty) return profile;
+    return PushNotificationService.personNameForPush(storedName) ??
+        AppTranslations.get('recipe_author_unknown', language);
   }
 
   /// Upload recipe image
@@ -798,7 +887,11 @@ class RecipeService {
         // Get author name from users table, fallback to stored author_name
         final recipeAuthorId = json['author_id'] as String?;
         final userData = recipeAuthorId != null ? authorData[recipeAuthorId] : null;
-        final authorName = userData?['display_name'] as String? ?? json['author_name'] as String? ?? 'Unknown';
+        final authorName = authorNameToShow(
+          profileName: userData?['display_name'] as String?,
+          storedName: json['author_name'] as String?,
+          language: AppLocalizations.currentLanguageCode,
+        );
         final authorAvatarUrl = userData?['avatar_url'] as String? ?? json['author_avatar_url'] as String?;
 
         return Recipe.fromJson({

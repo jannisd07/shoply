@@ -220,6 +220,82 @@ void main() {
       expect(calls[1]['data'], isEmpty);
     });
 
+    test('250 people go out in three calls of 100, 100 and 50', () async {
+      final ids = [for (var i = 0; i < 250; i++) 'u$i'];
+
+      await send(ids, data: {'type': 'item_added'});
+
+      expect(PushNotificationService.maxIdsPerCall, 100);
+      final calls = backend.userIdCalls;
+      expect(
+        [for (final call in calls) (call['user_ids'] as List).length],
+        [100, 100, 50],
+      );
+      // Everybody once, in the order given.
+      expect([for (final call in calls) ...call['user_ids'] as List], ids);
+      for (final call in calls) {
+        expect(call['notification'], {
+          'title': 'Familie',
+          'body': 'Lena hat Milch hinzugefügt',
+        });
+        expect(call['data'], {'type': 'item_added'});
+      }
+      expect(backend.rest('users'), isEmpty);
+    });
+
+    test('repeated ids are removed before the blocks are cut', () async {
+      final ids = [for (var i = 0; i < 150; i++) 'u$i'];
+
+      // 150 different people named 300 times: two calls, not three.
+      await send([...ids, ...ids]);
+
+      expect(
+        [
+          for (final call in backend.userIdCalls)
+            (call['user_ids'] as List).length,
+        ],
+        [100, 50],
+      );
+    });
+
+    test('exactly 100 people are one call, 101 are two', () async {
+      await send([for (var i = 0; i < 100; i++) 'u$i']);
+      expect(backend.userIdCalls, hasLength(1));
+
+      await send([for (var i = 0; i < 101; i++) 'v$i']);
+      expect(
+        [
+          for (final call in backend.userIdCalls.skip(1))
+            (call['user_ids'] as List).length,
+        ],
+        [100, 1],
+      );
+    });
+
+    test('a block that fails does not stop the others', () async {
+      backend.answerUserIds = (request, body) =>
+          (body['user_ids'] as List).first == 'u100'
+          ? _Backend._json(request, 500, {'error': 'boom'})
+          : _Backend._json(request, 200, {
+              'sent': (body['user_ids'] as List).length,
+            });
+
+      await send([for (var i = 0; i < 250; i++) 'u$i']);
+
+      expect(backend.userIdCalls, hasLength(3));
+      expect(backend.tokenCalls, isEmpty);
+      expect(backend.rest('users'), isEmpty);
+    });
+
+    test('logs one line with the counters added up over all blocks', () async {
+      await send([for (var i = 0; i < 250; i++) 'u$i']);
+
+      final lines = logs.where((l) => l.contains('[PUSH]')).toList();
+      expect(lines, hasLength(1));
+      expect(lines.single, contains('sent: 250'));
+      expect(lines.single, isNot(contains('u1')));
+    });
+
     test('no ids (or only blank ones) send nothing', () async {
       await send([]);
       await send(['']);
@@ -313,6 +389,53 @@ void main() {
         'tok-d',
       ]);
       expect(backend.rest('users'), hasLength(3));
+    });
+
+    test(
+      '250 people: the first block tells it is the old function, the rest '
+      'follows (one probe, reads of at most 100, one call per token)',
+      () async {
+        backend.users.clear();
+        final ids = [for (var i = 0; i < 250; i++) 'u$i'];
+        backend.users.addAll([
+          for (final id in ids) {'id': id, 'fcm_token': 'tok-$id'},
+        ]);
+
+        await send([...ids, ...ids]);
+
+        expect(backend.userIdCalls, hasLength(1));
+        expect(
+          (backend.userIdCalls.single['user_ids'] as List).length,
+          100,
+          reason: 'the probe is the first block only',
+        );
+        final reads = backend.rest('users');
+        expect(reads, hasLength(3));
+        expect(
+          [
+            for (final read in reads)
+              RegExp('"').allMatches(read.url.queryParameters['id']!).length ~/
+                  2,
+          ],
+          [100, 100, 50],
+        );
+        expect(backend.tokenCalls, hasLength(250));
+        expect(
+          backend.tokenCalls.map((c) => c['token']).toSet(),
+          hasLength(250),
+        );
+      },
+    );
+
+    test('logs the old way as one line of counters', () async {
+      await send(['a', 'b', 'd']);
+
+      final lines = logs
+          .where((l) => l.contains('[PUSH]') && !l.contains('Old push'))
+          .toList();
+      expect(lines, hasLength(1));
+      expect(lines.single, contains('sent: 2'));
+      expect(lines.single, contains('skipped: 1'));
     });
 
     test('a new instance asks the server again', () async {
@@ -575,6 +698,18 @@ void main() {
         for (final secret in secrets) {
           expect(line, isNot(contains(secret)), reason: line);
         }
+      }
+    });
+  });
+
+  group('personNameForPush', () {
+    test('trims a name', () {
+      expect(PushNotificationService.personNameForPush('  Kim '), 'Kim');
+    });
+
+    test('null for no name, an empty one or an e-mail address', () {
+      for (final name in [null, '', '   ', 'kim@example.org', ' a@b ']) {
+        expect(PushNotificationService.personNameForPush(name), isNull);
       }
     });
   });

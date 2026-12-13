@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
@@ -25,7 +26,12 @@ import 'package:shoply/data/services/supabase_service.dart';
 /// the new function is not deployed yet. Any other failure is logged and
 /// never turned into a fallback.
 ///
-/// Nothing here throws, and nothing logs tokens, ids, titles or texts.
+/// The function takes at most [maxIdsPerCall] recipients per call, so a send
+/// goes out in blocks of that size, one call per block (the first answer
+/// tells new from old function, and the rest follows it).
+///
+/// Nothing here throws, and nothing logs tokens, ids, titles or texts, only
+/// counters added up over all blocks.
 class PushNotificationService {
   static PushNotificationService? _instance;
   static PushNotificationService get instance {
@@ -40,6 +46,9 @@ class PushNotificationService {
   PushNotificationService({SupabaseClient? client}) : _injectedClient = client;
 
   static const _functionName = 'send-push-notification';
+
+  /// The most recipients one call may carry; the function rejects more.
+  static const int maxIdsPerCall = 100;
 
   /// What the old function answers (HTTP 400) when a call carries no `token`.
   static const _legacyRefusal = 'FCM token required';
@@ -63,6 +72,9 @@ class PushNotificationService {
       _injectedClient ?? SupabaseService.instance.client;
 
   /// Send push notification to specific user(s). Never throws.
+  ///
+  /// Repeated and empty ids are dropped; more than [maxIdsPerCall] people go
+  /// out in several calls. A block that fails does not stop the others.
   Future<void> sendToUsers({
     required List<String> userIds,
     required String title,
@@ -75,42 +87,67 @@ class PushNotificationService {
     }.toList();
     if (ids.isEmpty) return;
 
+    final tally = _Tally();
     try {
       final payloadData = _stringifyData(data);
 
-      if (!_legacyServer) {
+      for (var start = 0; start < ids.length; start += maxIdsPerCall) {
+        final block = ids.sublist(
+          start,
+          min(start + maxIdsPerCall, ids.length),
+        );
         try {
-          final response = await _supabase.functions.invoke(
-            _functionName,
-            body: {
-              'user_ids': ids,
-              'notification': {'title': title, 'body': body},
-              'data': payloadData,
-            },
-          );
-          _logResult(response.data);
-          return;
-        } on FunctionException catch (e) {
-          if (!_isLegacyRefusal(e)) {
-            debugPrint('❌ [PUSH] Send failed (status ${e.status})');
-            return;
+          if (!_legacyServer) {
+            try {
+              final response = await _supabase.functions.invoke(
+                _functionName,
+                body: {
+                  'user_ids': block,
+                  'notification': {'title': title, 'body': body},
+                  'data': payloadData,
+                },
+              );
+              tally.addAnswer(response.data);
+              continue;
+            } on FunctionException catch (e) {
+              if (!_isLegacyRefusal(e)) {
+                tally.fail('status ${e.status}');
+                continue;
+              }
+              _legacyServer = true;
+              debugPrint(
+                '⚠️ [PUSH] Old push function deployed, sending per token',
+              );
+            }
           }
-          _legacyServer = true;
-          debugPrint('⚠️ [PUSH] Old push function deployed, sending per token');
+
+          await _sendPerToken(
+            userIds: block,
+            title: title,
+            body: body,
+            data: payloadData,
+            tally: tally,
+          );
+        } catch (e) {
+          tally.fail(e.runtimeType.toString());
         }
       }
-
-      await _sendPerToken(
-        userIds: ids,
-        title: title,
-        body: body,
-        data: payloadData,
-      );
     } catch (e) {
-      debugPrint(
-        '❌ [PUSH] Failed to send push notifications: ${e.runtimeType}',
-      );
+      tally.fail(e.runtimeType.toString());
     }
+    tally.log();
+  }
+
+  /// [name] as it may appear in a push or a public author line: trimmed, or
+  /// null when it is empty or an e-mail address (some accounts have their
+  /// address as display name; it must not reach other people). The server
+  /// applies the same rule to rating pushes.
+  static String? personNameForPush(String? name) {
+    final trimmed = name?.trim();
+    if (trimmed == null || trimmed.isEmpty || trimmed.contains('@')) {
+      return null;
+    }
+    return trimmed;
   }
 
   /// FCM only takes string values in `data`: other types become text, maps and
@@ -138,45 +175,25 @@ class PushNotificationService {
     return details is String && details.contains(_legacyRefusal);
   }
 
-  /// Logs the counters of a 200 answer (never ids).
-  static void _logResult(dynamic result) {
-    if (result is! Map) {
-      debugPrint('✅ [PUSH] Handed over to the push function');
-      return;
-    }
-    final counters = <String>[];
-    for (final key in _counterKeys) {
-      final value = result[key];
-      if (value is num) counters.add('$key: $value');
-      if (value is List) counters.add('$key: ${value.length}');
-    }
-    debugPrint('✅ [PUSH] ${counters.isEmpty ? 'done' : counters.join(', ')}');
-  }
-
   /// The way before G8, for the old function: read the recipients' tokens and
-  /// send one call per token.
+  /// send one call per token. The counts go into [tally].
   Future<void> _sendPerToken({
     required List<String> userIds,
     required String title,
     required String body,
     required Map<String, String> data,
+    required _Tally tally,
   }) async {
     final users = await _supabase
         .from('users')
         .select('id, fcm_token')
         .inFilter('id', userIds);
 
-    if (users.isEmpty) {
-      debugPrint('⚠️ [PUSH] No recipients found');
-      return;
-    }
-
     final sends = <Future<bool>>[];
-    var skippedCount = 0;
     for (final user in users) {
       final token = user['fcm_token'] as String?;
       if (token == null || token.isEmpty) {
-        skippedCount++;
+        tally.add('skipped', 1);
         continue;
       }
       sends.add(
@@ -186,10 +203,8 @@ class PushNotificationService {
 
     final results = await Future.wait(sends);
     final sentCount = results.where((ok) => ok).length;
-    debugPrint(
-      '✅ [PUSH] Sent: $sentCount, failed: ${results.length - sentCount}, '
-      'skipped (no token): $skippedCount',
-    );
+    tally.add('sent', sentCount);
+    tally.add('failed', results.length - sentCount);
   }
 
   /// Send to one FCM token via the old function (FCM can't be called from the
@@ -251,5 +266,46 @@ class PushNotificationService {
     } catch (e) {
       debugPrint('❌ [PUSH] Failed to send to list members: ${e.runtimeType}');
     }
+  }
+}
+
+/// Counters of one send over all its blocks; the only thing that gets logged.
+class _Tally {
+  final Map<String, num> _counts = {};
+  int _failedCalls = 0;
+  String? _lastFailure;
+
+  void add(String key, num value) {
+    if (value != 0) _counts[key] = (_counts[key] ?? 0) + value;
+  }
+
+  /// The counters of a 200 answer of the new function; any other body shape
+  /// only counts as handed over.
+  void addAnswer(dynamic result) {
+    if (result is! Map) {
+      add('handed_over', 1);
+      return;
+    }
+    for (final key in PushNotificationService._counterKeys) {
+      final value = result[key];
+      if (value is num) add(key, value);
+      if (value is List) add(key, value.length);
+    }
+  }
+
+  /// A block that did not go out ([reason] is a status or an error type,
+  /// never data).
+  void fail(String reason) {
+    _failedCalls++;
+    _lastFailure = reason;
+  }
+
+  void log() {
+    final parts = [
+      for (final entry in _counts.entries) '${entry.key}: ${entry.value}',
+      if (_failedCalls > 0) 'failed calls: $_failedCalls ($_lastFailure)',
+    ];
+    final line = parts.isEmpty ? 'done' : parts.join(', ');
+    debugPrint('${_failedCalls > 0 ? '❌' : '✅'} [PUSH] $line');
   }
 }

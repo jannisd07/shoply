@@ -3,12 +3,15 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shoply/core/constants/app_config.dart';
+import 'package:shoply/core/localization/app_translations.dart';
 import 'package:shoply/core/utils/server_features.dart';
 import 'package:shoply/core/utils/share_code.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/services/public_profile_service.dart';
 import 'package:shoply/data/services/push_notification_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
+import 'package:shoply/data/services/trip_money_format.dart'
+    show pushLanguageCode;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// A joined list and whether the join added the person (false: they were
@@ -225,7 +228,9 @@ class ListRepository {
           params: {'p_code': code},
         );
       } catch (e) {
-        if (!isMissingServerFunction(e)) rethrow;
+        if (!isMissingServerFunction(e, function: 'join_list_with_code')) {
+          rethrow;
+        }
         _joinRpcMissing = true;
         debugPrint('⚠️ [LIST_REPO] join_list_with_code missing, old way');
         return _joinListWithCodeLegacy(code, userId);
@@ -252,10 +257,7 @@ class ListRepository {
   /// The way before the G8 migration: read the list by its code, check the
   /// membership, insert the `member` row. Goes together with the open read
   /// rule once every device has the RPC path.
-  Future<ListJoin?> _joinListWithCodeLegacy(
-    String code,
-    String userId,
-  ) async {
+  Future<ListJoin?> _joinListWithCodeLegacy(String code, String userId) async {
     // Find list with share code
     final listResponse = await _supabase
         .from('shopping_lists')
@@ -310,14 +312,17 @@ class ListRepository {
           .eq('id', userId)
           .single();
 
-      final memberName = memberResponse['display_name'] as String? ?? 'Someone';
-
       // Send PUSH notification to owner (not to self!)
       if (ownerId != userId) {
+        final text = joinPushText(
+          language: pushLanguageCode(),
+          memberName: memberResponse['display_name'] as String?,
+          listName: listName,
+        );
         await PushNotificationService.instance.sendToUsers(
           userIds: [ownerId],
-          title: 'New List Member!',
-          body: '$memberName joined "$listName"',
+          title: text.title,
+          body: text.body,
           data: {
             'type': 'list_member_joined',
             // NavigationService.handleNotificationData reads 'listId'.
@@ -333,6 +338,28 @@ class ListRepository {
       );
     }
   }
+
+  /// Title and text of the push to a list's owner that [memberName] joined
+  /// [listName], in [language] (the joiner's app language). A name that is
+  /// empty or an e-mail address becomes "Someone".
+  @visibleForTesting
+  static ({String title, String body}) joinPushText({
+    required String language,
+    required String? memberName,
+    required String listName,
+  }) => (
+    title: AppTranslations.get('notif_member_joined_title', language),
+    body: AppTranslations.get(
+      'notif_member_joined_body',
+      language,
+      params: {
+        'name':
+            PushNotificationService.personNameForPush(memberName) ??
+            AppTranslations.get('notif_someone', language),
+        'list': listName,
+      },
+    ),
+  );
 
   /// Join a list using share link
   Future<ShoppingListModel?> joinListWithLink(String shareLink) async {

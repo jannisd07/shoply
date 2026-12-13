@@ -12,6 +12,13 @@ const Map<String, String> notificationsEn = {
   'notif_trip_done_no_store': '{name} went shopping ({n} items).',
   'notif_split_paid': '{name} marked your share ({amount}) as paid.',
   'notif_split_reopened': '{name} marked your share ({amount}) as open again.',
+  // G8/G9: pushes the app builds itself, in the sender's language. The rating
+  // text is the same as the server's (send-push-notification).
+  'notif_someone': 'Someone',
+  'notif_member_joined_title': 'New member',
+  'notif_member_joined_body': '{name} joined "{list}"',
+  'notif_rating_title': 'New rating',
+  'notif_rating_body': '{name} rated "{recipe}" {stars} ({rating}/5)',
   'restock_notification_title': '🥑 Time to restock?',
   'restock_notification_body_one':
       '{item} is probably running low – you buy it about every {days} days.',
@@ -42,6 +49,13 @@ const Map<String, String> notificationsDe = {
   'notif_split_paid': '{name} hat deinen Anteil ({amount}) als bezahlt markiert.',
   'notif_split_reopened':
       '{name} hat deinen Anteil ({amount}) wieder als offen markiert.',
+  // G8/G9: Pushes, die die App selbst baut, in der Sprache der Absenderin. Der
+  // Bewertungstext ist derselbe wie auf dem Server (send-push-notification).
+  'notif_someone': 'Jemand',
+  'notif_member_joined_title': 'Neues Mitglied',
+  'notif_member_joined_body': '{name} ist „{list}“ beigetreten',
+  'notif_rating_title': 'Neue Bewertung',
+  'notif_rating_body': '{name} hat „{recipe}“ bewertet: {stars} ({rating}/5)',
   'restock_notification_title': '🥑 Zeit nachzukaufen?',
   'restock_notification_body_one':
       '{item} ist wahrscheinlich fast aufgebraucht – du kaufst es etwa alle {days} Tage.',
