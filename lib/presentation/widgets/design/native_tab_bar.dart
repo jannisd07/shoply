@@ -330,6 +330,10 @@ class _NativeTabBarState extends State<NativeTabBar> {
     'selectedIndex': widget.selectedIndex,
     'tint': context.colors.tint.toARGB32(),
     'style': Theme.of(context).brightness == Brightness.dark ? 'dark' : 'light',
+    // False while a route or dialog lies on top of the bar's route: the
+    // native side has switched off Flutter's touch delay for the bar, so it
+    // must not take taps meant for that content.
+    'interactive': ModalRoute.of(context)?.isCurrent ?? true,
   };
 
   void _onCreated(int id) {

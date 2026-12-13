@@ -553,6 +553,48 @@ void main() {
     );
 
     testWidgets(
+      'interactive: off while a route covers the bar, on again after pop',
+      (tester) async {
+        tester.view.physicalSize = const Size(402 * 3, kLayoutHeight * 3);
+        tester.view.devicePixelRatio = 3;
+        addTearDown(tester.view.reset);
+        final native = _FakeNative();
+        addTearDown(native.dispose);
+        final navigator = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navigator,
+            home: Stack(
+              children: [
+                Positioned(left: 0, right: 0, bottom: 0, child: _bar()),
+              ],
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(native.creationParams!['interactive'], isTrue);
+
+        Object? lastInteractive() =>
+            (native.updates.last.arguments as Map)['interactive'];
+
+        // A full-screen route or a dialog on top: Flutter's touch delay is
+        // off natively, so the bar must stop taking taps.
+        unawaited(
+          navigator.currentState!.push(
+            MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(lastInteractive(), isFalse);
+
+        navigator.currentState!.pop();
+        await tester.pumpAndSettle();
+        expect(lastInteractive(), isTrue);
+      },
+      variant: _iOS,
+    );
+
+    testWidgets(
       'implausible capsule: the whole bar takes touches, the headroom stays '
       'with the content',
       (tester) async {

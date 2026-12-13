@@ -19,7 +19,8 @@ import UIKit
 /// Contract with Dart (`lib/presentation/widgets/design/native_tab_bar.dart`):
 /// - creation params and `update`: `items` (list of maps with `title`,
 ///   `symbol`, `selectedSymbol`, `accessibilityId`), `selectedIndex`, `tint`
-///   (ARGB int), `style` (`light`/`dark`).
+///   (ARGB int), `style` (`light`/`dark`), `interactive` (bool, default
+///   true; false while Flutter content covers the bar, see `PinnedTabBar`).
 /// - `metrics` (call): returns the last metrics map, `{}` until measured.
 /// - native → Dart `didSelect` (int): the person tapped a tab, also the one
 ///   that is already selected (Dart then goes to that tab's root).
@@ -104,6 +105,37 @@ private final class PinnedTabBar: UITabBar {
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         superview?.setNeedsLayout()
+    }
+
+    /// Flutter wraps every platform view in a touch interceptor whose
+    /// `FlutterDelayingGestureRecognizer` holds the touches (and every
+    /// recognizer inside the view) until Dart's gesture arena answers over
+    /// the platform channel. A short tap can end before that answer, above
+    /// all the first one after launch, and the iOS 27 tab bar then drops it
+    /// (simulator 27.0: first tap after launch lost 3 of 3 with the delay,
+    /// 3 of 3 arrived without it). Dart takes every touch on the capsule
+    /// anyway (`EagerGestureRecognizer`), so the delay buys nothing here and
+    /// is switched off for this view only. Flutter content covering the bar
+    /// (a full-screen route, a dialog) is handled by `interactive` instead.
+    /// Flutter 3.47 has the supported way (`doNotBlockGesture`); until then
+    /// the private class is matched by name, and without it nothing changes.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        var view = superview
+        while let current = view {
+            let delaying = (current.gestureRecognizers ?? []).filter {
+                NSStringFromClass(type(of: $0)).hasSuffix("DelayingGestureRecognizer")
+            }
+            if !delaying.isEmpty {
+                delaying.forEach { $0.isEnabled = false }
+                return
+            }
+            view = current.superview
+        }
+        #if DEBUG
+        NSLog("⚠️ [TabBar] Flutter's delaying recognizer not found, taps may lag")
+        #endif
     }
 }
 
@@ -201,6 +233,13 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
         }
         if let index = args["selectedIndex"] as? Int {
             selectedIndex = index
+        }
+        if let interactive = args["interactive"] as? Bool {
+            // Off while a Flutter route or dialog covers the bar: Flutter's
+            // touch delay is switched off for this view (`PinnedTabBar`), so
+            // the bar would otherwise take taps meant for that content.
+            bar.isUserInteractionEnabled = interactive
+            bar.accessibilityElementsHidden = !interactive
         }
         if let specs = args["items"] as? [[String: Any]],
            !Self.sameItems(specs, itemSpecs) {
