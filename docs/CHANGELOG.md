@@ -43,6 +43,9 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
   Leiste weg, Vollbild-Routen decken sie ab wie bisher.
 - Bewusst nicht: Minimieren beim Scrollen, runder Avo-Knopf (beides nur mit `UITabBarController`), eigene Haptik.
   Gründe in `docs/superpowers/specs/2026-12-13-native-tab-bar.md`.
+- Nacharbeit nach der Abnahme: unplausible Kapsel → ganze Bar als Trefferfläche; View oder Kanal tot → `AppTabBar`;
+  gescheiterte Updates und verworfene Tipps werden neu abgeglichen. Im Simulator iOS 27.0 gehen kurze Tipps auf
+  Tabs teils verloren (26.0 nicht); offen, steht in OPEN-ISSUES §3.
 
 ## 2026-12-13: G8 Server-Rechte für Listen und Profile (nicht angewendet)
 

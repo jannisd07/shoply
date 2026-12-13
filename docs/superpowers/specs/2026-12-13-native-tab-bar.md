@@ -162,7 +162,7 @@ add_item_accessory, app_tab_bar) 416 grün; `test/layout` 3470 grün; `native_ta
 | Großtext-Viewer (lange auf Tab drücken bei AX5) | im Simulator nicht ausgelöst, die Linse hebt sich; auf Gerät prüfen |
 | VoiceOver „Listen, Tab, 2 von 5“ | nicht im Simulator geprüft (kein VoiceOver dort); Bedienelemente sind echte `UITabBarItem`s |
 | Reduce Transparency | nicht im Simulator schaltbar (`simctl ui` kennt es nicht); macht UIKit selbst |
-| Hell | nicht geprüft, siehe Entscheidung 13 |
+| Hell | in dieser Runde nicht (Entscheidung 13); nachgeholt auf iOS 27.0, siehe unten |
 
 **Review** (Agent, Diff `8ddca1a..9f93797`, „With fixes“): behoben sind die Kapsel-Maße im falschen Rahmen (nativ
 maß im aktuellen Container, meldete aber die Soll-Höhe; beim ersten Layout lag die Kapsel 1 pt daneben, bei sehr
@@ -179,3 +179,65 @@ nichts geändert.
 **Bilder** in `2026-12-13-native-tab-bar/`: `dunkel-1-home`, `dunkel-2-listen`, `dunkel-2b-listendetail`,
 `dunkel-4-rezepte`, `dunkel-5-profil`, `ax5-1-home`, `ax5-2-listen`, `ax5-4-rezepte`, `ax5-5-profil`,
 `kontrast-2-listen` (Nummer = Tab-Position mit Avo; Avo selbst fehlt, siehe Entscheidung 12).
+
+### Zweite Runde: iOS 27.0 (nach der Abnahme)
+
+iPhone 17 Pro, iOS 27.0 (`8D683CF3`), Build mit der Nacharbeit. Auf diesem Simulator steht das System auf Hell, und
+die App ist dort hell: Es musste nichts umgestellt werden, weder im System noch im Konto. Avo-Modul an, fünf Tabs.
+Kein `[TabBar]`-Hinweis im Log, die Kapsel wurde also plausibel gefunden, ohne Rückfall.
+
+| Prüfung | Ergebnis |
+|---|---|
+| Glas-Bar hell, SF Symbols, Auswahl in App-Grün, alle fünf Tabs | ok (`hell-1-home` … `hell-5-profil`) |
+| Erhöhter Kontrast (`simctl ui … increase_contrast`, danach wieder aus) | ok, kräftigere Symbole, deutlicherer Rand (`kontrast-hell-5-profil`) |
+| Ziehen über die Tabs (Listen → Rezepte) | ok |
+| Tipp knapp links neben der Kapsel (x 18) | ok, das Rezept darunter öffnet sich |
+| Tipp knapp über der Kapsel (Freiraum, y 789) | ok, das Rezept darunter öffnet sich |
+| **Tipp auf einen Tab** | **nicht ok: 7 von 17 Tipps gingen verloren** (siehe unten) |
+
+**Tipp-Verlust auf iOS 27.0 (wichtig, offen).** Ein kurzer Tipp auf einen Tab bleibt oft ohne Wirkung: Die Linse
+bewegt sich nicht, und Dart bekommt kein `didSelect`. Verloren gingen 3 von 5 Tipps ohne Dauer, 4 von 10 Tipps mit
+30–100 ms und keiner der zwei Tipps mit 120 und 400 ms. Das Ziehen klappte immer. Gehäuft trat es nach einer Pause
+oder nach einem Wechsel, der nicht von der Bar kam (Start, „Alle“ auf Home, Zurück aus einem Rezept), auf: dreimal
+hintereinander auf dem Profil-Tab. Derselbe Build auf iOS 26.0 (`81B02A59`): 8 von 8 Tipps ohne Dauer kamen an.
+Tipps auf den Inhalt kamen auf 27.0 immer an. Vermutung, nicht belegt: Flutter hält Berührungen einer Platform View
+zurück, bis das Framework die Geste annimmt (`FlutterPlatformViewGestureRecognizersBlockingPolicyEager`, die
+Annahme läuft über den UI-Thread). Endet der Finger vorher, verwirft die Tab-Bar von iOS 27 den Tipp offenbar, die
+von iOS 26 nicht. Nächster Schritt: ein Build mit Protokoll in `hitTest`, im `UITabBarDelegate` und beim Eintreffen
+von `didSelect`, dazu die Gesten-Erkenner der Bar unter iOS 27 auflisten. Danach entscheiden, ob ein nativer Umweg
+(eigene Erkennung der Tipps in der Kapsel) oder bis zur Lösung `AppTabBar` auf iOS 27 der richtige Weg ist.
+
+## Nacharbeit nach der Abnahme (13.12.2026)
+
+Abnahme durch Dirigent A: `2026-12-13-native-tab-bar-abnahme.md`, „Freigabe mit Auflagen“. Umgesetzt:
+
+- **Kapsel plausibel oder ganze Bar.** Nativ gilt das gefundene Rechteck nur, wenn es mindestens 44 pt und höchstens
+  so hoch wie die Bar ist, mindestens halb so breit und ganz in der Bar liegt. Sonst wird bis zu dreimal neu gemessen,
+  danach meldet die View den Rahmen der ganzen Bar (`platterFallback: 1`). Dart prüft dasselbe noch einmal
+  (`NativeTabBarMetrics.isFallback`): dann nimmt die ganze Bar Tipps an, und `ShellInsets` rechnen mit der ganzen
+  Bar-Höhe. Ein falsches Rechteck kann so keine Tabs mehr unerreichbar machen.
+- **Rückfall auf `AppTabBar`.** Kommt `onPlatformViewCreated` nicht innerhalb von 4 s, scheitert die erste
+  `metrics`-Abfrage oder fehlt der Kanal (`MissingPluginException`), zeigt `MainScaffold` die D2-`AppTabBar`.
+  `TabBarGeometry` bleibt im Baum, die Tabs behalten ihren Zustand. Eine Messung wird dafür nicht verlangt, weil die
+  View bei offener Tastatur im `Offstage` liegt.
+- Ein gescheitertes `update` wird beim nächsten Build wiederholt. Ein `didSelect`, das Dart verwirft, setzt die
+  native Auswahl zurück. `accessibilityId` allein reicht jetzt für ein Update.
+
+## Offen (aus Review und Abnahme, bewusst nicht in G1)
+
+- **Tipp-Verlust auf iOS 27.0** (wichtig): siehe „Zweite Runde: iOS 27.0“. Vor einer Freigabe für TestFlight lösen.
+- **Großtext-Viewer:** Die eigene `UILargeContentViewerInteraction` hat keinen Delegate. Auf dem Gerät prüfen, ob
+  UIKit den Viewer für Tab-Buttons selbst zeigt; dann die Interaktion entfernen, sonst einen Delegate ergänzen, der
+  Titel und Symbol des Tabs unter dem Finger liefert (Owner, OPEN-ISSUES §3).
+- **Toasts:** `AvoToastHost` sitzt über dem Router und nimmt die D2-Werte (84 statt 83 pt auf iPhone 17 Pro). Bewusste
+  Ausnahme bis G2/G6; dort die Messung app-weit bereitstellen.
+- **Erste Messung:** Bis UIKit gemessen hat (ein, zwei Frames), gelten D2-Werte. Danach springen `ShellInsets` einmal
+  um 1 pt. Auf Geräten mit höherer System-Bar (SE, iPad, ungeprüft) liegt der Inhalt so lange unter der Kapsel.
+- **`scrollTabToTop`** besucht auch waagrechte, versteckte (`Offstage`) und nicht sichtbare `PageView`-Seiten (G6).
+- **VoiceOver-Abtasten** im Freiraum über der Kapsel landet auf der Bar statt auf dem Inhalt (G6, am Gerät prüfen).
+- **Seitenränder:** `import_status_capsule.dart:104` (12 pt) und `AccessoryDock` (16 pt) fluchten nicht mit der
+  Kapsel (21 pt); `ShellInsets.tabBarSide` liefert den Messwert (G2/G4).
+- **Tests:** Die echte Versionserkennung (`PlatformInfo`) ist nur über `debugUseSystemTabBar` abgedeckt, iOS < 26 nur
+  über einen Host, der kein iOS ist.
+- **iPad, iOS 27 auf dem Gerät, Reduce Transparency:** nicht im Simulator belegt (siehe „Prüfung“). Hell und
+  Kontrast sind auf iOS 27.0 im Simulator belegt.
