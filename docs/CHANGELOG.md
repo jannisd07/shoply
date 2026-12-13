@@ -2,6 +2,20 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-12-13: G12-B Rest der Familie B
+
+- Avo-Karten: Eine offline wartende Mengen-Erhöhung zeigt „Menge 3, vorher 1“ statt „1 hinzugefügt“; ein Verschieben,
+  bei dem einzelne Artikel abgelehnt werden oder aus der Warteschlange fallen, zeigt „x nicht verschoben“ und behält
+  den Rest statt „Nicht gespeichert“ für alles.
+- „Neu anmelden“ nach einer abgelehnten Sitzung erneuert erst die Sitzung und stellt die Frage noch einmal; nur wenn
+  der Server das Refresh-Token ablehnt, öffnet sich die Anmeldung (vorher sprang der Knopf bei lokaler Sitzung nach Home).
+- Push (G8-Folge-Fix, nicht deployt): Abmelden gibt nur das Token dieses Geräts ab; die Function hält bei einem
+  fehlerhaften oder gekürzten Prüf-Block nur dessen Tokens zurück statt 500 für alle, zählt exakt, Token höchstens 512
+  Zeichen.
+- Tests: `pending` in den Avo-Werkzeug-Ergebnissen, Übersetzungstest mit Ausnahmen je Datei und Interpolation,
+  Deep-Link-Test folgt Umleitungen. Avo-Werkzeug-Abgleich in `docs/redesign/b-avo-tool-abdeckung.md` §11. Spec:
+  `docs/superpowers/specs/2026-12-13-rest-b.md`.
+
 ## 2026-12-13: G10 Leistung und Stabilität
 
 - Einkaufsmodus: Beim Abhaken werden nur noch die geänderten Zeilen neu gebaut (30 Haken bei 60 Artikeln:
