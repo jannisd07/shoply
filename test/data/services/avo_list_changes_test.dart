@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/services/avo_assistant_models.dart';
+import 'package:shoply/data/services/avo_assistant_service.dart'
+    show avoAddItemResult, avoMoveItemsResult, avoUpdateItemResult;
 import 'package:shoply/data/services/avo_list_changes.dart';
 import 'package:shoply/data/services/item_write_queue.dart';
 
@@ -434,6 +436,106 @@ void main() {
       expect(change.undo, isNull);
       expect(change.queuedWriteIds, hasLength(2));
       expect(change.sent().undo, isNotNull);
+    });
+  });
+
+  // What the model hears (G7 review b): a waiting write says `pending: true`,
+  // so Avo does not claim others see it yet; a sent one says false.
+  group('tool results carry pending (G12-B)', () {
+    test('add_item_to_list: waiting → true, sent → false', () async {
+      final waiting = await AvoListChanges(
+        _QueuedWriter(),
+      ).add(listId: 'w', name: 'Milch');
+      expect(avoAddItemResult(listId: 'w', name: 'Milch', change: waiting), {
+        'success': true,
+        'list_id': 'w',
+        'name': 'Milch',
+        'pending': true,
+      });
+      final sent = await changes.add(listId: 'w', name: 'Milch');
+      expect(
+        avoAddItemResult(listId: 'w', name: 'Milch', change: sent)['pending'],
+        isFalse,
+      );
+      // After the queue sent it, the card's change says so too.
+      expect(
+        avoAddItemResult(
+          listId: 'w',
+          name: 'Milch',
+          change: waiting.sent(),
+        )['pending'],
+        isFalse,
+      );
+    });
+
+    test('update_item: waiting → true, sent → false', () async {
+      final offline = _QueuedWriter();
+      final milk = offline.item('a', 'Milch', quantity: 2);
+      await offline.updateItem('w', 'a', {'quantity': 3});
+      final waiting = await AvoListChanges(
+        offline,
+      ).updated(listId: 'w', before: milk, updates: {'quantity': 3.0});
+      final result = avoUpdateItemResult(
+        updates: {'quantity': 3.0},
+        change: waiting,
+      );
+      expect(result['pending'], isTrue);
+      expect(result['updated_fields'], ['quantity']);
+
+      final bread = writer.item('b', 'Brot');
+      await writer.updateItem('w', 'b', {'quantity': 2});
+      final sent = await changes.updated(
+        listId: 'w',
+        before: bread,
+        updates: {'quantity': 2.0},
+      );
+      expect(
+        avoUpdateItemResult(
+          updates: {'quantity': 2.0},
+          change: sent,
+        )['pending'],
+        isFalse,
+      );
+      // No card (item not found): nothing waits either.
+      expect(
+        avoUpdateItemResult(
+          updates: {'quantity': 2.0},
+          change: null,
+        )['pending'],
+        isFalse,
+      );
+    });
+
+    test('move_items: waiting → true, sent → false, failure → error', () async {
+      final offline = _QueuedWriter()..item('a', 'Zahnpasta');
+      final waiting = await AvoListChanges(
+        offline,
+      ).move(fromListId: 'w', toListId: 'd', itemIds: ['a']);
+      expect(avoMoveItemsResult(waiting, toListId: 'd', requested: 1), {
+        'success': true,
+        'moved_count': 1,
+        'to_list_id': 'd',
+        'pending': true,
+      });
+
+      writer.item('s', 'Seife');
+      final sent = await changes.move(
+        fromListId: 'w',
+        toListId: 'd',
+        itemIds: ['s'],
+      );
+      expect(
+        avoMoveItemsResult(sent, toListId: 'd', requested: 1)['pending'],
+        isFalse,
+      );
+
+      final failed = avoMoveItemsResult(
+        (change: null, moved: 1, failure: 'offline'),
+        toListId: 'd',
+        requested: 3,
+      );
+      expect(failed['error'], 'Move failed after 1 of 3 items: offline');
+      expect(failed.containsKey('pending'), isFalse);
     });
   });
 

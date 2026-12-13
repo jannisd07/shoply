@@ -13,6 +13,55 @@ Map<String, Object?> avoListSummary(ShoppingListModel list) => {
   'shared': list.isShared,
 };
 
+/// What `add_item_to_list` tells the model. Offline the row waits in the
+/// queue (`pending: true`): Avo must not say others already see it.
+@visibleForTesting
+Map<String, Object?> avoAddItemResult({
+  required String listId,
+  required String name,
+  required AvoListChange change,
+}) => {
+  'success': true,
+  'list_id': listId,
+  'name': name,
+  'pending': change.pendingOffline,
+};
+
+/// What `update_item` tells the model; `pending` as for [avoAddItemResult].
+@visibleForTesting
+Map<String, Object?> avoUpdateItemResult({
+  required Map<String, dynamic> updates,
+  required AvoListChange? change,
+}) => {
+  'success': true,
+  'updated_fields': updates.keys.toList(),
+  'pending': change?.pendingOffline ?? false,
+};
+
+/// What `move_items` tells the model; `pending` as for [avoAddItemResult].
+@visibleForTesting
+Map<String, Object?> avoMoveItemsResult(
+  ({AvoListChange? change, int moved, String? failure}) result, {
+  required String toListId,
+  required int requested,
+}) {
+  final failure = result.failure;
+  if (failure != null) {
+    return {
+      'error':
+          'Move failed after ${result.moved} of $requested items: '
+          '$failure',
+      'moved_count': result.moved,
+    };
+  }
+  return {
+    'success': true,
+    'moved_count': result.moved,
+    'to_list_id': toListId,
+    'pending': result.change?.pendingOffline ?? false,
+  };
+}
+
 // Lists and items.
 extension AvoListTools on AvoAssistantService {
   Future<Map<String, Object?>> _toolGetLists(
@@ -94,13 +143,7 @@ extension AvoListTools on AvoAssistantService {
       unit: unit,
     );
     payloads.add(AvoWidgetPayload.listChange(added));
-    // Offline the row waits in the queue: Avo must not say others see it.
-    return {
-      'success': true,
-      'list_id': listId,
-      'name': name,
-      'pending': added.pendingOffline,
-    };
+    return avoAddItemResult(listId: listId, name: name, change: added);
   }
 
   /// Puts one item on [listId] the way the list screen does and describes
@@ -275,11 +318,7 @@ extension AvoListTools on AvoAssistantService {
       ref,
     ).updated(listId: listId, before: before, updates: updates);
     if (change != null) payloads.add(AvoWidgetPayload.listChange(change));
-    return {
-      'success': true,
-      'updated_fields': updates.keys.toList(),
-      'pending': change?.pendingOffline ?? false,
-    };
+    return avoUpdateItemResult(updates: updates, change: change);
   }
 
   Future<Map<String, Object?>> _toolMoveItems(
@@ -303,23 +342,13 @@ extension AvoListTools on AvoAssistantService {
     final result = await AvoAssistantService._changes(
       ref,
     ).move(fromListId: fromListId, toListId: toListId, itemIds: itemIds);
-    final moved = result.moved;
-    final failure = result.failure;
     final change = result.change;
     if (change != null) payloads.add(AvoWidgetPayload.listChange(change));
-    if (failure != null) {
-      return {
-        'error':
-            'Move failed after $moved of ${itemIds.length} items: $failure',
-        'moved_count': moved,
-      };
-    }
-    return {
-      'success': true,
-      'moved_count': moved,
-      'to_list_id': toListId,
-      'pending': change?.pendingOffline ?? false,
-    };
+    return avoMoveItemsResult(
+      result,
+      toListId: toListId,
+      requested: itemIds.length,
+    );
   }
 
   Future<Map<String, Object?>> _toolCreateList(
