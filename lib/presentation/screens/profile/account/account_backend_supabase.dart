@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shoply/data/services/fcm_service.dart';
 import 'package:shoply/data/services/offline_cache_service.dart';
 import 'package:shoply/data/services/profile_picture_service.dart';
 import 'package:shoply/data/services/supabase_service.dart';
@@ -126,8 +127,13 @@ class SupabaseAccountDeletion implements AccountDeletionService {
         if (!signedIn) return null;
         if (_client.auth.currentUser?.id != userId) {
           // Google signed in another account: leave it, the account to
-          // delete stays as it is.
-          await _client.auth.signOut(scope: SignOutScope.local);
+          // delete stays as it is. The sign-in may have saved this device's
+          // push token into that account; take it back off (only while it is
+          // still this device's), or the push function withholds it.
+          await signOutReleasingPushToken(
+            clearToken: FCMService.instance.releaseDeviceToken,
+            signOut: () => _client.auth.signOut(scope: SignOutScope.local),
+          );
           throw const AccountMismatchException();
         }
         return ReauthProof(method: SignInMethod.google, at: _now());

@@ -11,6 +11,7 @@ import {
   buildRatingNotification,
   clampRating,
   createHandler,
+  HOLDER_ROW_CAP,
   type Db,
   type DbQuery,
   type DbResult,
@@ -635,6 +636,16 @@ Deno.test("shared token: the holder check goes in blocks of at most 20 tokens", 
   assertEquals(await bodyOf(res), counts(45, 0, 0, 0, 0));
   const checks = h.db.executed.filter((q) => q.table === "users" && q.filters.some((f) => f.column === "fcm_token"));
   assertEquals(checks.map((q) => (q.filters[0].value as string[]).length), [20, 20, 5]);
+});
+
+Deno.test("shared token: a holder block that may be cut at the row cap sends nothing (500)", async () => {
+  const h = harness();
+  // A second own account holds a junk token that HOLDER_ROW_CAP rows share, so the
+  // capped answer could leave out the victim's row holding the other token.
+  h.db.user(MEMBER)!.fcm_token = "fcm:junk";
+  for (let i = 0; i < HOLDER_ROW_CAP; i++) h.db.tables.users.push({ id: `junk-${i}`, fcm_token: "fcm:junk" });
+  await assertError(await h.handler(toUsers([CALLER, MEMBER])), 500, "Internal error");
+  assertEquals(h.sends, []);
 });
 
 Deno.test("shared token: a token that is not a plain FCM token is not delivered", async () => {

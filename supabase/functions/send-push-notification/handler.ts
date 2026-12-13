@@ -55,7 +55,8 @@
 // So a token that sits in more than one users row is never sent to: such a
 // row cannot prove it is the device's real owner. Checked with the service
 // role over ALL rows holding the token (not only the recipients'), in blocks
-// of TOKEN_CHECK_CHUNK tokens; in the old form the owner lookup already is
+// of TOKEN_CHECK_CHUNK tokens (a block of HOLDER_ROW_CAP rows or more may
+// be cut by PostgREST and fails closed); in the old form the owner lookup already is
 // that list. A token that is not a plain FCM token (FCM_TOKEN: letters,
 // digits, '_', '-', ':') is not sent either, so a variant of a foreign token
 // (a trailing space, say) cannot slip past the exact-match check. Both count
@@ -64,6 +65,11 @@
 // Accepted cost: a device on which two accounts were signed in and the first
 // still holds the token gets no pushes until one of them gives it up; the
 // app clears its token before signing out (SupabaseService.signOut).
+// Not covered: a token held by no row any more (signed out, master switch
+// off) is still a valid FCM token; whoever harvested it before can write it
+// into their own row as its only holder. Stage 2 (d) stops the harvesting;
+// already harvested tokens stay usable until the app deletes its FCM token
+// on sign-out (OPEN-ISSUES).
 //
 // Cleaning: notification keeps only string title (200 code points) and body
 // (1000); data must be a flat object, every value becomes a string (numbers
@@ -92,6 +98,8 @@ export const RATING_MARKER_TABLE = "recipe_rating_pushes";
 export const MAX_RATER_CHARS = 60;
 /** Tokens per holder-check query, so the PostgREST URL stays short (FCM tokens are about 160 characters). */
 export const TOKEN_CHECK_CHUNK = 20;
+/** Supabase's default PostgREST max-rows; a holder block this long may be cut and fails closed. */
+export const HOLDER_ROW_CAP = 1000;
 
 /** What an FCM registration token looks like; anything else is never sent to. */
 const FCM_TOKEN = /^[A-Za-z0-9_:-]{1,4096}$/;
@@ -465,12 +473,10 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
   }
 
   /**
-   * Reads the tokens of `allowed`, sends once per device and answers with the
-   * counts; everyone of the `recipients` outside `allowed` is not_allowed.
-   */
-  /**
    * Every users row holding one of `tokens`, as token -> ids (service role, so
-   * rows outside the recipients count too). Throws DbError when a block fails.
+   * rows outside the recipients count too). Throws DbError when a block fails
+   * or comes back with HOLDER_ROW_CAP rows or more: PostgREST cuts answers at
+   * its max-rows setting, and a cut answer could hide a second holder.
    */
   async function holdersOf(tokens: string[]): Promise<Map<string, Set<string>>> {
     const blocks: string[][] = [];
@@ -478,6 +484,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     const found = await Promise.all(
       blocks.map((block) => rows(db.from("users").select("id, fcm_token").in("fcm_token", block), "token holders")),
     );
+    if (found.some((block) => block.length >= HOLDER_ROW_CAP)) throw new DbError("token holders capped");
     const holders = new Map<string, Set<string>>();
     for (const row of found.flat()) {
       const id = idOf(row.id);
@@ -490,6 +497,10 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     return holders;
   }
 
+  /**
+   * Reads the tokens of `allowed`, sends once per device and answers with the
+   * counts; everyone of the `recipients` outside `allowed` is not_allowed.
+   */
   async function deliverTo(
     mode: string,
     recipients: number,
