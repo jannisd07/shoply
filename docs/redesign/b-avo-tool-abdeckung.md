@@ -735,3 +735,43 @@ Fragen an den Owner:
 3. Darf Avo einer Liste per Code beitreten (`join_list`)?
 4. Ernährungsweise entfernen ohne Karte (nur Allergien mit Sicherheits-Karte)?
 5. Gesprochenes „Ja“ bestätigt Essens- und Ziel-Vorschauen (Löschen weiterhin nur per Tipp)?
+
+---
+
+## 11. Abgleich mit dem Code (13.12.2026, G12-B)
+
+Gebaut sind **39 Werkzeuge** (`supabase/functions/_shared/avo_tools.ts`, ausgeführt in der App). Der Vorschlag aus
+Abschnitt 5 (63) ist damit nicht vollständig umgesetzt; die Kernaktionen der Hauptnutzerin (Liste lesen, hinzufügen,
+ändern, abhaken, verschieben, Einkauf abschließen, Rezept auf die Liste, Löschen nur per Karte) gehen alle.
+
+**Erledigt** (Vorschlag → heutiger Name): `get_lists`, `get_list_contents` (liefert abgehakte Artikel mit, damit ist
+`include_checked` unnötig), `create_list` (ohne Markt), `update_list` → `rename_list` (nur Name), `complete_shopping`
+→ `complete_list`, `add_items` → `add_item_to_list` (je Artikel ein Aufruf in derselben Runde), `update_item` (ohne
+`category_id`), `check_items`, `move_items`, `add_history_items_to_list`, `get_restock_suggestions`, `search_recipes`,
+`list_my_recipes` → `get_saved_recipes`, `get_recipe` → `get_recipe_nutrition` (nur Nährwerte), `add_recipe_to_list`,
+`get_plan`, `add_to_plan`, `update_plan_entry` → `move_in_plan`, `plan_to_list`, `get_nutrition_status`,
+`get_weekly_nutrition_summary`, `preview_food_entry`/`confirm_preview` → `log_food` (App zeigt die Schätzung vorher),
+`log_water`, `log_weight`, `log_workout`, `propose_nutrition_goal` → `setup_nutrition_goal`, `get_challenges` →
+`get_challenge_status`, `get_shopping_history`, `get_month_summary` → `get_savings_summary`, `split_trip_cost`,
+`search_offers`, `get_list_offers` → `get_personalized_deals`, `set_module`, `update_setting` (mit Allergien/Ernährung,
+also ohne eigenes `edit_diet_profile`), `get_user_profile`, `get_app_info`, `ask_choice` → `ask_pick_list`,
+`propose_delete`; `navigate` nur als `show_settings_link` (Konto, Konto löschen).
+
+**Lücken, nach Nutzen für die Mutter** (nicht technisch, nutzt vor allem Listen und Rezepte, oft per Stimme):
+
+| Rang | Lücke | Beispiel | Aufwand | Warum dieser Rang |
+|---|---|---|---|---|
+| 1 | Abhaken offline (kein Werkzeug fehlt, `check_items` wartet nicht in der Schlange) | „Hak Milch ab“ im Laden ohne Netz | klein, App + `PENDING` am Server | täglich im Laden; wartet auf den G10-Fix (Spec `2026-12-13-rest-b.md`) |
+| 2 | `navigate` (allgemein) | „Öffne den Wocheneinkauf“ | mittel: Werkzeug, Ziel-Tabelle 5.3, Router | per Stimme sonst kein Weg zur Liste |
+| 3 | `set_list_store` / `set_favorite_stores` | „Den Wocheneinkauf mache ich bei Lidl“ | mittel, nur mit Angebote-Modul | Angebote passen dann zur Liste |
+| 4 | `save_recipe` | „Merk dir das Rezept“ | klein | häufiger Wunsch nach einer Suche |
+| 5 | `get_recipe` (Zutaten und Schritte) | „Was brauche ich für die Lasagne?“ | klein bis mittel | heute nur Nährwerte |
+| 6 | `get_list_details` | „Wer ist auf der Familienliste?“ | klein | selten, aber oft gefragt bei geteilten Listen |
+| 7 | `update_item` mit `category_id` | „Leg Hefe unter Backen“ | klein (Schema + App) | Kategorien stimmen meist von selbst |
+| 8 | `update_list` (Sortierung, Reihenfolge, Hintergrund) | „Sortier nach Kategorie“ | klein bis mittel | selten |
+| 9 | `get_open_balances`, `set_split_paid`, `update_trip` | „Wer schuldet mir noch was?“ | mittel | nur mit Kosten teilen |
+| 10 | `cooking_control`, `fill_plan`, `start_challenge`, `checkin_challenge`, `get_meal_ideas`, `search_food`, `create_recipe_draft`, `substitute_ingredient`, `rate_recipe`, `edit_list_categories`, `set_list_offers_hidden`, `import_list_photo` | | je klein bis mittel | Module, die sie kaum nutzt, oder die App kann es direkt besser |
+| — | `join_list`, `open_share_sheet`, `undo_last` | | | bewusst nicht: Beitreten ist Owner-Frage 3; Teilen und Widerrufen laufen über die App und die Karten |
+
+Jedes neue Werkzeug braucht Schema in `_shared/avo_tools.ts` (Deno-Test, Deploy mit `ai`) und den Ausführer in der
+App; nichts davon braucht eine Migration außer Rang 9 (Dienste aus Abschnitt 10).

@@ -247,7 +247,7 @@ Nach der Umstellung die Gemini-Regeln in der `CLAUDE.md` anpassen (1100-ms-Pause
 **Anforderungen:**
 - **Einen** Einstiegspunkt für Avo statt mehrerer (Plan 1).
 - **Voice-Modus:** sprechen statt tippen, Avo antwortet mit Stimme.
-- **Avo kann alles in der App:** Listen, Rezepte, Kalorien (Foto vom Essen wird eingetragen), alle Einstellungen. Heute gibt es 35 Tools in `avo_assistant_service.dart`. Lücken gegen die App-Funktionen abgleichen.
+- **Avo kann alles in der App:** Listen, Rezepte, Kalorien (Foto vom Essen wird eingetragen), alle Einstellungen. Stand 13.12.2026: 39 Werkzeuge über Claude; Abgleich und Lücken nach Nutzen in `b-avo-tool-abdeckung.md` §11.
 - **Nur für die Person, die ihn bedient:** Alles läuft mit deren Login und Rechten. **Löschen nur mit Rückfrage.**
 - Avo läuft über Claude (Punkt 8).
 
