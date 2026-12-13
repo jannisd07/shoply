@@ -39,6 +39,10 @@ class OfflineCacheService {
   /// reads below can answer in the first frame.
   void attachPreferences(SharedPreferences prefs) => _prefs ??= prefs;
 
+  /// Replaces the instance (tests that reset the mock preferences).
+  @visibleForTesting
+  void usePreferences(SharedPreferences prefs) => _prefs = prefs;
+
   // =============================================
   // RECIPE CACHING
   // =============================================
@@ -266,12 +270,12 @@ class OfflineCacheService {
   /// Cache the current user's profile fields needed for the router redirect.
   /// Keyed by user id so a device with account switching stays consistent.
   ///
-  /// [user] (the whole profile row) lets [getCachedUserModel] answer offline,
-  /// so allergies and diets still warn on recipes. The whole row, not only
-  /// those two fields: callers write the profile back as a whole
-  /// (`UserService.updateUserProfile`), and made-up defaults for age,
-  /// `created_at` or `fcm_token` would overwrite the real ones. Without
-  /// [user] the row cached before for the same account is kept.
+  /// [user] lets [getCachedUserModel] answer offline, so allergies and diets
+  /// still warn on recipes, Avo and calories. Only [offlineProfileColumns]
+  /// are stored (never e-mail, push token, sign-in provider or last login):
+  /// the copy is read-only, `UserService.updateUserProfile` refuses to write
+  /// it back while it is shown. Without [user] the row cached before for
+  /// the same account is kept.
   Future<void> cacheUserProfile({
     required String userId,
     String? displayName,
@@ -281,7 +285,7 @@ class OfflineCacheService {
     try {
       final prefs = await _preferences;
       final row = user != null && user.id == userId
-          ? user.toJson()
+          ? _offlineRow(user.toJson())
           : _cachedUserRow(prefs.getString(_cachedProfileKey), userId);
       final payload = jsonEncode({
         'user_id': userId,
@@ -296,7 +300,38 @@ class OfflineCacheService {
     }
   }
 
-  /// The profile row cached in [raw] for [userId], or null.
+  /// The profile columns the offline paths read: allergies and diets
+  /// (recipes, Avo, calories), name, language, modules, notification
+  /// switch, theme, age/height/sex (calorie goal) and the dates the model
+  /// needs. Checked against every reader of `currentUserProvider` (G10).
+  @visibleForTesting
+  static const offlineProfileColumns = {
+    'id',
+    'display_name',
+    'avatar_url',
+    'age',
+    'height',
+    'height_unit',
+    'gender',
+    'diet_preferences',
+    'allergies',
+    'app_priorities',
+    'notification_enabled',
+    'language',
+    'theme',
+    'onboarding_completed',
+    'created_at',
+    'updated_at',
+  };
+
+  static Map<String, dynamic> _offlineRow(Map<String, dynamic> row) => {
+    for (final column in offlineProfileColumns)
+      if (row.containsKey(column)) column: row[column],
+  };
+
+  /// The profile row cached in [raw] for [userId], or null. A row cached
+  /// before G10 with every column is cut down to [offlineProfileColumns]
+  /// here and replaced by the next write.
   static Map<String, dynamic>? _cachedUserRow(String? raw, String userId) {
     if (raw == null) return null;
     try {
@@ -304,7 +339,7 @@ class OfflineCacheService {
       if (map['user_id'] != userId) return null;
       final row = map['user'];
       if (row is! Map<String, dynamic> || row['id'] != userId) return null;
-      return row;
+      return _offlineRow(row);
     } catch (_) {
       return null;
     }
@@ -314,6 +349,8 @@ class OfflineCacheService {
   /// for when the server cannot be reached. Null when none is cached for
   /// this account (also for caches written before the row was stored).
   /// The separately saved name and onboarding flag win over the row's.
+  /// E-mail and push token are not cached: empty and null here (the screens
+  /// show the e-mail of the sign-in account, not of this row).
   Future<UserModel?> getCachedUserModel(String userId) async {
     try {
       final prefs = await _preferences;
@@ -322,6 +359,7 @@ class OfflineCacheService {
       if (raw == null || row == null) return null;
       final map = jsonDecode(raw) as Map<String, dynamic>;
       return UserModel.fromJson({
+        'email': '',
         ...row,
         if (map['display_name'] != null) 'display_name': map['display_name'],
         if (map['onboarding_completed'] != null)

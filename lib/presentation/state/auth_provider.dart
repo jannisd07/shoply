@@ -35,6 +35,9 @@ final authUserIdProvider = Provider<String?>((ref) {
 
   final previous = _lastSeenUserId;
   _lastSeenUserId = userId;
+  // The read-only flag of a cached profile belonged to the account before;
+  // the next account's profile sets it again when it loads (G10).
+  if (previous != userId) UserService.profileIsFresh = true;
   if (previous != null && previous != userId) {
     unawaited(OfflineCacheService.instance.clearCache());
   }
