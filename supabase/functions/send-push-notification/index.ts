@@ -1,286 +1,110 @@
-// Supabase Edge Function to send FCM push notifications
-// Deploy: supabase functions deploy send-push-notification
+// Supabase Edge Function `send-push-notification` (package G8): sends FCM
+// pushes to people the caller shares a list with. Contract, permission rule
+// and cleaning: handler.ts. Google OAuth and the FCM message: fcm.ts. This
+// file only wires them up.
 //
-// Contract:
-//   POST /functions/v1/send-push-notification
-//   Auth: caller's Supabase user JWT (required; the bare anon key is rejected)
-//   Body: { "token": "<recipient FCM token>", "notification": {title, body}, "data": {...} }
+// Contract (POST, Authorization: Bearer <user JWT>):
+// - New, G8 builds: {"user_ids": [uuid, ...1-100], "notification": {title, body}, "data": {...}}
+//   -> 200 {"sent", "skipped", "removed", "failed", "not_allowed"}. The server
+//   checks every recipient (the caller, or someone sharing a list with them),
+//   reads the FCM tokens with the service role and deletes a token FCM reports
+//   as UNREGISTERED (only while it is still the stored one).
+//   One narrow exception (controller ruling, G8 review round 1): the push to a
+//   recipe's author after a first rating (data.type "recipe_rating", exactly
+//   one recipient, data.recipeId a UUID) is allowed when that recipe's
+//   author_id is the recipient and the caller's recipe_ratings row for it was
+//   created at most 10 minutes ago. Rater and author rarely share a list, and
+//   the window keeps re-rating from repeating the push. A failed check counts
+//   as not_allowed, never as 500. The old form below has no such exception.
+// - Old, builds before G8: {"token": "<FCM token>", "notification", "data"}
+//   -> 200 {"success": true}, 403 "Recipient not allowed", 410 {"error":
+//   "Token invalid", "shouldRemove": true}. Same permission rule.
+// - Neither: 400 "Recipients required". Firebase or database trouble: 500
+//   "Internal error", never with details.
 //
-// Authorization: the recipient token must belong to the caller or to a user
-// who shares at least one list with the caller (owner or list_members row).
+// The app recognises the functions deployed before G8 by their answer to a
+// call without `token`: 400 {"error": "FCM token required"}. It then falls
+// back to one call per token. This function must never answer that text.
 //
-// Secrets: FIREBASE_PRIVATE_KEY, FIREBASE_CLIENT_EMAIL, optional
-// FIREBASE_PROJECT_ID (defaults to shoply-92f28). SUPABASE_URL,
-// SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are injected.
+// Secrets: FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY (service account of
+// the Firebase project; literal "\n" in the key are turned into line breaks),
+// optional FIREBASE_PROJECT_ID (default shoply-92f28). SUPABASE_URL,
+// SUPABASE_ANON_KEY (caller check via auth.getUser) and
+// SUPABASE_SERVICE_ROLE_KEY (lists, members, tokens) are injected by Supabase.
+// Missing Firebase secrets show up as 500 on the first send, not at boot.
+//
+// Deploy (owner only; before stage 1 of the G8 migrations, see the spec
+// docs/superpowers/specs/2026-12-13-server-rechte.md, decision 8):
+//   supabase functions deploy send-push-notification --project-ref rtwzzerhgieyxsijemsd --no-verify-jwt
+// --no-verify-jwt keeps the gateway setting production v24 runs with
+// (verify_jwt = false). The function checks the caller itself (auth.getUser),
+// so this avoids a surprise 401 for every push if the gateway's JWT check and
+// the project's signing keys disagree.
+// Local checks, from supabase/functions (the import map lives in send-push-notification/deno.json):
+//   npx -y deno@2 check --config send-push-notification/deno.json send-push-notification/*.ts
+//   npx -y deno@2 test --config send-push-notification/deno.json --allow-env send-push-notification
 
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.39.7"
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-const FIREBASE_PROJECT_ID = Deno.env.get('FIREBASE_PROJECT_ID') ?? 'shoply-92f28'
-const FIREBASE_PRIVATE_KEY = Deno.env.get('FIREBASE_PRIVATE_KEY')?.replace(/\\n/g, '\n')
-const FIREBASE_CLIENT_EMAIL = Deno.env.get('FIREBASE_CLIENT_EMAIL')
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
-const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
-const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+import { createFcmClient, firebaseConfigFromEnv } from "./fcm.ts";
+import { createHandler, type Db, type DbQuery, type DbResult } from "./handler.ts";
 
-// CORS headers for all responses
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const CLIENT_OPTIONS = { auth: { persistSession: false, autoRefreshToken: false } };
+
+/** Builds on first use, so a missing secret becomes a 500, not a crash at boot. */
+function once<T>(make: () => T): () => T {
+  let made: { value: T } | undefined;
+  return () => (made ??= { value: make() }).value;
 }
 
-function jsonResponse(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  })
+const anon = once((): SupabaseClient =>
+  createClient(SUPABASE_URL, Deno.env.get("SUPABASE_ANON_KEY") ?? "", CLIENT_OPTIONS)
+);
+const admin = once((): SupabaseClient =>
+  createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", CLIENT_OPTIONS)
+);
+
+/** An outage of the auth server says nothing about the token: 500, not 401. */
+function isTransient(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { name, status } = error as { name?: unknown; status?: unknown };
+  return name === "AuthRetryableFetchError" || (typeof status === "number" && status >= 500);
 }
 
-serve(async (req) => {
-  // Handle CORS preflight requests
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders })
-  }
-
-  if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method not allowed' }, 405)
-  }
-
-  try {
-    // 1. Verify the caller's user JWT (the anon key alone has no user).
-    const authHeader = req.headers.get('Authorization') ?? ''
-    const jwt = authHeader.replace('Bearer ', '').trim()
-    if (!jwt) return jsonResponse({ error: 'Unauthorized' }, 401)
-
-    const userClient = createClient(SUPABASE_URL, ANON_KEY, {
-      global: { headers: { Authorization: `Bearer ${jwt}` } },
-    })
-    const { data: userData, error: userErr } = await userClient.auth.getUser()
-    const callerId = userData?.user?.id
-    if (userErr || !callerId) return jsonResponse({ error: 'Unauthorized' }, 401)
-
-    // 2. Parse request body
-    const body = await req.json().catch(() => null)
-    const token = typeof body?.token === 'string' ? body.token : ''
-    const notification = body?.notification
-    const data = body?.data
-
-    if (!token) {
-      return jsonResponse({ error: 'FCM token required' }, 400)
-    }
-
-    // 3. The recipient must be the caller or share a list with the caller.
-    const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY)
-    const allowed = await canNotify(admin, callerId, token)
-    if (!allowed) {
-      console.log(`⚠️ Caller ${callerId} may not notify this token`)
-      return jsonResponse({ error: 'Recipient not allowed' }, 403)
-    }
-
-    // 4. Send via FCM HTTP v1
-    const accessToken = await getFirebaseAccessToken()
-    const fcmResponse = await fetch(
-      `https://fcm.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/messages:send`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          message: {
-            token: token,
-            notification: notification || {},
-            data: data || {},
-            // iOS specific - required for reliable delivery
-            apns: {
-              headers: {
-                'apns-priority': '10',  // High priority
-                'apns-push-type': 'alert',  // Required for iOS 13+
-              },
-              payload: {
-                aps: {
-                  alert: notification || {},
-                  sound: 'default',
-                  badge: 1,
-                  'content-available': 1,  // Wake app for background processing
-                  'mutable-content': 1,    // Allow notification modification
-                },
-              },
-            },
-            // Android specific
-            android: {
-              priority: 'high',
-              notification: {
-                sound: 'default',
-                default_vibrate_timings: true,
-                default_light_settings: true,
-              },
-            },
-          },
-        }),
-      }
-    )
-
-    const fcmResult = await fcmResponse.json()
-
-    if (!fcmResponse.ok) {
-      const errorCode = fcmResult?.error?.details?.[0]?.errorCode || fcmResult?.error?.code
-      console.log(`❌ FCM error ${fcmResponse.status} (${errorCode}): ${JSON.stringify(fcmResult)}`)
-
-      // UNREGISTERED means token is invalid - should be cleaned up
-      if (errorCode === 'UNREGISTERED' || errorCode === 'INVALID_ARGUMENT') {
-        return jsonResponse({ error: 'Token invalid', shouldRemove: true }, 410)
-      }
-
-      return jsonResponse({ error: 'FCM send failed', code: errorCode ?? null }, fcmResponse.status)
-    }
-
-    console.log('✅ Notification sent')
-    return jsonResponse({ success: true }, 200)
-  } catch (error) {
-    console.error('❌ Edge Function Error:', error)
-    return jsonResponse({ error: 'Internal error' }, 500)
-  }
-})
-
-// True when `token` belongs to the caller or to a user who shares a list
-// with the caller (as owner or list member).
-async function canNotify(admin: SupabaseClient, callerId: string, token: string): Promise<boolean> {
-  const { data: recipients, error } = await admin
-    .from('users')
-    .select('id')
-    .eq('fcm_token', token)
-  if (error || !recipients || recipients.length === 0) return false
-
-  const recipientIds = recipients.map((r: { id: string }) => r.id)
-  if (recipientIds.includes(callerId)) return true
-
-  const callerLists = await listIdsFor(admin, [callerId])
-  if (callerLists.size === 0) return false
-  const recipientLists = await listIdsFor(admin, recipientIds)
-  for (const id of recipientLists) {
-    if (callerLists.has(id)) return true
-  }
-  return false
+/** The calls the handler makes on a supabase-js query builder. */
+interface Builder extends PromiseLike<DbResult> {
+  eq(column: string, value: string): Builder;
+  in(column: string, values: readonly string[]): Builder;
 }
 
-async function listIdsFor(admin: SupabaseClient, userIds: string[]): Promise<Set<string>> {
-  const [members, owned] = await Promise.all([
-    admin.from('list_members').select('list_id').in('user_id', userIds),
-    admin.from('shopping_lists').select('id').in('owner_id', userIds),
-  ])
-  const ids = new Set<string>()
-  for (const row of members.data ?? []) ids.add(row.list_id)
-  for (const row of owned.data ?? []) ids.add(row.id)
-  return ids
+function wrap(builder: Builder): DbQuery {
+  return {
+    eq: (column, value) => wrap(builder.eq(column, value)),
+    in: (column, values) => wrap(builder.in(column, values)),
+    then: (onFulfilled, onRejected) => builder.then(onFulfilled, onRejected),
+  };
 }
 
-// URL-safe Base64 encoding (required for JWT)
-function base64UrlEncode(str: string): string {
-  return btoa(str)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '')
-}
+// supabase-js's builder types are too deep for TypeScript to compare with Db
+// (TS2589), so the builders are narrowed to the three calls the handler uses.
+const db: Db = {
+  from: (table) => {
+    const query = admin().from(table);
+    return {
+      select: (columns) => wrap(query.select(columns) as unknown as Builder),
+      update: (values) => wrap(query.update(values) as unknown as Builder),
+    };
+  },
+};
 
-// Access tokens are valid for 1 h; edge isolates are reused between calls,
-// so cache the token in module scope and refresh it 60 s before expiry.
-let cachedAccessToken: { token: string; exp: number } | null = null
-
-// Get Firebase OAuth2 access token using service account
-async function getFirebaseAccessToken(): Promise<string> {
-  const now = Math.floor(Date.now() / 1000)
-  if (cachedAccessToken && cachedAccessToken.exp - 60 > now) {
-    return cachedAccessToken.token
-  }
-
-  if (!FIREBASE_PRIVATE_KEY || !FIREBASE_CLIENT_EMAIL) {
-    throw new Error('Missing Firebase credentials in environment variables')
-  }
-
-  const jwtHeader = base64UrlEncode(JSON.stringify({
-    alg: 'RS256',
-    typ: 'JWT',
-  }))
-
-  const jwtPayload = base64UrlEncode(JSON.stringify({
-    iss: FIREBASE_CLIENT_EMAIL,
-    sub: FIREBASE_CLIENT_EMAIL,
-    aud: 'https://oauth2.googleapis.com/token',
-    iat: now,
-    exp: now + 3600,
-    scope: 'https://www.googleapis.com/auth/firebase.messaging',
-  }))
-
-  const unsignedToken = `${jwtHeader}.${jwtPayload}`
-
-  // Sign JWT with private key
-  const encoder = new TextEncoder()
-  const data = encoder.encode(unsignedToken)
-
-  // Import private key
-  const key = await crypto.subtle.importKey(
-    'pkcs8',
-    pemToArrayBuffer(FIREBASE_PRIVATE_KEY!),
-    {
-      name: 'RSASSA-PKCS1-v1_5',
-      hash: 'SHA-256',
-    },
-    false,
-    ['sign']
-  )
-
-  // Sign the token
-  const signature = await crypto.subtle.sign(
-    'RSASSA-PKCS1-v1_5',
-    key,
-    data
-  )
-
-  const signatureBase64 = btoa(String.fromCharCode(...new Uint8Array(signature)))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '')
-
-  const jwt = `${unsignedToken}.${signatureBase64}`
-
-  // Exchange JWT for access token
-  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion: jwt,
-    }),
-  })
-
-  const tokenData = await tokenResponse.json()
-
-  if (!tokenResponse.ok || !tokenData.access_token) {
-    console.error('❌ Failed to get Firebase access token:', JSON.stringify(tokenData))
-    throw new Error(`OAuth token exchange failed: ${tokenData.error_description || tokenData.error || 'Unknown error'}`)
-  }
-
-  const expiresIn = typeof tokenData.expires_in === 'number' ? tokenData.expires_in : 3600
-  cachedAccessToken = { token: tokenData.access_token, exp: now + expiresIn }
-  return tokenData.access_token
-}
-
-// Convert PEM to ArrayBuffer
-function pemToArrayBuffer(pem: string): ArrayBuffer {
-  const b64 = pem
-    .replace(/-----BEGIN PRIVATE KEY-----/, '')
-    .replace(/-----END PRIVATE KEY-----/, '')
-    .replace(/\s/g, '')
-
-  const binaryString = atob(b64)
-  const bytes = new Uint8Array(binaryString.length)
-  for (let i = 0; i < binaryString.length; i++) {
-    bytes[i] = binaryString.charCodeAt(i)
-  }
-  return bytes.buffer
-}
+Deno.serve(createHandler({
+  authenticate: async (jwt) => {
+    const { data, error } = await anon().auth.getUser(jwt);
+    if (error && isTransient(error)) throw new Error("auth unavailable");
+    return error ? null : data.user?.id ?? null;
+  },
+  db,
+  // One client per isolate keeps the Google access token cached between requests.
+  fcm: createFcmClient(firebaseConfigFromEnv()),
+}));

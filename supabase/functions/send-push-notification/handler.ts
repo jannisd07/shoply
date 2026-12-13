@@ -1,0 +1,463 @@
+// Request handling of `send-push-notification` (package G8), with every
+// outside effect injected so the contract can be tested without network.
+//
+// POST, Authorization: Bearer <user JWT> (OPTIONS: CORS preflight)
+//
+// New (G8 builds): {"user_ids": [uuid, ...], "notification": {title?, body?}, "data"?: {...}}
+//   200 {sent, skipped, removed, failed, not_allowed}   one count per distinct recipient
+//   400 {error: "user_ids invalid"}                     not an array, 0 or over 100 entries, an entry not a UUID
+// Old (builds before G8): {"token": "<FCM token>", "notification", "data"}
+//   200 {success: true}
+//   403 {error: "Recipient not allowed"}                token unknown, or its owner shares no list with the caller
+//   410 {error: "Token invalid", shouldRemove: true}    FCM said UNREGISTERED (token deleted here) or INVALID_ARGUMENT
+//   4xx/5xx {error: "FCM send failed", code}            any other FCM error, with FCM's status
+// Both:
+//   400 {error: "Recipients required"}                  neither user_ids nor token (also: body not JSON or over 64 KB)
+//   401 {error: "Unauthorized"}                         no bearer token, or not a valid user session
+//   405 {error: "Method not allowed"}
+//   500 {error: "Internal error"}                       Firebase secrets missing, OAuth failed, database or auth down
+//
+// This function never answers "FCM token required". That 400 is what the
+// functions deployed before G8 say to a call without `token`, and it is how
+// the app recognises them and falls back to sending per token.
+//
+// Who may be notified: the caller, and every person who shares a list with
+// the caller (owner via shopping_lists.owner_id or a list_members row, on
+// either side). Checked for all recipients at once with two queries.
+//
+// One narrow exception (user_ids form only): the push to a recipe's author
+// after a first rating (recipe_service.dart rateRecipe). Rater and author
+// rarely share a list. Allowed when data.type is "recipe_rating", user_ids
+// holds exactly one person, data.recipeId is a UUID, that recipe's author_id
+// is the recipient, and the caller's recipe_ratings row for it was created at
+// most 10 minutes ago (re-rating keeps the row, so it cannot repeat the push).
+// Checked only when the recipient is not already allowed; a failed check
+// counts as not_allowed (fail safe), never as 500.
+//
+// Cleaning: notification keeps only string title (200 code points) and body
+// (1000); data must be a flat object, every value becomes a string (numbers
+// and booleans via String, everything else as JSON), null values are dropped,
+// at most 30 keys.
+//
+// Logs are fixed words, counts and FCM error codes only: never tokens, user
+// ids, titles, texts or data values.
+
+import type { FcmSender, FcmSendResult, PushData, PushNotification } from "./fcm.ts";
+import { FcmAuthError } from "./fcm.ts";
+import { jsonResponse, MAX_BODY_BYTES, preflightResponse, readJsonBody } from "./http.ts";
+
+export const MAX_USER_IDS = 100;
+export const MAX_TITLE_CHARS = 200;
+export const MAX_BODY_CHARS = 1000;
+export const MAX_DATA_KEYS = 30;
+/** `data.type` of the push to a recipe's author after a first rating. */
+export const RECIPE_RATING_TYPE = "recipe_rating";
+/** A rating older than this sends nothing: re-rating keeps the row, so it cannot repeat the push. */
+export const RATING_WINDOW_MS = 10 * 60 * 1000;
+/** Tolerated clock difference between database and function; a later created_at is refused. */
+export const CLOCK_SKEW_MS = 60 * 1000;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** FCM codes are upper-case words; anything else is logged as "other". */
+const LOGGABLE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** What a PostgREST query resolves to (the parts the handler reads). */
+export interface DbResult {
+  data: unknown;
+  error: unknown;
+}
+
+/** The slice of the supabase-js query builder the handler uses. */
+export interface DbQuery extends PromiseLike<DbResult> {
+  eq(column: string, value: string): DbQuery;
+  in(column: string, values: readonly string[]): DbQuery;
+}
+
+export interface DbTable {
+  select(columns: string): DbQuery;
+  update(values: Record<string, unknown>): DbQuery;
+}
+
+/** Service-role access (bypasses RLS): permission check, token read, token cleanup. */
+export interface Db {
+  from(table: string): DbTable;
+}
+
+export interface HandlerDeps {
+  /**
+   * The caller's user id for a bearer token, null when it is not a valid user
+   * session. Throws when the auth server cannot answer (the handler answers 500).
+   */
+  authenticate(jwt: string): Promise<string | null>;
+  db: Db;
+  fcm: FcmSender;
+  now?: () => Date;
+  log?: (line: string) => void;
+}
+
+/** A query failed; the handler answers 500 without details. */
+class DbError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DbError";
+  }
+}
+
+type PushRequest =
+  | { kind: "user_ids"; userIds: string[]; notification: PushNotification; data: PushData }
+  | { kind: "token"; token: string; notification: PushNotification; data: PushData }
+  | { kind: "user_ids_invalid" }
+  | { kind: "no_recipients" };
+
+type Outcome = "sent" | "removed" | "failed";
+
+interface Counts {
+  sent: number;
+  skipped: number;
+  removed: number;
+  failed: number;
+  not_allowed: number;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+/** Cuts by code points, so an emoji is never split in half. */
+function truncate(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const chars = Array.from(text);
+  return chars.length <= max ? text : chars.slice(0, max).join("");
+}
+
+export function cleanNotification(value: unknown): PushNotification {
+  const fields = asRecord(value);
+  const notification: PushNotification = {};
+  if (!fields) return notification;
+  if (typeof fields.title === "string") notification.title = truncate(fields.title, MAX_TITLE_CHARS);
+  if (typeof fields.body === "string") notification.body = truncate(fields.body, MAX_BODY_CHARS);
+  return notification;
+}
+
+function dataValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value);
+}
+
+export function cleanData(value: unknown): PushData {
+  const fields = asRecord(value);
+  if (!fields) return {};
+  const entries: Array<[string, string]> = [];
+  for (const [key, entry] of Object.entries(fields)) {
+    if (entry === null || entry === undefined) continue;
+    if (entries.length >= MAX_DATA_KEYS) break;
+    entries.push([key, dataValue(entry)]);
+  }
+  // fromEntries defines own properties, so a "__proto__" key stays a plain key.
+  return Object.fromEntries(entries);
+}
+
+/** Distinct lower-case ids, or null when the list breaks the contract. */
+function parseUserIds(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_USER_IDS) return null;
+  const ids = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== "string" || !UUID.test(entry)) return null;
+    ids.add(entry.toLowerCase());
+  }
+  return [...ids];
+}
+
+function parseRequest(body: unknown): PushRequest {
+  const fields = asRecord(body);
+  if (!fields) return { kind: "no_recipients" };
+  const notification = cleanNotification(fields.notification);
+  const data = cleanData(fields.data);
+  // user_ids decides the form, even next to a token: G8 builds never send both.
+  if (Object.hasOwn(fields, "user_ids")) {
+    const userIds = parseUserIds(fields.user_ids);
+    return userIds ? { kind: "user_ids", userIds, notification, data } : { kind: "user_ids_invalid" };
+  }
+  if (typeof fields.token === "string" && fields.token.length > 0) {
+    return { kind: "token", token: fields.token, notification, data };
+  }
+  return { kind: "no_recipients" };
+}
+
+function bearerToken(req: Request): string | null {
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.get("Authorization") ?? "");
+  return match ? match[1] : null;
+}
+
+function loggableCode(code: string | null): string {
+  return code !== null && LOGGABLE_CODE.test(code) ? code : "other";
+}
+
+function errorKind(err: unknown): string {
+  if (err instanceof FcmAuthError) return "fcm_auth";
+  if (err instanceof DbError) return "db";
+  return "unexpected";
+}
+
+async function rows(query: PromiseLike<DbResult>, what: string): Promise<Record<string, unknown>[]> {
+  let result: DbResult;
+  try {
+    result = await query;
+  } catch {
+    throw new DbError(`${what} failed`);
+  }
+  if (result.error || !Array.isArray(result.data)) throw new DbError(`${what} failed`);
+  return result.data.map((row) => asRecord(row) ?? {});
+}
+
+function idOf(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value.toLowerCase() : null;
+}
+
+const unauthorized = () => jsonResponse({ error: "Unauthorized" }, 401);
+const internalError = () => jsonResponse({ error: "Internal error" }, 500);
+
+export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Response> {
+  const log = deps.log ?? ((line: string) => console.log(line));
+  const say = (line: string) => log(`[send-push-notification] ${line}`);
+  const now = deps.now ?? (() => new Date());
+  const { db, fcm } = deps;
+
+  /**
+   * The recipe-rating exception (see the header): the single recipient when
+   * the caller rated that person's recipe within the last 10 minutes, else
+   * null. Never throws: a failed lookup means not allowed.
+   */
+  async function ratedRecipeAuthor(callerId: string, userIds: string[], data: PushData): Promise<string | null> {
+    if (data.type !== RECIPE_RATING_TYPE || userIds.length !== 1) return null;
+    const recipient = userIds[0];
+    const recipeId = data.recipeId;
+    if (recipient === callerId || typeof recipeId !== "string" || !UUID.test(recipeId)) return null;
+    const recipe = recipeId.toLowerCase();
+    try {
+      const [recipes, ratings] = await Promise.all([
+        rows(db.from("recipes").select("author_id").eq("id", recipe), "recipe"),
+        rows(db.from("recipe_ratings").select("created_at").eq("recipe_id", recipe).eq("user_id", callerId), "rating"),
+      ]);
+      const isAuthor = recipes.some((row) => idOf(row.author_id) === recipient);
+      const at = now().getTime();
+      const fresh = ratings.some((row) => {
+        const created = typeof row.created_at === "string" ? Date.parse(row.created_at) : NaN;
+        // A created_at in the future is refused too, so a hand-set date cannot stay "fresh".
+        return Number.isFinite(created) && at - created <= RATING_WINDOW_MS && created - at <= CLOCK_SKEW_MS;
+      });
+      const allowed = isAuthor && fresh;
+      say(`rating_check=${allowed ? "allowed" : "denied"}`);
+      return allowed ? recipient : null;
+    } catch {
+      say("rating_check=failed");
+      return null;
+    }
+  }
+
+  /** The ids among `others` that share at least one list with the caller (two queries, run together). */
+  async function sharingWith(callerId: string, others: string[]): Promise<Set<string>> {
+    const shared = new Set<string>();
+    if (others.length === 0) return shared;
+    const everyone = [callerId, ...others];
+    const [members, owned] = await Promise.all([
+      rows(db.from("list_members").select("list_id, user_id").in("user_id", everyone), "members"),
+      rows(db.from("shopping_lists").select("id, owner_id").in("owner_id", everyone), "lists"),
+    ]);
+
+    const listsOf = new Map<string, Set<string>>();
+    const add = (user: string | null, list: string | null) => {
+      if (!user || !list) return;
+      const lists = listsOf.get(user) ?? new Set<string>();
+      lists.add(list);
+      listsOf.set(user, lists);
+    };
+    for (const row of members) add(idOf(row.user_id), idOf(row.list_id));
+    for (const row of owned) add(idOf(row.owner_id), idOf(row.id));
+
+    const callerLists = listsOf.get(callerId);
+    if (!callerLists) return shared;
+    for (const other of others) {
+      for (const list of listsOf.get(other) ?? []) {
+        if (callerLists.has(list)) {
+          shared.add(other);
+          break;
+        }
+      }
+    }
+    return shared;
+  }
+
+  /** Clears the token only where it is still the same one (a new sign-in may have replaced it). */
+  async function clearToken(userIds: string[], token: string): Promise<boolean> {
+    try {
+      const { error } = await db.from("users").update({ fcm_token: null }).in("id", userIds).eq("fcm_token", token);
+      return !error;
+    } catch {
+      return false;
+    }
+  }
+
+  /** One send for one device token and what it means for the people behind it. */
+  async function deliver(
+    accessToken: string,
+    token: string,
+    userIds: string[],
+    notification: PushNotification,
+    data: PushData,
+  ): Promise<{ outcome: Outcome; code: string | null }> {
+    const result: FcmSendResult = await fcm.send(accessToken, token, notification, data);
+    if (result.ok) return { outcome: "sent", code: null };
+    if (result.code === "UNREGISTERED") {
+      if (await clearToken(userIds, token)) return { outcome: "removed", code: result.code };
+      say("cleanup=failed");
+      return { outcome: "failed", code: result.code };
+    }
+    // INVALID_ARGUMENT can also mean a bad payload, so the token stays.
+    return { outcome: "failed", code: result.code };
+  }
+
+  async function sendToUsers(callerId: string, request: Extract<PushRequest, { kind: "user_ids" }>) {
+    const { userIds, notification, data } = request;
+    const others = userIds.filter((id) => id !== callerId);
+    const allowed = new Set(await sharingWith(callerId, others));
+    if (others.length < userIds.length) allowed.add(callerId);
+    // Only for a recipient not allowed yet, so the usual push costs no extra query.
+    if (allowed.size < userIds.length) {
+      const author = await ratedRecipeAuthor(callerId, userIds, data);
+      if (author) allowed.add(author);
+    }
+
+    const counts: Counts = { sent: 0, skipped: 0, removed: 0, failed: 0, not_allowed: userIds.length - allowed.size };
+    const errors = new Map<string, number>();
+    const report = () => {
+      const codes = [...errors].sort(([a], [b]) => a.localeCompare(b)).map(([code, n]) => `${code}:${n}`).join(",");
+      say(
+        `mode=user_ids recipients=${userIds.length} sent=${counts.sent} skipped=${counts.skipped} ` +
+          `removed=${counts.removed} failed=${counts.failed} not_allowed=${counts.not_allowed}` +
+          (codes ? ` fcm_errors=${codes}` : ""),
+      );
+      return jsonResponse(counts, 200);
+    };
+    if (allowed.size === 0) return report();
+
+    // Several accounts can hold the same device token (sign-out, sign-in as
+    // someone else): one push per device, the result counts for each person.
+    const byToken = new Map<string, string[]>();
+    const users = await rows(db.from("users").select("id, fcm_token").in("id", [...allowed]), "tokens");
+    for (const row of users) {
+      const id = idOf(row.id);
+      const token = row.fcm_token;
+      if (!id || !allowed.has(id) || typeof token !== "string" || token.length === 0) continue;
+      const ids = byToken.get(token) ?? [];
+      if (!ids.includes(id)) ids.push(id);
+      byToken.set(token, ids);
+    }
+    let withToken = 0;
+    for (const ids of byToken.values()) withToken += ids.length;
+    counts.skipped = allowed.size - withToken;
+    if (byToken.size === 0) return report();
+
+    const accessToken = await fcm.accessToken();
+    const groups = [...byToken];
+    const results = await Promise.allSettled(
+      groups.map(([token, ids]) => deliver(accessToken, token, ids, notification, data)),
+    );
+    results.forEach((result, i) => {
+      const people = groups[i][1].length;
+      const { outcome, code } = result.status === "fulfilled"
+        ? result.value
+        : { outcome: "failed" as const, code: "NETWORK" };
+      counts[outcome] += people;
+      if (outcome !== "sent") {
+        const key = loggableCode(code);
+        errors.set(key, (errors.get(key) ?? 0) + 1);
+      }
+    });
+    return report();
+  }
+
+  /** The pre-G8 contract, kept for old builds; same permission rule. */
+  async function sendToToken(callerId: string, request: Extract<PushRequest, { kind: "token" }>) {
+    const { token, notification, data } = request;
+    const owners = (await rows(db.from("users").select("id").eq("fcm_token", token), "token owner"))
+      .map((row) => idOf(row.id))
+      .filter((id): id is string => id !== null);
+    const allowed = owners.includes(callerId) || (await sharingWith(callerId, owners)).size > 0;
+    if (!allowed) {
+      say("mode=token result=not_allowed");
+      return jsonResponse({ error: "Recipient not allowed" }, 403);
+    }
+
+    const accessToken = await fcm.accessToken();
+    const result = await fcm.send(accessToken, token, notification, data);
+    if (result.ok) {
+      say("mode=token result=sent");
+      return jsonResponse({ success: true }, 200);
+    }
+    const code = loggableCode(result.code);
+    if (result.code === "UNREGISTERED") {
+      const cleared = await clearToken(owners, token);
+      say(`mode=token result=removed${cleared ? "" : " cleanup=failed"}`);
+      return jsonResponse({ error: "Token invalid", shouldRemove: true }, 410);
+    }
+    if (result.code === "INVALID_ARGUMENT") {
+      say(`mode=token result=invalid code=${code}`);
+      return jsonResponse({ error: "Token invalid", shouldRemove: true }, 410);
+    }
+    say(`mode=token result=failed status=${result.status} code=${code}`);
+    const status = result.status >= 400 && result.status <= 599 ? result.status : 502;
+    return jsonResponse({ error: "FCM send failed", code: code === "other" ? null : code }, status);
+  }
+
+  async function handlePost(req: Request): Promise<Response> {
+    const jwt = bearerToken(req);
+    if (!jwt) {
+      say("auth=missing");
+      return unauthorized();
+    }
+    const caller = await deps.authenticate(jwt);
+    const callerId = idOf(caller);
+    if (!callerId) {
+      say("auth=invalid");
+      return unauthorized();
+    }
+
+    let body: unknown = null;
+    try {
+      body = await readJsonBody(req, MAX_BODY_BYTES);
+    } catch {
+      say("body=unreadable");
+    }
+    const request = parseRequest(body);
+    switch (request.kind) {
+      case "user_ids_invalid":
+        say("body=user_ids_invalid");
+        return jsonResponse({ error: "user_ids invalid" }, 400);
+      case "no_recipients":
+        say("body=no_recipients");
+        return jsonResponse({ error: "Recipients required" }, 400);
+      case "user_ids":
+        return await sendToUsers(callerId, request);
+      case "token":
+        return await sendToToken(callerId, request);
+    }
+  }
+
+  return async (req) => {
+    if (req.method === "OPTIONS") return preflightResponse();
+    if (req.method !== "POST") {
+      say("http_method=not_allowed");
+      return jsonResponse({ error: "Method not allowed" }, 405, { Allow: "POST, OPTIONS" });
+    }
+    try {
+      return await handlePost(req);
+    } catch (err) {
+      say(`error=${errorKind(err)}`);
+      return internalError();
+    }
+  };
+}
