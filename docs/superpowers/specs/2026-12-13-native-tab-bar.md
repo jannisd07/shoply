@@ -212,7 +212,9 @@ von `didSelect`, dazu die Gesten-Erkenner der Bar unter iOS 27 auflisten. Danach
 Abnahme durch Dirigent A: `2026-12-13-native-tab-bar-abnahme.md`, „Freigabe mit Auflagen“. Umgesetzt:
 
 - **Kapsel plausibel oder ganze Bar.** Nativ gilt das gefundene Rechteck nur, wenn es mindestens 44 pt und höchstens
-  so hoch wie die Bar ist, mindestens halb so breit und ganz in der Bar liegt. Sonst wird bis zu dreimal neu gemessen,
+  so hoch wie die Bar ist, pro Tab mindestens 44 pt breit und ganz in der Bar liegt. Pro Tab statt „halb so breit wie
+  die Bar“, weil auf dem iPad (normale Breite) die Kapsel mittig sitzt und viel schmaler ist als die halbe Bar (Fund des
+  Reviews; im iPad-Simulator nicht geprüft). Sonst wird bis zu dreimal neu gemessen,
   danach meldet die View den Rahmen der ganzen Bar (`platterFallback: 1`). Dart prüft dasselbe noch einmal
   (`NativeTabBarMetrics.isFallback`): dann nimmt die ganze Bar Tipps an, und `ShellInsets` rechnen mit der ganzen
   Bar-Höhe. Ein falsches Rechteck kann so keine Tabs mehr unerreichbar machen.
@@ -221,7 +223,11 @@ Abnahme durch Dirigent A: `2026-12-13-native-tab-bar-abnahme.md`, „Freigabe mi
   `TabBarGeometry` bleibt im Baum, die Tabs behalten ihren Zustand. Eine Messung wird dafür nicht verlangt, weil die
   View bei offener Tastatur im `Offstage` liegt.
 - Ein gescheitertes `update` wird beim nächsten Build wiederholt. Ein `didSelect`, das Dart verwirft, setzt die
-  native Auswahl zurück. `accessibilityId` allein reicht jetzt für ein Update.
+  native Auswahl zurück, geprüft nach dem Frame, in dem die Shell neu gebaut hat. Sofort zurückzusetzen hätte während
+  des Tab-Wechsels den alten Index schicken können. `accessibilityId` allein reicht jetzt für ein Update.
+- Review (Agent, „keine kritischen Funde“): Breitenregel pro Tab und Zurücksetzen nach dem Frame übernommen. Die
+  Swift-Änderung aus dem Review ist nur gegen das iOS-SDK typgeprüft (`swiftc -typecheck`), nicht neu gebaut: Die
+  Platte stand bei 12 GB. Alles davor lief im Build auf 26.0 und 27.0.
 
 ## Offen (aus Review und Abnahme, bewusst nicht in G1)
 
@@ -237,6 +243,12 @@ Abnahme durch Dirigent A: `2026-12-13-native-tab-bar-abnahme.md`, „Freigabe mi
 - **VoiceOver-Abtasten** im Freiraum über der Kapsel landet auf der Bar statt auf dem Inhalt (G6, am Gerät prüfen).
 - **Seitenränder:** `import_status_capsule.dart:104` (12 pt) und `AccessoryDock` (16 pt) fluchten nicht mit der
   Kapsel (21 pt); `ShellInsets.tabBarSide` liefert den Messwert (G2/G4).
+- **Rückfall auf `AppTabBar` gilt für die ganze Sitzung.** Antwortet die View erst nach 4 s (Debugger beim Start,
+  sehr langsamer Kaltstart), bleibt es bei `AppTabBar` bis zum Neustart.
+- **Nativer Rückfall bleibt stehen:** Erscheint die Kapsel erst nach den drei Messversuchen, misst die View erst bei
+  der nächsten Änderung (Größe, Tabs, Textgröße) neu. Bis dahin nimmt die ganze Bar Tipps, das ist sicher.
+- **Test „Zustand bleibt beim Rückfall“** belegt das nur in der Variante „antwortet nie“; bei „wirft Fehler“ passiert
+  der Wechsel schon beim Aufbau.
 - **Tests:** Die echte Versionserkennung (`PlatformInfo`) ist nur über `debugUseSystemTabBar` abgedeckt, iOS < 26 nur
   über einen Host, der kein iOS ist.
 - **iPad, iOS 27 auf dem Gerät, Reduce Transparency:** nicht im Simulator belegt (siehe „Prüfung“). Hell und

@@ -49,7 +49,7 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   `update`, `metrics` hin, `didSelect`, `metrics` zurück. Die View liegt randlos ganz unten, mit 14 pt Luft
   über der Kapsel für die angehobene Linse; Treffer außerhalb der Kapsel gehen an Flutter. Android und iOS < 26 zeigen
   weiter die D2-Kapsel `AppTabBar` (Weiche `MainScaffold.useSystemTabBar`). Rückfälle: Ist das gefundene
-  Kapsel-Rechteck unplausibel (unter 44 pt hoch, schmaler als die halbe Bar, nicht in der Bar), gilt die ganze Bar als
+  Kapsel-Rechteck unplausibel (unter 44 pt hoch, schmaler als 44 pt pro Tab, nicht in der Bar), gilt die ganze Bar als
   Kapsel (nativ `platterFallback`, Dart `NativeTabBarMetrics.isFallback`). Entsteht die View nicht binnen 4 s oder
   antwortet ihr Kanal nicht, zeigt `MainScaffold` für die Sitzung die `AppTabBar`; `TabBarGeometry` bleibt im Baum.
 - Erneuter Tipp auf den aktiven Tab: auf einer Unterseite zurück zur Wurzel, an der Wurzel nach oben scrollen
