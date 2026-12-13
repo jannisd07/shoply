@@ -62,10 +62,9 @@ Paket G11 der Nachtschicht (Familie B, `docs/finish/NACHT-2026-12-13.md`). Stand
    `shopping_items.created_at` ist `timestamp` ohne Zone). Fix: `parseServerTime` (`lib/data/models/server_time.dart`)
    für Listen und Artikel, Cache und `restoreItem` schreiben UTC mit „Z“ (`6773709`). `checked_at` und `updated_at`
    der Artikel bleiben unverändert: die App schreibt sie selbst (teils Ortszeit ohne Zone), sie werden nur verglichen.
-
 5. **W4 (Review Dirigent B): Übersicht lud bei jeder Löschung aller Nutzer neu.** Mit Fix 1 hörte die Übersicht
    `shopping_items` mit `all` ohne Filter; DELETE-Ereignisse filtert RLS nicht. Jetzt nur INSERT/UPDATE
-   (`ListRepository.overviewRealtimeEvents`), der Listener ignoriert DELETE zusätzlich; Tests „fremde Löschung → kein
+   (`ListRepository.overviewRealtimeEvents`), der Listener ignoriert DELETE zusätzlich (`4fc06ca`); Tests „fremde Löschung → kein
    Laden“ und „neuer/geänderter Artikel → Laden“. **Offen:** eigene und Partner-Löschungen zeigt die Übersicht erst
    beim nächsten Laden (Ziehen, Wiederverbinden, Listen-Aktion), wie vor G11. Lösung später: ein lokales Signal aus
    `ItemRepository.deleteItem/removeItems/undoAddItems` an `ListsNotifier`.
@@ -74,13 +73,13 @@ Paket G11 der Nachtschicht (Familie B, `docs/finish/NACHT-2026-12-13.md`). Stand
 
 - Version `1.3.0+33` (`e37c114`).
 - `flutter build ios --release --no-codesign`: läuft (10:47 gestartet, Last um 500)
-- Sicherheits-Review der A-Änderungen dieser Nacht (Agent, nur lesen, 04:0x): release-tauglich, 0 kritisch, 0 wichtig;
+- Sicherheits-Review der A-Änderungen dieser Nacht (Agent, nur lesen, fertig vor 04:20): release-tauglich, 0 kritisch, 0 wichtig;
   4 kleine Funde (Overlay ohne Route über der Kapsel, Hinweis-Kapsel-Überlappung, Doppeltipp auf Chip, kein
   `maxLength` im Hinzufügen-Feld), als Funde für A eingetragen und von Dirigent A eingeplant (G1, G4).
 
 ## Funde für Familie A
 
-Stehen in der Nachtdatei unter „Funde für die andere Familie“ (13.12. 04:xx, „gefunden von g11“). Belege in
+Stehen in der Nachtdatei unter „Funde für die andere Familie“ (13.12. 04:20, „gefunden von g11“). Belege in
 `docs/finish/g11/`.
 
 ## Hinweise ohne Fix
