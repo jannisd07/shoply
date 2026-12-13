@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:shoply/data/models/server_time.dart';
 
 class ShoppingListModel extends Equatable {
   final String id;
@@ -43,19 +44,8 @@ class ShoppingListModel extends Equatable {
     this.backgroundImageUrl,
   });
 
-  /// A time from the server as a local [DateTime] (G11).
-  ///
-  /// `shopping_lists` keeps `created_at`/`updated_at` as `timestamp` without
-  /// a zone, filled by `now()` in UTC, so the text has no offset and
-  /// [DateTime.parse] took it as local time: a list made a minute ago said
-  /// "vor 1 Std." in Germany. Text without an offset is UTC; text with one
-  /// (timestamptz, the offline cache) keeps it.
-  static DateTime serverTime(String text) {
-    final hasZone = RegExp(
-      r'[ T]\d\d:\d\d.*(Z|[+-]\d\d(:?\d\d)?)$',
-    ).hasMatch(text.trim());
-    return DateTime.parse(hasZone ? text : '${text}Z').toLocal();
-  }
+  /// A time from the server as a local [DateTime] ([parseServerTime]).
+  static DateTime serverTime(String text) => parseServerTime(text);
 
   factory ShoppingListModel.fromJson(Map<String, dynamic> json) {
     // Extract item count from the items array if present

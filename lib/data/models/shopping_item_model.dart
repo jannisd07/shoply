@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:shoply/data/models/server_time.dart';
 
 class ShoppingItemModel extends Equatable {
   final String id;
@@ -107,7 +108,8 @@ class ShoppingItemModel extends Equatable {
       addedBy: json['added_by'] as String?,
       sortOrder: json['sort_order'] as int?,
       orderIndex: json['order_index'] as int?,
-      createdAt: DateTime.parse(json['created_at'] as String),
+      // Always the server's now() (UTC, no zone): see [parseServerTime].
+      createdAt: parseServerTime(json['created_at'] as String),
       checkedAt: json['checked_at'] != null
           ? DateTime.parse(json['checked_at'] as String)
           : null,
@@ -140,7 +142,7 @@ class ShoppingItemModel extends Equatable {
       'added_by': addedBy,
       'sort_order': sortOrder,
       'order_index': orderIndex,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
       'checked_at': checkedAt?.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
       'price': price,

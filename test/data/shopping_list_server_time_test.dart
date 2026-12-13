@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 
 /// `shopping_lists` stores `timestamp` without a zone, filled with UTC by
@@ -50,5 +51,21 @@ void main() {
     final cached = ShoppingListModel.fromJson(server.toJson());
     expect(cached.createdAt.isAtSameMomentAs(server.createdAt), isTrue);
     expect(cached.updatedAt.isAtSameMomentAs(server.updatedAt), isTrue);
+  });
+
+  test('an item added at 4:01 says 4:01, not 3:01', () {
+    final nowUtc = DateTime.now().toUtc();
+    final item = ShoppingItemModel.fromJson({
+      'id': 'i1',
+      'list_id': 'l1',
+      'name': 'Brot',
+      'created_at': noZone(nowUtc),
+      'updated_at': noZone(nowUtc),
+    });
+    expect(DateTime.now().difference(item.createdAt).inMinutes, 0);
+    // Cache and restoreItem send the same moment back (UTC with "Z").
+    final again = ShoppingItemModel.fromJson(item.toJson());
+    expect(again.createdAt.isAtSameMomentAs(item.createdAt), isTrue);
+    expect(item.toJson()['created_at'], endsWith('Z'));
   });
 }
