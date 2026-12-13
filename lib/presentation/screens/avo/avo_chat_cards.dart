@@ -93,25 +93,31 @@ mixin _AvoCardActions on ChangeNotifier {
   /// Move cards whose waiting writes were partly refused: the refused
   /// items, by card. The card settles once the other writes are through.
   final Map<Object, Set<String>> _queueRefusedItems = {};
+
+  /// Followed queue entry → the item it writes (for entries that leave the
+  /// queue without an event).
+  final Map<String, String> _queuedItems = {};
   StreamSubscription<ItemWriteEvent>? _queueEvents;
   ItemWriteQueue? _followedQueue;
 
   bool _waitsInQueue(Object key) =>
       _queuedCards.values.any((cards) => cards.contains(key));
 
-  void _unfollow(Object key) {
+  void _unfollow(Object key, {bool keepRefused = false}) {
     for (final cards in _queuedCards.values) {
       cards.remove(key);
     }
     _queuedCards.removeWhere((_, cards) => cards.isEmpty);
-    _queueRefusedItems.remove(key);
+    if (!keepRefused) _queueRefusedItems.remove(key);
   }
 
   /// Follows the waiting writes of [change], shown on the card [key], until
   /// they are sent (the card turns done, with "Widerrufen") or refused
   /// ("Nicht gespeichert"). Called whenever a change card appears.
   void _followQueue(Object key, AvoListChange? change) {
-    _unfollow(key);
+    // Items of a move refused earlier stay refused (a retry of the rest
+    // follows the same card again).
+    _unfollow(key, keepRefused: true);
     if (change == null ||
         !change.pendingOffline ||
         change.queuedWriteIds.isEmpty) {
@@ -133,11 +139,12 @@ mixin _AvoCardActions on ChangeNotifier {
       _followedQueue = queue;
       _queueEvents = queue.events.listen(_onQueueEvent);
     }
-    final waiting = {for (final w in queue.writes) w.id};
+    final waiting = {for (final w in queue.writes) w.id: w.itemId};
     var gone = false;
     for (final id in change.queuedWriteIds) {
-      if (waiting.contains(id)) {
+      if (waiting.containsKey(id)) {
         (_queuedCards[id] ??= {}).add(key);
+        _queuedItems[id] = waiting[id]!;
       } else {
         gone = true;
       }
@@ -157,6 +164,7 @@ mixin _AvoCardActions on ChangeNotifier {
         for (final w in event.dropped) w.id: w.itemId,
     };
     for (final MapEntry(key: id, value: itemId) in writes.entries) {
+      _queuedItems.remove(id);
       final cards = _queuedCards.remove(id);
       if (cards == null) continue;
       for (final key in cards) {
@@ -197,9 +205,16 @@ mixin _AvoCardActions on ChangeNotifier {
         if (!waiting.contains(id)) id,
     ];
     for (final id in gone) {
+      final itemId = _queuedItems.remove(id);
       for (final key in _queuedCards.remove(id) ?? const <Object>{}) {
-        _unfollow(key);
-        _settle(key, sent: false);
+        // A move keeps what went through; only this item did not move.
+        if (_isMoveCard(key) && itemId != null) {
+          (_queueRefusedItems[key] ??= {}).add(itemId);
+          if (!_waitsInQueue(key)) _settle(key, sent: true);
+        } else {
+          _unfollow(key);
+          _settle(key, sent: false);
+        }
       }
     }
   }
@@ -235,6 +250,7 @@ mixin _AvoCardActions on ChangeNotifier {
     _queuedCards.clear();
     _queueLostUndo.clear();
     _queueRefusedItems.clear();
+    _queuedItems.clear();
     final events = _queueEvents;
     _queueEvents = null;
     _followedQueue = null;

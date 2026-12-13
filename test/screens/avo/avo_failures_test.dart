@@ -527,6 +527,74 @@ void main() {
       expect(find.text('Seife'), findsOneWidget);
     });
 
+    testWidgets('a move with one item dropped without an event (deleted '
+        'before it was sent): "1 item not moved", the rest done (G12-B)', (
+      tester,
+    ) async {
+      final q = queue();
+      // "b" never left the device (its add waits), so deleting it takes
+      // its queue entry back without an event.
+      final writes = [
+        ItemWrite.update(
+          listId: 'w',
+          itemId: 'a',
+          columns: const {'list_id': 'd'},
+        ),
+        ItemWrite.add(
+          placeholder: sampleItem('b', 'Zahnpasta'),
+          request: const {'name': 'Zahnpasta', 'quantity': 1.0},
+        ),
+      ];
+      for (final w in writes) {
+        unawaited(q.enqueue(w));
+      }
+      await tester.pump();
+      final backend = FakeAvoBackend([
+        AvoScript(
+          payloads: [
+            AvoWidgetPayload.listChange(
+              AvoListChange(
+                kind: AvoListChangeKind.moved,
+                listId: 'd',
+                listName: 'Drogerie',
+                fromListName: 'Wocheneinkauf',
+                count: 2,
+                items: [sampleItem('a', 'Seife'), sampleItem('b', 'Zahnpasta')],
+                pendingOffline: true,
+                queuedWriteIds: [for (final w in writes) w.id],
+                undoOnceSent: () async => AvoUndoResult.undone,
+              ),
+            ),
+          ],
+        ),
+      ]);
+      await _pump(
+        tester,
+        backend,
+        extra: [itemWriteQueueProvider.overrideWithValue(q)],
+      );
+      await _ask(tester, 'Seife und Zahnpasta in die Drogerie');
+      expect(find.text(_pending), findsOneWidget);
+
+      // "b" is deleted before it was sent: its move leaves the queue
+      // without an event; "a" still goes out.
+      unawaited(q.enqueue(ItemWrite.delete(listId: 'w', itemId: 'b')));
+      await tester.pump();
+      expect(q.writes.map((w) => w.id), isNot(contains(writes[1].id)));
+      online = true;
+      unawaited(q.retryAll());
+      await settle(tester);
+      ProviderScope.containerOf(
+        tester.element(find.byType(AvoTabScreen)),
+      ).read(avoChatProvider).expireIfStale();
+      await settle(tester);
+      expect(q.writes, isEmpty);
+      expect(find.text('Not saved'), findsNothing);
+      expect(find.text(_pending), findsNothing);
+      expect(find.text('1 item not moved'), findsOneWidget);
+      expect(find.text('Seife'), findsOneWidget);
+    });
+
     testWidgets('gone from the queue before its card came: done, without '
         'undo (sent or refused is unknown, M3)', (tester) async {
       final q = queue();

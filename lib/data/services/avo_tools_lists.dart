@@ -52,6 +52,8 @@ Map<String, Object?> avoMoveItemsResult(
           'Move failed after ${result.moved} of $requested items: '
           '$failure',
       'moved_count': result.moved,
+      // The items moved before the failure may still wait offline.
+      'pending': result.change?.pendingOffline ?? false,
     };
   }
   return {

@@ -165,10 +165,11 @@ class AvoListChange {
       for (final i in items)
         if (!refusedItemIds.contains(i.id)) i,
     ];
-    final refusedCount = items.length - kept.length;
+    // Every id is one of this move's items (from its queued writes), also
+    // one the card could not name.
+    final refusedCount = refusedItemIds.length;
     if (kind != AvoListChangeKind.moved ||
         refusedCount == 0 ||
-        kept.isEmpty ||
         count - refusedCount <= 0) {
       return refused();
     }

@@ -217,6 +217,9 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
       return;
     }
     if (turn.payloads.any((p) => p.isDoneChange)) {
+      // Asked again as a new round already (a second tap that was queued
+      // behind a session renewal): never send it twice.
+      if (turn.retried) return;
       turn.retried = true;
       final note = doneNote?.trim();
       send(

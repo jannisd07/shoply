@@ -580,7 +580,15 @@ void main() {
         requested: 3,
       );
       expect(failed['error'], 'Move failed after 1 of 3 items: offline');
-      expect(failed.containsKey('pending'), isFalse);
+      expect(failed['pending'], isFalse);
+
+      // Moved before the failure, still waiting offline: pending.
+      final waitingThenFailed = avoMoveItemsResult(
+        (change: waiting.change, moved: 1, failure: 'offline'),
+        toListId: 'd',
+        requested: 3,
+      );
+      expect(waitingThenFailed['pending'], isTrue);
     });
   });
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -82,6 +84,46 @@ void main() {
     expect(find.text(message), findsOneWidget);
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('offline without a retry: says offline, not "signed in"', (
+    tester,
+  ) async {
+    await _pump(tester, AvoSessionRenewal.offline);
+    String t(String key) =>
+        AppTranslations.get(key, AppLocalizations.currentLanguageCode);
+    expect(find.text(t('avo_offline')), findsOneWidget);
+    expect(find.text(t('avo_session_renewed')), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a second tap while renewing asks only once', (tester) async {
+    var asked = 0;
+    final gate = Completer<AvoSessionRenewal>();
+    late BuildContext tapContext;
+    await tester.pumpWidget(
+      Builder(
+        builder: (context) {
+          tapContext = context;
+          return const SizedBox();
+        },
+      ),
+    );
+    final first = avoSignInAgain(
+      tapContext,
+      onAskAgain: () => asked++,
+      renew: () => gate.future,
+    );
+    final second = avoSignInAgain(
+      tapContext,
+      onAskAgain: () => asked++,
+      renew: () async => AvoSessionRenewal.renewed,
+    );
+    gate.complete(AvoSessionRenewal.renewed);
+    await first;
+    await second;
+    expect(asked, 1);
   });
 
   testWidgets('refused: the sign-in opens', (tester) async {

@@ -52,7 +52,7 @@ void main() {
 
   // G8-Folge-Fix: signing out releases only this device's token; the
   // unconditional clear would take another device's pushes away.
-  test('signOut releases this device\'s token, not every token', () {
+  test('signOut releases this device\'s token, not every token', () async {
     expect(
       SupabaseService.pushTokenRelease,
       FCMService.instance.releaseDeviceToken,
@@ -61,5 +61,17 @@ void main() {
       SupabaseService.pushTokenRelease,
       isNot(FCMService.instance.removeTokenForCurrentUser),
     );
+
+    final calls = <String>[];
+    final original = SupabaseService.pushTokenRelease;
+    addTearDown(() {
+      SupabaseService.pushTokenRelease = original;
+      SupabaseService.instance.authSignOutForTesting = null;
+    });
+    SupabaseService.pushTokenRelease = () async => calls.add('release');
+    SupabaseService.instance.authSignOutForTesting = () async =>
+        calls.add('signOut');
+    await SupabaseService.instance.signOut();
+    expect(calls, ['release', 'signOut']);
   });
 }

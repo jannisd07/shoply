@@ -321,7 +321,11 @@ class FCMService {
   Future<void> releaseDeviceToken() async {
     try {
       final userId = SupabaseService.instance.currentUser?.id;
-      if (userId == null || !_started) return;
+      if (userId == null) return;
+      // Before FCM started (a sign-out right after launch, or its start
+      // failed) the token is asked for anyway: the row may still hold it.
+      // Without Firebase getToken throws and is only logged.
+      if (!_started && !(Platform.isIOS || Platform.isAndroid)) return;
       final token = _fcmToken ?? await _fcm.getToken();
       if (token == null) return;
       await _tokens.release(userId, token);
