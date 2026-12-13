@@ -250,15 +250,23 @@ class _RestockRow extends StatelessWidget {
     final phase = chat.undoPhaseOf(key);
     final listName = card.listName;
     final working = chat.isCardWorking(key);
+    // Refused by the server: not on the list, so it can be put there again.
+    final notSaved = change?.notSaved ?? false;
     final canAdd =
-        card.listId != null && change == null && !working && !scope.offline;
+        card.listId != null &&
+        (change == null || notSaved) &&
+        !working &&
+        !scope.offline;
     final sub = change == null
         ? context.tr('avo_card_every_days', params: {'n': '${line.everyDays}'})
+        : notSaved
+        ? context.tr('common_not_saved')
         : phase == AvoUndoPhase.undone
         ? context.tr('avo_row_undone')
         : [
             context.tr('avo_card_added', params: {'n': '1'}),
             ?listName,
+            if (change.pendingOffline) context.tr('avo_row_pending_offline'),
             if (phase == AvoUndoPhase.changedSince)
               context.tr('avo_row_changed_since'),
           ].join(' · ');
@@ -289,7 +297,13 @@ class _RestockRow extends StatelessWidget {
       child: Center(
         child: working
             ? const CupertinoActivityIndicator()
-            : change != null
+            : change != null && change.pendingOffline
+            ? AvoIcon(
+                AvoIcons.sync,
+                size: _circle,
+                color: colors.secondaryLabel,
+              )
+            : change != null && !notSaved
             ? AvoIcon(AvoIcons.check, size: _circle, color: colors.tint)
             : CustomPaint(
                 size: const Size.square(_circle),

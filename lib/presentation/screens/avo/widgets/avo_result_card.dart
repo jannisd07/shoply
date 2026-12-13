@@ -228,8 +228,8 @@ enum AvoSectionState {
 ///   [maxExpanded] (with [onSeeAll] "Alle in {Liste} ansehen" beyond that).
 ///   Without more rows a tap on the head runs [onOpen] (Kap. 3.5).
 /// - [partialText] adds the "2 Artikel nicht verschoben · Erneut versuchen"
-///   row, [pendingOffline] the sync mark with "Wird gesendet, sobald du
-///   online bist" (Kap. 2.5).
+///   row, [pendingOffline] the sync mark with "Wird noch gesendet"
+///   (Kap. 2.5; true online and offline: the queue may just be busy).
 ///
 /// VoiceOver reads the head as one sentence ([semanticLabel]); double tap
 /// unfolds or opens. The footer buttons are their own buttons (heard once),

@@ -89,6 +89,9 @@ class AvoListChange {
     this.pendingOffline = false,
     this.failedCount = 0,
     this.retryFailed,
+    this.queuedWriteIds = const [],
+    this.undoOnceSent,
+    this.notSaved = false,
   });
 
   final AvoListChangeKind kind;
@@ -119,8 +122,8 @@ class AvoListChange {
   /// cannot be taken back.
   final Future<AvoUndoResult> Function()? undo;
 
-  /// The change waits in the offline queue ("Wird gesendet, sobald du online
-  /// bist"); it has no undo yet.
+  /// The change waits in the offline queue ("Wird noch gesendet"); it has
+  /// no undo yet.
   final bool pendingOffline;
 
   /// Items that could not be changed ("2 Artikel nicht verschoben").
@@ -129,6 +132,48 @@ class AvoListChange {
   /// Tries the [failedCount] items again and returns the whole change after
   /// it (null when nothing could be done).
   final Future<AvoListChange?> Function()? retryFailed;
+
+  /// While [pendingOffline]: the entries of the offline queue that carry
+  /// this change (`ItemWrite.id`). The card follows them until they are
+  /// sent ([sent]) or refused ([refused]).
+  final List<String> queuedWriteIds;
+
+  /// While [pendingOffline]: the "Widerrufen" the change gets once it is
+  /// sent (before that the server does not have it, so nothing to undo).
+  final Future<AvoUndoResult> Function()? undoOnceSent;
+
+  /// The server refused the waiting write for good: none of it is on the
+  /// list ("Nicht gespeichert", no undo).
+  final bool notSaved;
+
+  /// This change once its waiting writes went through: done, with
+  /// [undoOnceSent] unless [undoable] is false (the row was saved under
+  /// another id, so the undo would not find it).
+  AvoListChange sent({bool undoable = true}) =>
+      _settled(undo: undoable ? undoOnceSent : null);
+
+  /// This change once the server refused a waiting write of it.
+  AvoListChange refused() => _settled(undo: null, notSaved: true);
+
+  AvoListChange _settled({
+    required Future<AvoUndoResult> Function()? undo,
+    bool notSaved = false,
+  }) => AvoListChange(
+    kind: kind,
+    listId: listId,
+    listName: listName,
+    items: items,
+    count: count,
+    fromListName: fromListName,
+    previousName: previousName,
+    itemName: itemName,
+    previousQuantity: previousQuantity,
+    newQuantity: newQuantity,
+    undo: undo,
+    failedCount: notSaved ? 0 : failedCount,
+    retryFailed: notSaved ? null : retryFailed,
+    notSaved: notSaved,
+  );
 }
 
 enum AvoExpressionType {

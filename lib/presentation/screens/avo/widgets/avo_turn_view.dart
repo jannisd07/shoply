@@ -126,11 +126,19 @@ class AvoTurnView extends ConsumerWidget {
         AvoErrorSection(
           code: turn.errorCode!,
           retryAt: turn.retryAt,
+          // "Die Änderungen oben bleiben gespeichert." only for changes the
+          // server has; one still in the offline queue is done in part,
+          // one it refused is not done at all.
           partlyDone: turn.payloads.any(
-            (p) => p.isDoneChange && p.kind != AvoPayloadKind.wrote,
+            (p) =>
+                p.isDoneChange &&
+                p.kind != AvoPayloadKind.wrote &&
+                _saved(chat.changeOf(p)),
           ),
           partlyDoneHidden: turn.payloads.any(
-            (p) => p.kind == AvoPayloadKind.wrote,
+            (p) =>
+                p.kind == AvoPayloadKind.wrote ||
+                (chat.changeOf(p)?.pendingOffline ?? false),
           ),
           // Asked again as a new round: the retry is that round now.
           onRetry: turn.retried
@@ -236,3 +244,9 @@ class _PlainAvoText extends StatelessWidget {
     child: Text(text, style: context.text(AvoTextStyle.body)),
   );
 }
+
+/// A done change the server has: not a list change ([change] null: a
+/// setting, a log), or one neither waiting in the offline queue nor
+/// refused there.
+bool _saved(AvoListChange? change) =>
+    change == null || (!change.pendingOffline && !change.notSaved);

@@ -69,12 +69,151 @@ mixin _AvoCardActions on ChangeNotifier {
     _photoChoices.clear();
     _stale.clear();
     _openRows.clear();
+    _stopFollowingQueue();
   }
 
-  /// The change a card shows: after "Erneut versuchen" on its failed part
-  /// the newer one.
+  /// The change a card shows: after "Erneut versuchen" on its failed part,
+  /// or once its waiting write was sent or refused, the newer one.
   AvoListChange? changeOf(AvoWidgetPayload p) =>
       _replaced[p] ?? p.listChange ?? _pickResults[p];
+
+  // ---------------------------------------------------------- offline queue
+
+  /// Cards whose change waits in the offline queue: the queue entry
+  /// (`ItemWrite.id`) → the cards (a payload, or `(payload, row)`). One
+  /// entry can carry two cards: the queue folds a second change of a row
+  /// into the first one's entry while it waits.
+  final Map<String, Set<Object>> _queuedCards = {};
+
+  /// Cards that get no "Widerrufen" once sent: a write was saved under
+  /// another id (the undo would not find the row), or it had left the
+  /// queue before the card could follow it (sent or refused, nobody knows).
+  final Set<Object> _queueLostUndo = {};
+  StreamSubscription<ItemWriteEvent>? _queueEvents;
+  ItemWriteQueue? _followedQueue;
+
+  bool _waitsInQueue(Object key) =>
+      _queuedCards.values.any((cards) => cards.contains(key));
+
+  void _unfollow(Object key) {
+    for (final cards in _queuedCards.values) {
+      cards.remove(key);
+    }
+    _queuedCards.removeWhere((_, cards) => cards.isEmpty);
+  }
+
+  /// Follows the waiting writes of [change], shown on the card [key], until
+  /// they are sent (the card turns done, with "Widerrufen") or refused
+  /// ("Nicht gespeichert"). Called whenever a change card appears.
+  void _followQueue(Object key, AvoListChange? change) {
+    _unfollow(key);
+    if (change == null ||
+        !change.pendingOffline ||
+        change.queuedWriteIds.isEmpty) {
+      return;
+    }
+    final ref = _cardRef;
+    if (ref == null) return;
+    final ItemWriteQueue queue;
+    try {
+      queue = ref.read(itemWriteQueueProvider);
+    } catch (e) {
+      debugPrint('⚠️ [AVO_TAB] Offline queue not followed: ${e.runtimeType}');
+      return;
+    }
+    // A new queue (a new account) has its own events.
+    if (!identical(queue, _followedQueue)) {
+      final old = _queueEvents;
+      if (old != null) unawaited(old.cancel());
+      _followedQueue = queue;
+      _queueEvents = queue.events.listen(_onQueueEvent);
+    }
+    final waiting = {for (final w in queue.writes) w.id};
+    var gone = false;
+    for (final id in change.queuedWriteIds) {
+      if (waiting.contains(id)) {
+        (_queuedCards[id] ??= {}).add(key);
+      } else {
+        gone = true;
+      }
+    }
+    // Left the queue between the write and its card: its event is past, so
+    // sent or refused is unknown. Done, but without "Widerrufen".
+    if (gone) _queueLostUndo.add(key);
+    if (!_waitsInQueue(key)) _settle(key, sent: true);
+  }
+
+  void _onQueueEvent(ItemWriteEvent event) {
+    if (_cardsGone || _queuedCards.isEmpty) return;
+    final ids = [
+      event.write.id,
+      if (event is ItemWriteRejected) ...event.dropped.map((w) => w.id),
+    ];
+    for (final id in ids) {
+      final cards = _queuedCards.remove(id);
+      if (cards == null) continue;
+      for (final key in cards) {
+        switch (event) {
+          case ItemWriteSent(:final saved):
+            // Saved under another id: the undo would not find the row.
+            if (saved != null && saved.id != event.write.itemId) {
+              _queueLostUndo.add(key);
+            }
+            if (!_waitsInQueue(key)) _settle(key, sent: true);
+          case ItemWriteRejected() || ItemWriteCancelled():
+            _unfollow(key);
+            _settle(key, sent: false);
+        }
+      }
+    }
+    _sweepQueue();
+  }
+
+  /// Followed writes the queue let go without an event (the person deleted
+  /// the item before it was sent, a sign-out emptied the queue): nothing of
+  /// them reached the list, so their cards say "Nicht gespeichert". Runs
+  /// after every queue event and whenever the tab shows again.
+  void _sweepQueue() {
+    final queue = _followedQueue;
+    if (queue == null || _queuedCards.isEmpty || _cardsGone) return;
+    // While it (re)loads its writes after a sign-in, they are not gone.
+    if (!queue.isLoaded) return;
+    final waiting = {for (final w in queue.writes) w.id};
+    final gone = [
+      for (final id in _queuedCards.keys)
+        if (!waiting.contains(id)) id,
+    ];
+    for (final id in gone) {
+      for (final key in _queuedCards.remove(id) ?? const <Object>{}) {
+        _unfollow(key);
+        _settle(key, sent: false);
+      }
+    }
+  }
+
+  /// The card [key] once its waiting writes are through ([sent]) or one of
+  /// them was refused.
+  void _settle(Object key, {required bool sent}) {
+    final current = key is AvoWidgetPayload ? changeOf(key) : _rowChanges[key];
+    final lostUndo = _queueLostUndo.remove(key);
+    if (current == null || !current.pendingOffline) return;
+    final next = sent ? current.sent(undoable: !lostUndo) : current.refused();
+    if (key is AvoWidgetPayload) {
+      _replaced[key] = next;
+    } else if (key is (AvoWidgetPayload, int)) {
+      _rowChanges[key] = next;
+    }
+    _cardNotify();
+  }
+
+  void _stopFollowingQueue() {
+    _queuedCards.clear();
+    _queueLostUndo.clear();
+    final events = _queueEvents;
+    _queueEvents = null;
+    _followedQueue = null;
+    if (events != null) unawaited(events.cancel());
+  }
 
   AvoUndoPhase undoPhaseOf(Object key) => _undo[key] ?? AvoUndoPhase.idle;
 
@@ -297,10 +436,12 @@ mixin _AvoCardActions on ChangeNotifier {
 
   Future<void> addRestock(AvoWidgetPayload p, int row) async {
     final card = p.card;
+    final had = _rowChanges[(p, row)];
+    // Again only after the server refused the first one ("Nicht gespeichert").
     if (card is! AvoRestockCard ||
         card.listId == null ||
         row >= card.lines.length ||
-        _rowChanges.containsKey((p, row))) {
+        (had != null && !had.notSaved)) {
       return;
     }
     final line = card.lines[row];
@@ -315,6 +456,7 @@ mixin _AvoCardActions on ChangeNotifier {
     );
     if (change != null && !_cardsGone) {
       _rowChanges[(p, row)] = change;
+      _followQueue((p, row), change);
       notifyListeners();
     }
   }
@@ -446,7 +588,10 @@ mixin _AvoCardActions on ChangeNotifier {
     notifyListeners();
     try {
       final next = await retry();
-      if (next != null) _replaced[p] = next;
+      if (next != null && !_cardsGone) {
+        _replaced[p] = next;
+        _followQueue(p, next);
+      }
     } catch (e) {
       debugPrint('❌ [AVO_TAB] Retry of the failed part failed: $e');
       unawaited(AvoHaptics.error());
@@ -509,6 +654,7 @@ mixin _AvoCardActions on ChangeNotifier {
       );
       if (_cardsGone) return;
       _pickResults[p] = change;
+      _followQueue(p, change);
       onChangeMade?.call(p);
     } catch (e) {
       debugPrint('❌ [AVO_TAB] Add from choice failed: $e');

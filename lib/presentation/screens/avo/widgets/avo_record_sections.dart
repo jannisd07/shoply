@@ -400,7 +400,7 @@ AvoRecordHead _settingHead(BuildContext context, AvoSettingRecord r) {
     ),
     'language' => ('avo_set_language', const AvoIcon(AvoIcons.globe)),
     'notifications' => ('avo_set_notifications', const AvoIcon(AvoIcons.bell)),
-    'zip_code' => ('avo_set_region', const AvoIcon(AvoIcons.location)),
+    'zip_code' => ('offer_region_title', const AvoIcon(AvoIcons.location)),
     'age' => ('avo_set_age', const AvoIcon(AvoIcons.person)),
     'gender' => ('avo_set_gender', const AvoIcon(AvoIcons.person)),
     'height_cm' => ('avo_set_height', const AvoIcon(AvoIcons.person)),

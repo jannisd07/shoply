@@ -41,6 +41,28 @@ void main() {
       expect(c.messages.last['role'], 'assistant');
     });
 
+    test('a mark taken after the trim takes back exactly the failed '
+        'question (G7)', () {
+      final c = AvoConversation(maxMessages: 4);
+      c.addQuestion('Q1');
+      c.addAnswer([{'type': 'text', 'text': 'A1'}]);
+      c.addQuestion('Q2');
+      c.addAnswer([{'type': 'text', 'text': 'A2'}]);
+      final before = c.addQuestion('Q3');
+      c.trim(); // cuts Q1 and A1 from the front
+      expect(c.length, 3);
+      // The mark from before the trim points past the end: a no-op.
+      c.rollback(before);
+      expect(c.length, 3);
+      // As the service takes it: the question is the newest message.
+      final mark = c.length - 1;
+      c.addAnswer([toolUse('t1')]);
+      c.addToolResults([AvoConversation.toolResult('t1', 'ok')]);
+      c.rollback(mark);
+      expect(c.messages.map((m) => m['role']), ['user', 'assistant']);
+      expect(c.messages.first['content'][0]['text'], 'Q2');
+    });
+
     test('trims only before a question, never orphaning tool results', () {
       final c = AvoConversation(maxMessages: 4);
       c.addQuestion('Q1');

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/core/localization/localization_helper.dart';
@@ -17,6 +18,7 @@ import 'package:shoply/presentation/screens/avo/widgets/avo_result_card.dart';
 import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 import 'package:shoply/presentation/widgets/design/check_circle.dart';
 import 'package:shoply/routes/app_destinations.dart';
+import 'package:shoply/routes/route_paths.dart';
 
 // Kap. 7: a photo for Avo, its choice, the shopping note, what went wrong.
 const double _rowMinHeight = 52; // D2 selectable row
@@ -272,73 +274,193 @@ class _ImportRow extends StatelessWidget {
   }
 }
 
+/// The words of the photo error card for [card]: its title and, for the
+/// general error only, the line under it. The card ([avoPhotoErrorSection])
+/// and what VoiceOver says (`avoPhotoErrorAnnouncement`) both use it, so
+/// they never differ.
+({String title, String? subtitle}) avoPhotoErrorTitle(
+  BuildContext context,
+  AvoPhotoErrorCard card,
+) {
+  String title(String key) => context.tr(key);
+  return switch (card.code) {
+    'no_food_detected' => (title: title('avo_photo_no_food'), subtitle: null),
+    'no_items_found' => (title: title('avo_photo_no_items'), subtitle: null),
+    'unreadable_image' => (
+      title: title('avo_photo_unreadable'),
+      subtitle: null,
+    ),
+    // A meal photo says the photo is the problem; a note never gets here
+    // (the import reads a refusal as unreadable).
+    'refused' => (
+      title: title(card.meal ? 'avo_photo_refused_meal' : 'avo_err_refused'),
+      subtitle: null,
+    ),
+    'quota_exceeded' => (
+      title: title(card.meal ? 'avo_photo_limit_meal' : 'avo_photo_limit_list'),
+      subtitle: null,
+    ),
+    'ai_disabled' => (title: title('avo_unavailable'), subtitle: null),
+    'not_signed_in' ||
+    'unauthorized' => (title: title('avo_err_session'), subtitle: null),
+    'rate_limited' => (title: title('avo_err_busy'), subtitle: null),
+    'timeout' => (title: title('avo_err_timeout'), subtitle: null),
+    'network_error' => (title: title('avo_err_unreachable'), subtitle: null),
+    _ => (
+      title: title('avo_err_title'),
+      subtitle: title('avo_err_unreachable'),
+    ),
+  };
+}
+
 /// A photo Avo could not use (Kap. 7.4): what happened and the way on.
-/// [onNewPhoto] opens the photo menu again ("Neues Foto").
-AvoResultSection avoPhotoErrorSection(
+/// [onNewPhoto] opens the photo menu again ("Neues Foto"). The words come
+/// from [avoPhotoErrorTitle].
+///
+/// A failure that may pass (Avo unreachable, busy, too slow) offers
+/// "Erneut versuchen", which reads the same photo with the same note again;
+/// after a rate limit only once [AvoTurn.retryAt] has passed. Today's limit
+/// and a switched-off Avo offer no retry. A meal photo keeps "Manuell
+/// eintragen" in reach whenever Avo cannot estimate it.
+Widget avoPhotoErrorSection(
   BuildContext context,
   AvoCardScope s,
   AvoPhotoErrorCard card, {
   VoidCallback? onNewPhoto,
 }) {
   final colors = context.colors;
-  void manual() => openAppDestination(context, AppDestinations.calories);
-  final (
-    String text,
-    String? actionLabel,
-    VoidCallback? action,
-    bool error,
-  ) = switch (card.code) {
-    'no_food_detected' => (
-      context.tr('avo_photo_no_food'),
-      context.tr('avo_photo_manual'),
-      manual,
-      false,
-    ),
-    'no_items_found' => (
-      context.tr('avo_photo_no_items'),
-      context.tr('avo_photo_new'),
-      onNewPhoto,
-      false,
-    ),
-    'unreadable_image' => (
-      context.tr('avo_photo_unreadable'),
-      context.tr('avo_photo_new'),
-      onNewPhoto,
-      false,
-    ),
-    'quota_exceeded' || 'rate_limited' when card.meal => (
-      context.tr('avo_photo_limit_meal'),
-      context.tr('avo_photo_manual'),
-      manual,
-      false,
-    ),
-    'quota_exceeded' ||
-    'rate_limited' => (context.tr('avo_photo_limit_list'), null, null, false),
-    'network_error' || 'timeout' => (
-      context.tr('avo_err_unreachable'),
-      context.tr('avo_retry'),
-      () => s.chat.retry(s.turn, offline: s.offline),
-      true,
-    ),
-    _ => (
-      context.tr('avo_err_title'),
-      context.tr('avo_retry'),
-      () => s.chat.retry(s.turn, offline: s.offline),
-      true,
-    ),
-  };
-  return AvoResultSection(
-    title: text,
+  final meal = card.meal;
+  final words = avoPhotoErrorTitle(context, card);
+  final manual = AvoCardAction(
+    label: context.tr('avo_photo_manual'),
+    onPressed: () => openAppDestination(context, AppDestinations.calories),
+  );
+  final newPhoto = onNewPhoto == null
+      ? null
+      : AvoCardAction(
+          label: context.tr('avo_photo_new'),
+          onPressed: onNewPhoto,
+        );
+
+  AvoResultSection section({
+    AvoIconData icon = AvoIcons.camera,
+    bool error = false,
+    List<AvoCardAction> actions = const [],
+  }) => AvoResultSection(
+    title: words.title,
+    subtitle: words.subtitle,
     leading: AvoSymbolTile(
       neutral: true,
       icon: AvoIcon(
-        error ? AvoIcons.exclamationmarkCircle : AvoIcons.camera,
+        error ? AvoIcons.exclamationmarkCircle : icon,
         color: error ? colors.destructive : colors.secondaryLabel,
       ),
     ),
-    actions: [
-      if (actionLabel != null && action != null)
-        AvoCardAction(label: actionLabel, onPressed: action),
-    ],
+    actions: actions,
   );
+
+  // The same photo again, once a rate limit's wait is over.
+  Widget again() => _PhotoRetryLater(
+    retryAt: s.turn.retryAt,
+    builder: (ready) => section(
+      error: true,
+      actions: [
+        AvoCardAction(
+          label: context.tr('avo_retry'),
+          onPressed: ready
+              ? () => s.chat.retry(
+                  s.turn,
+                  offline: s.offline,
+                  proHintAllowed: s.proHintAllowed,
+                )
+              : null,
+        ),
+        if (meal) manual,
+      ],
+    ),
+  );
+
+  return switch (card.code) {
+    'no_food_detected' => section(actions: [manual]),
+    'no_items_found' => section(actions: [?newPhoto]),
+    'unreadable_image' => section(actions: [?newPhoto, if (meal) manual]),
+    'refused' => section(
+      actions: [if (meal) manual else if (newPhoto != null) newPhoto],
+    ),
+    // Today's limit: back tomorrow, no retry (the Pro row may follow).
+    'quota_exceeded' => section(
+      icon: AvoIcons.clock,
+      actions: [if (meal) manual],
+    ),
+    // Switched off: no retry, the manual way instead.
+    'ai_disabled' => section(
+      icon: AvoIcons.exclamationmarkTriangle,
+      actions: [if (meal) manual],
+    ),
+    'not_signed_in' || 'unauthorized' => section(
+      error: true,
+      actions: [
+        AvoCardAction(
+          label: context.tr('avo_sign_in_again'),
+          onPressed: () => context.push(RoutePaths.login),
+        ),
+      ],
+    ),
+    // rate_limited, timeout, network_error and anything unknown may pass.
+    _ => again(),
+  };
+}
+
+/// Rebuilds once when [retryAt] has passed: "Erneut versuchen" turns active
+/// after `retry_after_s`.
+class _PhotoRetryLater extends StatefulWidget {
+  const _PhotoRetryLater({required this.retryAt, required this.builder});
+
+  final DateTime? retryAt;
+  final Widget Function(bool ready) builder;
+
+  @override
+  State<_PhotoRetryLater> createState() => _PhotoRetryLaterState();
+}
+
+class _PhotoRetryLaterState extends State<_PhotoRetryLater> {
+  bool _ready = true;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(_PhotoRetryLater old) {
+    super.didUpdateWidget(old);
+    // A new failure of the same turn may bring a new wait.
+    if (old.retryAt != widget.retryAt) _schedule();
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    _timer = null;
+    _ready = true;
+    final at = widget.retryAt;
+    if (at == null) return;
+    final left = at.difference(DateTime.now());
+    if (left > Duration.zero) {
+      _ready = false;
+      _timer = Timer(left, () {
+        if (mounted) setState(() => _ready = true);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_ready);
 }

@@ -166,18 +166,22 @@ class AvoErrorSection extends StatelessWidget {
       neutral: true,
       icon: AvoIcon(AvoIcons.exclamationmarkCircle, color: colors.destructive),
     );
+    // Without a retry the done part still has to be said.
+    final done = _partlyDone(context);
     switch (code) {
       case 'quota_exceeded':
         return AvoResultSection(
           title: context.tr('avo_limit_reached'),
+          subtitle: done,
           leading: const AvoSymbolTile(
             neutral: true,
             icon: AvoIcon(AvoIcons.clock),
           ),
         );
-      case 'unauthorized':
+      case 'unauthorized' || 'not_signed_in':
         return AvoResultSection(
           title: context.tr('avo_err_session'),
+          subtitle: done,
           leading: error,
           actions: [
             AvoCardAction(
@@ -189,6 +193,7 @@ class AvoErrorSection extends StatelessWidget {
       case 'ai_disabled':
         return AvoResultSection(
           title: context.tr('avo_unavailable'),
+          subtitle: done,
           leading: const AvoSymbolTile(
             neutral: true,
             icon: AvoIcon(AvoIcons.exclamationmarkTriangle),
@@ -212,17 +217,20 @@ class AvoErrorSection extends StatelessWidget {
     }
   }
 
+  /// The note that part of the answer is done (its cards stay), else null.
+  String? _partlyDone(BuildContext context) => partlyDone
+      ? context.tr('avo_err_partly_done')
+      : partlyDoneHidden
+      ? context.tr('avo_err_partly_done_hidden')
+      : null;
+
   Widget _retry(
     BuildContext context,
     Widget leading,
     String title, {
     String? subtitle,
   }) {
-    final sub = partlyDone
-        ? context.tr('avo_err_partly_done')
-        : partlyDoneHidden
-        ? context.tr('avo_err_partly_done_hidden')
-        : subtitle;
+    final sub = _partlyDone(context) ?? subtitle;
     final retry = onRetry;
     return _RetryLater(
       retryAt: retryAt,

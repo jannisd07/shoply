@@ -4,6 +4,7 @@ import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/repositories/item_batch.dart';
 import 'package:shoply/data/services/avo_assistant_models.dart';
+import 'package:shoply/data/services/item_write_queue.dart';
 
 export 'package:shoply/data/repositories/item_batch.dart' show NewItem;
 
@@ -52,6 +53,10 @@ abstract interface class AvoListWriter {
 
   /// Refreshes the list overview and open lists after a change.
   void changed(Iterable<String> listIds);
+
+  /// The person's writes for [listId] that still wait in the offline queue
+  /// (or are being sent), oldest first (`ItemWriteQueue.pendingFor`).
+  List<ItemWrite> waitingWrites(String listId);
 }
 
 /// Builds the answer cards of Avo's list changes and takes them back.
@@ -96,6 +101,37 @@ class AvoListChanges {
     return '';
   }
 
+  /// The writes of [listId] that wait in the offline queue; none when the
+  /// queue cannot be read.
+  List<ItemWrite> _waiting(String listId) {
+    try {
+      return writer.waitingWrites(listId);
+    } catch (e) {
+      debugPrint('⚠️ [AVO] Offline queue not read: ${e.runtimeType}');
+      return const [];
+    }
+  }
+
+  /// The queue entry that carries the newest write of [itemId], or null
+  /// when nothing of that row waits (it went through). A row's writes go
+  /// out in order, so the newest entry is the one that carries Avo's.
+  static ItemWrite? _waitingFor(List<ItemWrite> waiting, String itemId) =>
+      waiting.where((w) => w.itemId == itemId).lastOrNull;
+
+  /// The newest waiting add (or raise of a row) of [name], for a list whose
+  /// items are not loaded on the device: its row stands in for the item.
+  static ItemWrite? _waitingAdd(List<ItemWrite> waiting, String name) {
+    final wanted = name.trim().toLowerCase();
+    for (final w in waiting.reversed) {
+      if (w.kind != ItemWriteKind.add && w.kind != ItemWriteKind.increase) {
+        continue;
+      }
+      final row = w.rowModel;
+      if (row != null && row.name.trim().toLowerCase() == wanted) return w;
+    }
+    return null;
+  }
+
   /// The newest saved (not pending) item called [name].
   @visibleForTesting
   static ShoppingItemModel? newestNamed(
@@ -116,6 +152,10 @@ class AvoListChanges {
 
   /// Puts one item on [listId] and describes it for the card. A merge into
   /// an item that was already there reads "Milch: Menge 3, vorher 1".
+  ///
+  /// The write goes through the offline queue: while it still waits there
+  /// (no connection, or the first try failed) the card says "Wird noch
+  /// gesendet" and has no "Widerrufen" yet ([undoOnceSent]).
   Future<AvoListChange> add({
     required String listId,
     required String name,
@@ -125,19 +165,33 @@ class AvoListChanges {
     final before = await _itemsOrUnknown(listId);
     await writer.addItem(listId, name: name, quantity: quantity, unit: unit);
     final shown = writer.shownItems(listId);
+    final waiting = _waiting(listId);
+    final shownRow = newestNamed(shown, name);
+    final waitingAdd = shownRow == null ? _waitingAdd(waiting, name) : null;
     final saved =
-        newestNamed(shown, name) ?? newestNamed(await _items(listId), name);
+        shownRow ??
+        waitingAdd?.rowModel ??
+        newestNamed(await _items(listId), name);
+    final queued =
+        waitingAdd ?? (saved == null ? null : _waitingFor(waiting, saved.id));
     final wanted = name.trim().toLowerCase();
     final pending =
-        saved == null &&
-        (shown ?? const <ShoppingItemModel>[]).any(
-          (i) =>
-              i.id.startsWith('pending-') &&
-              i.name.trim().toLowerCase() == wanted,
-        );
+        queued != null ||
+        (saved == null &&
+            (shown ?? const <ShoppingItemModel>[]).any(
+              (i) =>
+                  i.id.startsWith('pending-') &&
+                  i.name.trim().toLowerCase() == wanted,
+            ));
     final previous = saved == null || before == null
         ? null
         : before.where((i) => i.id == saved.id).firstOrNull;
+    // Unknown before (read failed): never risk deleting a merged row.
+    final AvoUndo? undo = saved == null || before == null
+        ? null
+        : previous != null
+        ? () => undoMerged(listId, saved, previous.quantity)
+        : () => undoAdded(listId, saved);
     final now = DateTime.now();
     return AvoListChange(
       kind: AvoListChangeKind.added,
@@ -145,6 +199,8 @@ class AvoListChanges {
       listName: await listName(listId),
       count: 1,
       pendingOffline: pending,
+      queuedWriteIds: [if (queued != null) queued.id],
+      undoOnceSent: queued == null ? null : undo,
       itemName: previous == null ? null : saved!.name,
       previousQuantity: previous?.quantity,
       newQuantity: previous == null ? null : saved!.quantity,
@@ -160,12 +216,8 @@ class AvoListChanges {
               updatedAt: now,
             ),
       ],
-      // Unknown before (read failed): never risk deleting a merged row.
-      undo: saved == null || before == null
-          ? null
-          : previous != null
-          ? () => undoMerged(listId, saved, previous.quantity)
-          : () => undoAdded(listId, saved),
+      // Waiting: the server does not have it yet, nothing to take back.
+      undo: pending ? null : undo,
     );
   }
 
@@ -380,6 +432,10 @@ class AvoListChanges {
           : before.notes,
     );
     final quantity = updates.containsKey('quantity');
+    // The update went through the offline queue; it may still wait there.
+    final queued = _waitingFor(_waiting(listId), before.id);
+    Future<AvoUndoResult> undo() =>
+        undoUpdated(listId, before.id, updates, previous);
     return AvoListChange(
       kind: AvoListChangeKind.updated,
       listId: listId,
@@ -389,7 +445,10 @@ class AvoListChanges {
       itemName: after.name,
       previousQuantity: quantity ? before.quantity : null,
       newQuantity: quantity ? after.quantity : null,
-      undo: () => undoUpdated(listId, before.id, updates, previous),
+      pendingOffline: queued != null,
+      queuedWriteIds: [if (queued != null) queued.id],
+      undoOnceSent: queued == null ? null : undo,
+      undo: queued == null ? undo : null,
     );
   }
 
@@ -457,6 +516,14 @@ class AvoListChanges {
       for (final id in moved)
         if (byId[id] != null) byId[id]!.copyWith(listId: toListId),
     ];
+    // A move is a queued update of the item on its old list; it may wait.
+    final waiting = _waiting(fromListId);
+    final queued = <String>[];
+    for (final id in allMoved) {
+      final w = _waitingFor(waiting, id);
+      if (w != null) queued.add(w.id);
+    }
+    Future<AvoUndoResult> undo() => undoMoved(fromListId, toListId, allMoved);
     final change = AvoListChange(
       kind: AvoListChangeKind.moved,
       listId: toListId,
@@ -478,7 +545,10 @@ class AvoListChanges {
               );
               return again.change;
             },
-      undo: () => undoMoved(fromListId, toListId, allMoved),
+      pendingOffline: queued.isNotEmpty,
+      queuedWriteIds: queued,
+      undoOnceSent: queued.isEmpty ? null : undo,
+      undo: queued.isEmpty ? undo : null,
     );
     return (change: change, moved: moved.length, failure: failure);
   }

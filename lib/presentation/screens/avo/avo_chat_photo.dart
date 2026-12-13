@@ -82,7 +82,7 @@ mixin _AvoPhotoTurns on ChangeNotifier {
     final stop = _photoStop = Completer<void>();
     final read = intent == AvoPhotoIntent.meal
         ? _readMeal(turn, photo)
-        : _readNote(photo);
+        : _readNote(turn, photo);
     // "Stopp" ends the round now; a late estimate is dropped.
     final result = await Future.any<AvoWidgetPayload?>([
       read,
@@ -96,7 +96,10 @@ mixin _AvoPhotoTurns on ChangeNotifier {
     }
     turn.payloads.add(result);
     turn.phase = AvoTurnPhase.done;
-    if (result.card case AvoPhotoErrorCard(code: 'quota_exceeded', :final meal)) {
+    if (result.card case AvoPhotoErrorCard(
+      code: 'quota_exceeded',
+      :final meal,
+    )) {
       unawaited(AvoHaptics.error());
       // The daily photo limit (A9-3): Free sees the Pro row, as after the
       // question limit, at most once a week. The week's one showing is only
@@ -138,16 +141,17 @@ mixin _AvoPhotoTurns on ChangeNotifier {
         ),
       );
     } on MealPhotoException catch (e) {
+      _retryAfter(turn, e.code, e.retryAfterS);
       return AvoWidgetPayload.card(AvoPhotoErrorCard(code: e.code, meal: true));
     } catch (e) {
-      debugPrint('❌ [AVO_TAB] Meal photo failed: $e');
+      debugPrint('❌ [AVO_TAB] Meal photo failed: ${e.runtimeType}');
       return AvoWidgetPayload.card(
         const AvoPhotoErrorCard(code: 'provider_error', meal: true),
       );
     }
   }
 
-  Future<AvoWidgetPayload> _readNote(Uint8List photo) async {
+  Future<AvoWidgetPayload> _readNote(AvoTurn turn, Uint8List photo) async {
     final cancel = CancelToken();
     _photoCancel = cancel;
     try {
@@ -161,20 +165,24 @@ mixin _AvoPhotoTurns on ChangeNotifier {
         ),
       );
     } on ListImportException catch (e) {
-      return AvoWidgetPayload.card(
-        AvoPhotoErrorCard(
-          code: e.serverCode == 'quota_exceeded' ? 'quota_exceeded' : e.code,
-          meal: false,
-        ),
-      );
+      final code = e.serverCode == 'quota_exceeded' ? 'quota_exceeded' : e.code;
+      _retryAfter(turn, code, e.retryAfterS);
+      return AvoWidgetPayload.card(AvoPhotoErrorCard(code: code, meal: false));
     } catch (e) {
-      debugPrint('❌ [AVO_TAB] Note photo failed: $e');
+      debugPrint('❌ [AVO_TAB] Note photo failed: ${e.runtimeType}');
       return AvoWidgetPayload.card(
         const AvoPhotoErrorCard(code: 'provider_error', meal: false),
       );
     } finally {
       if (identical(_photoCancel, cancel)) _photoCancel = null;
     }
+  }
+
+  /// After a rate limit "Erneut versuchen" turns active only once the
+  /// server's wait of [seconds] is over ([AvoTurn.retryAt]).
+  void _retryAfter(AvoTurn turn, String code, int? seconds) {
+    if (code != 'rate_limited' || seconds == null || seconds <= 0) return;
+    turn.retryAt = _photoNow().add(Duration(seconds: seconds));
   }
 
   /// The person's allergies the meal probably holds: by name in the dish

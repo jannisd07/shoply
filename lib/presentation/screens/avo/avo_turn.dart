@@ -201,8 +201,14 @@ class AvoTurn {
         (p) => p.kind == AvoPayloadKind.wrote || p.card is AvoPhotoChoiceCard,
       );
 
+  /// Counts [restart]s. A run remembers the one it started with, so what a
+  /// tool of an earlier try still delivers (after a timeout) never lands in
+  /// the try that runs now.
+  int attempt = 0;
+
   /// Back to a fresh answer (a retry without done changes).
   void restart() {
+    attempt++;
     phase = AvoTurnPhase.working;
     step = AvoWorkStep.thinking;
     text.value = '';

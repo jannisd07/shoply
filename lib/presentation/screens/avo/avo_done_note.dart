@@ -26,7 +26,8 @@ String avoDoneNote(
     if (chat.undoPhaseOf(p) == AvoUndoPhase.undone) continue;
     final change = chat.changeOf(p);
     if (change != null) {
-      parts.add(_listChange(context, change));
+      // Refused by the server: it is not on the list, so a retry may do it.
+      if (!change.notSaved) parts.add(_listChange(context, change));
       continue;
     }
     final record = p.record;

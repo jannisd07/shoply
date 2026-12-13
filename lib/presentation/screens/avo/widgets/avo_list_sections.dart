@@ -314,11 +314,14 @@ class AvoListChangeSection extends ConsumerWidget {
         ? null
         : ref.watch(storeForListProvider(c.listId))?.name;
     final summary = avoChangeSummary(context, c);
-    final subtitle = switch (c.kind) {
-      AvoListChangeKind.added ||
-      AvoListChangeKind.created => _withStore(summary, store),
-      _ => summary,
-    };
+    // The server refused the waiting write: none of it is on the list.
+    final subtitle = c.notSaved
+        ? context.tr('common_not_saved')
+        : switch (c.kind) {
+            AvoListChangeKind.added ||
+            AvoListChangeKind.created => _withStore(summary, store),
+            _ => summary,
+          };
     final opensList = switch (c.kind) {
       AvoListChangeKind.added ||
       AvoListChangeKind.moved ||
@@ -332,10 +335,11 @@ class AvoListChangeSection extends ConsumerWidget {
       AvoUndoPhase.changedSince => AvoSectionState.changedSince,
       _ => AvoSectionState.done,
     };
-    final undoable = c.undo != null && !c.pendingOffline;
+    final undoable = c.undo != null && !c.pendingOffline && !c.notSaved;
     final sentence = [
       '${c.listName}: $subtitle',
       if (c.items.isNotEmpty) c.items.take(8).map((i) => i.name).join(', '),
+      if (c.pendingOffline) context.tr('avo_row_pending_offline'),
       if (undoable && state == AvoSectionState.done)
         context.tr('avo_a11y_undo_available'),
     ].join('. ');
@@ -363,7 +367,7 @@ class AvoListChangeSection extends ConsumerWidget {
         context,
         withThumb: articleImagesInRows(context, ref, c.items),
       ),
-      details: state == AvoSectionState.undone
+      details: state == AvoSectionState.undone || c.notSaved
           ? const []
           : [
               for (final i in c.items)

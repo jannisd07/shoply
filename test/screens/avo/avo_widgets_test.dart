@@ -19,6 +19,7 @@ import 'package:shoply/presentation/screens/avo/widgets/avo_result_card.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_status_line.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_status_sections.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_user_bubble.dart';
+import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/avo_figure.dart';
 import 'package:shoply/presentation/widgets/design/avo_menu.dart';
 
@@ -457,7 +458,7 @@ void main() {
       expect(find.text('1 item not moved'), findsOneWidget);
       await tester.tap(find.text('Try again'));
       expect(retried, 1);
-      expect(find.text("Will be sent when you're back online"), findsOneWidget);
+      expect(find.text('Still sending'), findsOneWidget);
     });
   });
 
@@ -687,6 +688,43 @@ void main() {
       expect(find.text('Delete'), findsNothing);
       await tester.pumpWidget(card(AvoConfirmPhase.cancelled));
       expect(find.text('Not deleted.'), findsOneWidget);
+    });
+
+    testWidgets('its buttons are AppButtons; while deleting, Delete keeps '
+        'its colour, shows the indicator and takes no tap (G7)', (
+      tester,
+    ) async {
+      var confirmed = 0;
+      var cancelled = 0;
+      await tester.pumpWidget(
+        _host(
+          AvoResultCard(
+            sections: [
+              AvoConfirmCard(
+                title: 'Delete “Party”?',
+                confirmLabel: 'Delete',
+                doneText: 'deleted',
+                phase: AvoConfirmPhase.working,
+                onConfirm: () => confirmed++,
+                onCancel: () => cancelled++,
+              ),
+            ],
+          ),
+        ),
+      );
+      AppButton button(String label) => tester.widget<AppButton>(
+        find.ancestor(of: find.text(label), matching: find.byType(AppButton)),
+      );
+      expect(find.byType(AppButton), findsNWidgets(2));
+      expect(button('Delete').working, isTrue);
+      // VoiceOver hears what happens, not a button that does nothing.
+      expect(button('Delete').workingLabel, 'Deleting');
+      expect(button('Delete').onPressed, isNotNull, reason: 'not dimmed');
+      expect(button('Cancel').onPressed, isNull);
+      await tester.tap(find.text('Delete'), warnIfMissed: false);
+      await tester.tap(find.text('Cancel'), warnIfMissed: false);
+      expect(confirmed, 0);
+      expect(cancelled, 0);
     });
 
     testWidgets('stacks the buttons from AX1, destructive on top', (

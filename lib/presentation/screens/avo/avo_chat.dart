@@ -14,6 +14,7 @@ import 'package:shoply/data/services/avo_assistant_service.dart';
 import 'package:shoply/data/services/avo_consents.dart';
 import 'package:shoply/data/services/avo_conversation.dart';
 import 'package:shoply/data/services/avo_list_changes.dart';
+import 'package:shoply/data/services/item_write_queue.dart';
 import 'package:shoply/data/services/list_import_service.dart';
 import 'package:shoply/data/services/meal_photo_analysis_service.dart';
 import 'package:shoply/presentation/providers/avo_screen_context_provider.dart';
@@ -205,6 +206,9 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
     String? doneNote,
   }) {
     if (!_turns.contains(turn) || identical(turn, _active)) return;
+    // Still offline: it stays "Nicht gesendet"; the error haptic says the
+    // tap was seen (the status row says why).
+    if (offline) unawaited(AvoHaptics.error());
     if (turn.isPhoto) {
       turn
         ..restart()
@@ -298,8 +302,17 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
       return;
     }
 
+    // A tool of an earlier try of this turn may still deliver (it ran out
+    // of time); only this try's events count.
+    final attempt = turn.attempt;
+    bool current() => turn.attempt == attempt;
+    // Whether anything came back: a broken connection after that is no
+    // "Nicht gesendet" (the question went out).
+    var heard = false;
+
     // Anything arriving from Avo means the connection carries again.
     void firstEvent() {
+      heard = true;
       if (!_slow) return;
       _slow = false;
       notifyListeners();
@@ -311,14 +324,14 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
         turn.sentText ?? turn.question,
         ref,
         onText: (delta) {
-          if (!identical(_active, turn) || _disposed) return;
+          if (!identical(_active, turn) || _disposed || !current()) return;
           firstEvent();
           final wasEmpty = turn.text.value.isEmpty;
           turn.text.value += delta;
           if (wasEmpty) notifyListeners();
         },
         onTool: (name, input) {
-          if (!identical(_active, turn) || _disposed) return;
+          if (!identical(_active, turn) || _disposed || !current()) return;
           firstEvent();
           // Text before a tool is narration the answer replaces.
           turn.text.value = '';
@@ -331,8 +344,12 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
           notifyListeners();
         },
         onPayload: (payload) {
-          if (_disposed || turn.payloads.contains(payload)) return;
+          if (_disposed || !current() || turn.payloads.contains(payload)) {
+            return;
+          }
+          if (identical(_active, turn)) heard = true;
           turn.payloads.add(payload);
+          _followQueue(payload, payload.listChange);
           notifyListeners();
           if ((payload.kind == AvoPayloadKind.listChange ||
                   payload.kind == AvoPayloadKind.record) &&
@@ -355,7 +372,12 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
     } else if (response != null && code != 'generic') {
       _slow = false;
     }
-    await _finish(turn, response, proHintAllowed: turn.proHintAllowed);
+    await _finish(
+      turn,
+      response,
+      proHintAllowed: turn.proHintAllowed,
+      heard: heard,
+    );
     _active = null;
     _lastActivity = _now();
     if (_disposed) return;
@@ -416,11 +438,14 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
     AvoTurn turn,
     AvoResponse? response, {
     required bool proHintAllowed,
+    bool heard = false,
   }) async {
     for (final p in response?.payloads ?? const <AvoWidgetPayload>[]) {
-      if (!turn.payloads.contains(p)) turn.payloads.add(p);
+      if (turn.payloads.contains(p)) continue;
+      turn.payloads.add(p);
+      _followQueue(p, p.listChange);
     }
-    if (_stopRequested) {
+    if (_stopRequested || response?.errorCode == 'stopped') {
       turn.phase = AvoTurnPhase.stopped;
       return;
     }
@@ -435,7 +460,9 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
       case 'refused':
         turn.phase = AvoTurnPhase.done;
         turn.refused = true;
-      case 'network_error' when turn.payloads.isEmpty:
+      // Nothing came back: the question may never have left the device.
+      // Text, a tool or a card did come: offline, with "Erneut versuchen".
+      case 'network_error' when turn.payloads.isEmpty && !heard:
         turn.phase = AvoTurnPhase.notSent;
       case 'quota_exceeded':
         turn.phase = AvoTurnPhase.failed;
@@ -492,8 +519,10 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
   }
 
   /// A conversation ends after a day without activity (Kap. 16). Checked on
-  /// every question and whenever the tab shows again.
+  /// every question and whenever the tab shows again, as are the cards
+  /// whose writes the offline queue let go without a word.
   void expireIfStale() {
+    _sweepQueue();
     final last = _lastActivity;
     if (last == null || _active != null) return;
     if (_now().difference(last) <= AvoConversation.lifetime) return;
@@ -538,6 +567,7 @@ class AvoChat extends ChangeNotifier with _AvoCardActions, _AvoPhotoTurns {
   void dispose() {
     _disposed = true;
     _celebrateTimer?.cancel();
+    _stopFollowingQueue();
     _stopPhoto();
     if (_active != null) _backend.stop();
     for (final t in [..._turns, ...?_cleared]) {

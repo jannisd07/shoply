@@ -52,6 +52,7 @@ class AvoRemovalSection extends StatelessWidget {
         params: p,
       ),
       confirmLabel: context.tr('avo_remove'),
+      workingLabel: context.tr('avo_removing'),
       doneText: context.tr(
         card.diet ? 'avo_rec_diet_removed' : 'avo_rec_allergy_removed',
         params: p,
@@ -90,7 +91,7 @@ String avoSettingName(BuildContext context, String key) =>
       'theme_mode' => 'avo_set_appearance',
       'language' => 'avo_set_language',
       'notifications' => 'avo_set_notifications',
-      'zip_code' => 'avo_set_region',
+      'zip_code' => 'offer_region_title',
       'age' => 'avo_set_age',
       'gender' => 'avo_set_gender',
       'height_cm' => 'avo_set_height',

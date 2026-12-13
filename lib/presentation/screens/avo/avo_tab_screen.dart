@@ -28,6 +28,7 @@ import 'package:shoply/presentation/screens/avo/widgets/avo_composer.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_context_chip.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_large_title.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_list_sections.dart';
+import 'package:shoply/presentation/screens/avo/widgets/avo_photo_sections.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_record_sections.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_status_sections.dart';
 import 'package:shoply/presentation/screens/avo/widgets/avo_suggestion_views.dart';
@@ -519,8 +520,8 @@ class _AvoTabScreenState extends ConsumerState<AvoTabScreen>
                 );
         case AvoPhotoChoiceCard():
           return context.tr('avo_photo_question');
-        case AvoPhotoErrorCard():
-          return context.tr('avo_err_title');
+        case final AvoPhotoErrorCard card:
+          return avoPhotoErrorAnnouncement(context, card);
         default:
           break;
       }
@@ -1237,4 +1238,14 @@ class _BottomEdgeFade extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What VoiceOver says for a photo Avo could not use: the text its card
+/// shows ([avoPhotoErrorTitle]), so the specific reason, not a general
+/// "Das hat nicht geklappt." The general error also says its second line.
+@visibleForTesting
+String avoPhotoErrorAnnouncement(BuildContext context, AvoPhotoErrorCard card) {
+  final words = avoPhotoErrorTitle(context, card);
+  final subtitle = words.subtitle;
+  return subtitle == null ? words.title : '${words.title} $subtitle';
 }

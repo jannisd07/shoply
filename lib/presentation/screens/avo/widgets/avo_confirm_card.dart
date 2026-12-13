@@ -11,12 +11,12 @@ import 'package:shoply/presentation/widgets/design/avo_icons.dart';
 // D2 confirm card (Kap. 6.1): one section, padding 16; trash 20 in the
 // secondary colour (neutral, not red); two buttons of equal width, 44 high,
 // radius 22; stacked from AX1 and on narrow screens, destructive on top.
+// The buttons are AppButton.filledNeutral and .destructiveFilled (44 pt,
+// radius 22, dimmed to 40 % when off).
 const double _pad = AvoSpacing.l; // D2
 const double _trash = 20; // D2
-const double _buttonRadius = 22; // D2
 const double _buttonGap = AvoSpacing.s;
 const double _stackBelowWidth = 300; // 320 pt screens (Kap. 6.1)
-const double _disabledOpacity = 0.4; // Konzept 00 §12.20
 
 /// "„Party“ löschen?" for a deletion Avo proposed (Kap. 6). Only a tap on
 /// the destructive button deletes, with the card's one-time token; spoken
@@ -35,6 +35,7 @@ class AvoConfirmCard extends StatefulWidget {
     required this.onCancel,
     this.body,
     this.confirmHint,
+    this.workingLabel,
     this.cancelLabel,
     this.cancelledText,
     this.safety = false,
@@ -52,6 +53,9 @@ class AvoConfirmCard extends StatefulWidget {
   /// VoiceOver hint of the destructive button ("Löscht die Liste
   /// endgültig.").
   final String? confirmHint;
+
+  /// What VoiceOver says while it is deleting; "Wird gelöscht" by default.
+  final String? workingLabel;
 
   /// The result line once deleted ("Liste „Party“ gelöscht").
   final String doneText;
@@ -195,18 +199,20 @@ class _AvoConfirmCardState extends State<AvoConfirmCard> {
         : null;
     final canConfirm = !expired && !working && !widget.offline;
 
-    final destructive = _CardButton(
-      label: failed ? context.tr('avo_retry') : widget.confirmLabel,
-      hint: widget.confirmHint,
-      fill: colors.destructiveFill,
-      foreground: colors.onTint,
-      working: working,
-      onPressed: canConfirm ? widget.onConfirm : null,
+    final destructive = _withHint(
+      AppButton.destructiveFilled(
+        label: failed ? context.tr('avo_retry') : widget.confirmLabel,
+        working: working,
+        workingLabel: widget.workingLabel ?? context.tr('avo_deleting'),
+        expand: true,
+        // While deleting it keeps its colour; AppButton blocks the taps.
+        onPressed: canConfirm || working ? widget.onConfirm : null,
+      ),
+      widget.confirmHint,
     );
-    final cancel = _CardButton(
+    final cancel = AppButton.filledNeutral(
       label: widget.cancelLabel ?? context.tr('avo_cancel'),
-      fill: colors.fill,
-      foreground: colors.label,
+      expand: true,
       onPressed: expired || working ? null : widget.onCancel,
     );
 
@@ -299,71 +305,10 @@ class _AvoConfirmCardState extends State<AvoConfirmCard> {
   }
 }
 
-/// A filled 44 pt button of the confirm card ("Abbrechen" on `fill`,
-/// "Löschen" on the destructive text red, white text 5.4:1). Requested from
-/// Teil A as `AppButton` variants.
-class _CardButton extends StatelessWidget {
-  const _CardButton({
-    required this.label,
-    required this.fill,
-    required this.foreground,
-    required this.onPressed,
-    this.hint,
-    this.working = false,
-  });
-
-  final String label;
-  final String? hint;
-  final Color fill;
-  final Color foreground;
-  final VoidCallback? onPressed;
-  final bool working;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onPressed != null;
-    Widget face = DecoratedBox(
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(_buttonRadius),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: AvoSizes.hitTarget),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AvoSpacing.l,
-            vertical: AvoSpacing.s,
-          ),
-          child: Center(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: working
-                ? CupertinoActivityIndicator(color: foreground)
-                : Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: context.text(
-                      AvoTextStyle.body,
-                      color: foreground,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
-          ),
-        ),
-      ),
-    );
-    if (!enabled && !working) {
-      face = Opacity(opacity: _disabledOpacity, child: face);
-    }
-    return Semantics(
-      container: true,
-      button: true,
-      enabled: enabled,
-      label: label,
-      hint: hint,
-      onTap: onPressed,
-      excludeSemantics: true,
-      child: PressableScale(onPressed: onPressed, child: face),
-    );
-  }
-}
+/// [button] with a VoiceOver [hint] ("Löscht die Liste endgültig."):
+/// AppButton has no hint, so the hint is merged into the button's node.
+Widget _withHint(Widget button, String? hint) => hint == null
+    ? button
+    : MergeSemantics(
+        child: Semantics(hint: hint, child: button),
+      );

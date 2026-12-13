@@ -33,6 +33,7 @@ import 'package:shoply/data/services/avo_nudge_service.dart';
 import 'package:shoply/data/services/avo_settings_bridge.dart';
 import 'package:shoply/data/services/claude_service.dart';
 import 'package:shoply/data/services/food_log_service.dart';
+import 'package:shoply/data/services/item_write_queue.dart';
 import 'package:shoply/data/services/mascot_notification_service.dart';
 import 'package:shoply/data/services/meal_photo_storage_service.dart';
 import 'package:shoply/data/services/meal_plan_aggregator.dart';
@@ -89,6 +90,25 @@ part 'avo_tools_settings.dart';
 // "widget payloads" the chat screen renders as rich cards.
 // ════════════════════════════════════════════════════════════════════
 
+/// The arguments of `get_list_contents` with a `list_id`: the model's own,
+/// else the list on screen ([screenListId]), else the context's current
+/// list ([currentListId]); the same order as the context the model gets.
+/// Without any of them the tool falls back to the first list.
+@visibleForTesting
+Map<String, Object?> avoListArgs(
+  Map<String, Object?> args, {
+  String? screenListId,
+  String? currentListId,
+}) {
+  final named = args['list_id'];
+  if (named is String && named.isNotEmpty) return args;
+  final listId = [
+    screenListId,
+    currentListId,
+  ].firstWhere((id) => id != null && id.isNotEmpty, orElse: () => null);
+  return listId == null ? args : {...args, 'list_id': listId};
+}
+
 class AvoAssistantService {
   static final AvoAssistantService instance = AvoAssistantService._();
   AvoAssistantService._();
@@ -142,8 +162,35 @@ class AvoAssistantService {
     resetChat();
   }
 
-  /// Stops the answer that is being written ("Stopp").
-  void stop() => ClaudeService.instance.cancelAvoStream();
+  /// Completed by [stop] for the answer that runs: no further round starts,
+  /// and a tool that is still running is no longer waited for.
+  Completer<void>? _stopSignal;
+
+  /// How long one tool may run before the answer gives up with `timeout`,
+  /// so a request that never answers cannot hold "Avo denkt …" forever.
+  @visibleForTesting
+  Duration toolTimeout = const Duration(seconds: 60);
+
+  /// Stands in for the tools in tests (`_runTool`, with the answer's
+  /// cards to add to); null in the app.
+  @visibleForTesting
+  Future<Map<String, Object?>> Function(
+    AvoToolCall call,
+    List<AvoWidgetPayload> payloads,
+  )?
+  debugTool;
+
+  /// The conversation as it would go to the server (tests).
+  @visibleForTesting
+  List<Map<String, dynamic>> get debugMessages => _conversation.messages;
+
+  /// Stops the answer that is being written ("Stopp"), also between its
+  /// rounds and while one of its tools runs.
+  void stop() {
+    final signal = _stopSignal;
+    if (signal != null && !signal.isCompleted) signal.complete();
+    ClaudeService.instance.cancelAvoStream();
+  }
 
   // ── Chat entry point ─────────────────────────────────────────────
 
@@ -194,6 +241,8 @@ class AvoAssistantService {
     void Function(String name, Map<String, Object?> input)? onTool,
     void Function(AvoWidgetPayload payload)? onPayload,
   }) async {
+    // Set before the first wait, so "Stopp" during the set-up counts.
+    final stopped = _stopSignal = Completer<void>();
     if (!_initialized) await initialize();
     if (_conversation.isExpired) resetChat();
 
@@ -203,17 +252,24 @@ class AvoAssistantService {
         ref.read(offersRemoteEnabledProvider) ? 'full' : 'no_offers';
 
     final payloads = <AvoWidgetPayload>[];
-    final mark = _conversation.addQuestion(userMessage);
+    _conversation.addQuestion(userMessage);
     _conversation.trim();
+    // Taken after the trim, which cuts from the front: the question is the
+    // newest message, so a failure takes back exactly this question and
+    // what followed it (a mark from before the trim would point past the
+    // end and leave a half turn behind).
+    final mark = _conversation.length - 1;
     var answer = '';
 
     try {
       for (var round = 0; round < _maxRounds; round++) {
+        if (stopped.isCompleted) throw const _AvoStreamFailure('stopped');
         final done = await _streamOneAnswer(
           ref,
           context,
           consents: consents,
           onText: onText,
+          stopped: stopped,
         );
         _conversation.addAnswer(done.content, contextMessage: done.contextMessage);
         final text = AvoConversation.textOf(done.content);
@@ -222,12 +278,47 @@ class AvoAssistantService {
 
         final results = <Map<String, dynamic>>[];
         for (final call in done.toolCalls) {
+          if (stopped.isCompleted) throw const _AvoStreamFailure('stopped');
           onTool?.call(call.name, call.input);
           final before = payloads.length;
-          results.add(await _runToolCall(call, ref, context, payloads, consents));
-          for (var i = before; i < payloads.length; i++) {
-            onPayload?.call(payloads[i]);
+          // Cards of this tool; also when it only finishes after the answer
+          // gave up on it (a change it still makes keeps its card).
+          void report() {
+            for (var i = before; i < payloads.length; i++) {
+              onPayload?.call(payloads[i]);
+            }
           }
+
+          final debug = debugTool;
+          final run = _runToolCall(
+            call,
+            ref,
+            context,
+            payloads,
+            consents,
+            run: debug == null ? null : () => debug(call, payloads),
+          );
+          final Map<String, dynamic>? result;
+          try {
+            result = await _toolOrStop(run, stopped);
+          } on _AvoStreamFailure catch (failure) {
+            // A writing tool that ran out of time may still write. Its
+            // marker says "partly done" on the error card and makes
+            // "Erneut versuchen" a new round with the done note, so the
+            // write is never asked for twice.
+            if (failure.code == 'timeout' &&
+                avoWritingTools.contains(call.name)) {
+              payloads.add(AvoWidgetPayload.wrote(call.name));
+            }
+            unawaited(run.then((_) => report(), onError: (Object _) {}));
+            rethrow;
+          }
+          if (result == null) {
+            unawaited(run.then((_) => report(), onError: (Object _) {}));
+            throw const _AvoStreamFailure('stopped');
+          }
+          results.add(result);
+          report();
         }
         _conversation.addToolResults(results);
         if (round == _maxRounds - 1) {
@@ -270,12 +361,44 @@ class AvoAssistantService {
     }
   }
 
+  /// [run] (one tool), unless "Stopp" comes first (null) or it takes longer
+  /// than [toolTimeout] (throws `timeout`). The tool itself goes on; what it
+  /// still writes is kept.
+  Future<Map<String, dynamic>?> _toolOrStop(
+    Future<Map<String, dynamic>> run,
+    Completer<void> stopped,
+  ) {
+    final result = Completer<Map<String, dynamic>?>();
+    final timer = Timer(toolTimeout, () {
+      if (result.isCompleted) return;
+      debugPrint('⚠️ [AVO] A tool took too long, the answer gives up');
+      result.completeError(const _AvoStreamFailure('timeout'));
+    });
+    unawaited(
+      run.then(
+        (value) {
+          if (!result.isCompleted) result.complete(value);
+        },
+        onError: (Object e, StackTrace s) {
+          if (!result.isCompleted) result.completeError(e, s);
+        },
+      ),
+    );
+    unawaited(
+      stopped.future.then((_) {
+        if (!result.isCompleted) result.complete(null);
+      }),
+    );
+    return result.future.whenComplete(timer.cancel);
+  }
+
   /// One streamed answer of the server task `avo_chat`.
   Future<AvoMessageDone> _streamOneAnswer(
     WidgetRef ref,
     AvoContext? context, {
     required ({bool health, bool body}) consents,
     required void Function(String delta) onText,
+    required Completer<void> stopped,
   }) async {
     final input = {
       'messages': _conversation.messages,
@@ -302,7 +425,12 @@ class AvoAssistantService {
       }
     }
     final result = done;
-    if (result == null) throw const _AvoStreamFailure('provider_error');
+    // Ended without an answer: "Stopp" closed it, or the server broke off.
+    if (result == null) {
+      throw _AvoStreamFailure(
+        stopped.isCompleted ? 'stopped' : 'provider_error',
+      );
+    }
     return result;
   }
 
@@ -314,6 +442,7 @@ class AvoAssistantService {
         'network_error' || 'timeout' => 'avo_error_offline',
         'ai_disabled' => 'avo_error_unavailable',
         'refused' => 'avo_error_refused',
+        'unauthorized' || 'not_signed_in' => 'avo_err_session',
         _ => 'avo_error_generic',
       };
 
@@ -424,9 +553,11 @@ class AvoAssistantService {
     run: run,
   );
 
-  /// A service for tests (no conversation shared with the app's).
+  /// A service for tests (no conversation shared with the app's). It does
+  /// not follow the sign-in (no Supabase in tests).
   @visibleForTesting
-  factory AvoAssistantService.forTest() => AvoAssistantService._();
+  factory AvoAssistantService.forTest() =>
+      AvoAssistantService._().._initialized = true;
 
   /// Tools that read calories, weight or goals (server BODY_DATA_TOOLS).
   static const _bodyDataTools = {
@@ -459,7 +590,14 @@ class AvoAssistantService {
         case 'get_lists':
           return await _toolGetLists(ref, payloads);
         case 'get_list_contents':
-          return await _toolGetListContents(args, context, payloads);
+          // No list named: the one on screen, as `_contextJson` tells the
+          // model, before the tool falls back to the first list.
+          final listArgs = avoListArgs(
+            args,
+            screenListId: ref.read(avoScreenContextProvider)?.listId,
+            currentListId: context?.currentListId,
+          );
+          return await _toolGetListContents(listArgs, context, payloads);
         case 'add_item_to_list':
           return await _toolAddItem(args, ref, payloads);
         case 'ask_pick_list':
@@ -607,10 +745,10 @@ class AvoAssistantService {
     if (challenges.isEmpty) {
       return {
         'found': 0,
-        'note': 'No active diet challenge. Available types: 16:8 '
-            'intermittent fasting, 30-day no sugar — started from the '
-            'Challenges screen off the calorie dashboard (this tool cannot '
-            'start one).',
+        // Since F6 there is no challenge screen to send the person to.
+        'note': 'No active diet challenge. The app has no challenge screen '
+            'right now, so a challenge cannot be started or checked in '
+            'there, and this tool cannot start one either.',
       };
     }
     return {
@@ -907,6 +1045,10 @@ class _RefListWriter implements AvoListWriter {
     }
     ref.invalidate(listsNotifierProvider);
   }
+
+  @override
+  List<ItemWrite> waitingWrites(String listId) =>
+      ref.read(itemWriteQueueProvider).pendingFor(listId);
 }
 
 /// An answer stream that ended with an error event (code as in

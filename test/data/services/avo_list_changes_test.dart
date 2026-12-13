@@ -7,6 +7,7 @@ import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/shopping_list_model.dart';
 import 'package:shoply/data/services/avo_assistant_models.dart';
 import 'package:shoply/data/services/avo_list_changes.dart';
+import 'package:shoply/data/services/item_write_queue.dart';
 
 final _t0 = DateTime(2026, 11, 8, 9);
 
@@ -183,6 +184,15 @@ class _Writer implements AvoListWriter {
 
   @override
   void changed(Iterable<String> listIds) {}
+
+  /// Writes that wait in the offline queue (none: every write went out).
+  final List<ItemWrite> queue = [];
+
+  @override
+  List<ItemWrite> waitingWrites(String listId) => [
+    for (final w in queue)
+      if (w.listId == listId) w,
+  ];
 }
 
 void main() {
@@ -226,7 +236,10 @@ void main() {
         tool: 'list_import',
         source: AvoItemsSource.photo,
         listId: 'w',
-        items: const [NewItem(name: 'Milch'), NewItem(name: 'Eier')],
+        items: const [
+          NewItem(name: 'Milch'),
+          NewItem(name: 'Eier'),
+        ],
       );
       final milk = writer.items['w']!.firstWhere((i) => i.name == 'Milch');
       await writer.setChecked('w', milk.id, true);
@@ -331,6 +344,96 @@ void main() {
       ).add(listId: 'w', name: 'Milch');
       expect(change.pendingOffline, isTrue);
       expect(change.undo, isNull);
+    });
+  });
+
+  group('offline queue (G7, F1/F5)', () {
+    test(
+      'an add that waits in the queue: pending, no undo until sent',
+      () async {
+        final offline = _QueuedWriter();
+        final change = await AvoListChanges(
+          offline,
+        ).add(listId: 'w', name: 'Milch', quantity: 2);
+        expect(change.pendingOffline, isTrue);
+        expect(change.undo, isNull);
+        expect(change.items.single.id, 'local-0');
+        expect(change.queuedWriteIds, [offline.queue.single.id]);
+
+        final sent = change.sent();
+        expect(sent.pendingOffline, isFalse);
+        expect(sent.notSaved, isFalse);
+        expect(sent.count, 1);
+        expect(await sent.undo!(), AvoUndoResult.undone);
+        expect(offline.deleted, ['local-0']);
+      },
+    );
+
+    test('saved under another id: done, but without undo', () async {
+      final change = await AvoListChanges(
+        _QueuedWriter(),
+      ).add(listId: 'w', name: 'Milch');
+      final sent = change.sent(undoable: false);
+      expect(sent.pendingOffline, isFalse);
+      expect(sent.undo, isNull);
+    });
+
+    test('refused by the server: "not saved", no undo, no retry', () async {
+      final change = await AvoListChanges(
+        _QueuedWriter(),
+      ).add(listId: 'w', name: 'Milch');
+      final refused = change.refused();
+      expect(refused.notSaved, isTrue);
+      expect(refused.pendingOffline, isFalse);
+      expect(refused.undo, isNull);
+      expect(refused.retryFailed, isNull);
+    });
+
+    test('a list that is not loaded: the waiting row comes from the '
+        'queue', () async {
+      final change = await AvoListChanges(
+        _HiddenQueuedWriter(),
+      ).add(listId: 'w', name: 'Eier');
+      expect(change.pendingOffline, isTrue);
+      expect(change.items.single.id, 'local-0');
+      expect(change.items.single.name, 'Eier');
+      expect(change.undo, isNull);
+    });
+
+    test('a write that went through at once: done with undo', () async {
+      // The base writer has nothing waiting.
+      final change = await changes.add(listId: 'w', name: 'Milch');
+      expect(change.pendingOffline, isFalse);
+      expect(change.queuedWriteIds, isEmpty);
+      expect(change.undo, isNotNull);
+    });
+
+    test('an update that waits: pending, undo once sent', () async {
+      final offline = _QueuedWriter();
+      final milk = offline.item('a', 'Milch', quantity: 2);
+      await offline.updateItem('w', 'a', {'quantity': 3});
+      final change = (await AvoListChanges(
+        offline,
+      ).updated(listId: 'w', before: milk, updates: {'quantity': 3.0}))!;
+      expect(change.pendingOffline, isTrue);
+      expect(change.undo, isNull);
+      expect(change.queuedWriteIds, [offline.queue.single.id]);
+      expect(await change.sent().undo!(), AvoUndoResult.undone);
+      expect(offline.items['w']!.single.quantity, 2);
+    });
+
+    test('a move that waits follows every moved item', () async {
+      final offline = _QueuedWriter()
+        ..item('a', 'Zahnpasta')
+        ..item('b', 'Seife');
+      final result = await AvoListChanges(
+        offline,
+      ).move(fromListId: 'w', toListId: 'd', itemIds: ['a', 'b']);
+      final change = result.change!;
+      expect(change.pendingOffline, isTrue);
+      expect(change.undo, isNull);
+      expect(change.queuedWriteIds, hasLength(2));
+      expect(change.sent().undo, isNotNull);
     });
   });
 
@@ -483,4 +586,87 @@ class _PendingWriter extends _Writer {
 
   @override
   Future<List<ShoppingItemModel>> itemsOf(String listId) async => const [];
+}
+
+/// Offline with the F1 queue: an add shows a row with a device-made id and
+/// its write waits; updates and moves wait too.
+class _QueuedWriter extends _Writer {
+  @override
+  Future<void> addItem(
+    String listId, {
+    required String name,
+    required double quantity,
+    String? unit,
+  }) async {
+    final row = item(
+      'local-${queue.length}',
+      name,
+      list: listId,
+      quantity: quantity,
+    );
+    queue.add(
+      ItemWrite.add(
+        placeholder: row,
+        request: {'name': name, 'quantity': quantity},
+      ),
+    );
+  }
+
+  @override
+  Future<void> updateItem(
+    String listId,
+    String itemId,
+    Map<String, dynamic> updates,
+  ) async {
+    await super.updateItem(listId, itemId, updates);
+    queue.add(
+      ItemWrite.update(listId: listId, itemId: itemId, columns: updates),
+    );
+  }
+
+  @override
+  Future<void> moveItem(
+    String fromListId,
+    String toListId,
+    String itemId,
+  ) async {
+    await super.moveItem(fromListId, toListId, itemId);
+    queue.add(
+      ItemWrite.update(
+        listId: fromListId,
+        itemId: itemId,
+        columns: {'list_id': toListId},
+      ),
+    );
+  }
+}
+
+/// Offline, and the list is not open: nothing shows the new row, the
+/// server does not have it yet, only the queue knows it.
+class _HiddenQueuedWriter extends _Writer {
+  @override
+  List<ShoppingItemModel>? shownItems(String listId) => null;
+
+  @override
+  Future<void> addItem(
+    String listId, {
+    required String name,
+    required double quantity,
+    String? unit,
+  }) async {
+    final now = _t0;
+    queue.add(
+      ItemWrite.add(
+        placeholder: ShoppingItemModel(
+          id: 'local-${queue.length}',
+          listId: listId,
+          name: name,
+          quantity: quantity,
+          createdAt: now,
+          updatedAt: now,
+        ),
+        request: {'name': name, 'quantity': quantity},
+      ),
+    );
+  }
 }

@@ -102,15 +102,19 @@ abstract interface class AvoBackend {
 }
 
 /// The assistant behind the Avo tab (Claude through the edge function).
-final avoBackendProvider = Provider<AvoBackend>(
-  (ref) => const AssistantAvoBackend(),
-);
+final avoBackendProvider = Provider<AvoBackend>((ref) => AssistantAvoBackend());
 
 /// [AvoBackend] on [AvoAssistantService].
 class AssistantAvoBackend implements AvoBackend {
-  const AssistantAvoBackend();
+  AssistantAvoBackend();
 
   AvoAssistantService get _service => AvoAssistantService.instance;
+
+  /// Questions asked so far, and the last one "Stopp" reached: a stop
+  /// while the context is still being gathered ends the question before
+  /// anything goes to Avo.
+  int _asked = 0;
+  int _stoppedUpTo = 0;
 
   @override
   Future<AvoResponse> ask(
@@ -120,8 +124,12 @@ class AssistantAvoBackend implements AvoBackend {
     required void Function(String name, Map<String, Object?> input) onTool,
     required void Function(AvoWidgetPayload payload) onPayload,
   }) async {
+    final number = ++_asked;
     if (!_service.isInitialized) await _service.initialize();
     final context = await buildAvoContext(ref);
+    if (_stoppedUpTo >= number) {
+      return const AvoResponse(message: '', errorCode: 'stopped');
+    }
     return _service.chat(
       question,
       ref: ref,
@@ -133,7 +141,10 @@ class AssistantAvoBackend implements AvoBackend {
   }
 
   @override
-  void stop() => _service.stop();
+  void stop() {
+    _stoppedUpTo = _asked;
+    _service.stop();
+  }
 
   @override
   void reset() => _service.resetChat();
@@ -225,10 +236,15 @@ class AssistantAvoBackend implements AvoBackend {
       );
 }
 
+/// How long [buildAvoContext] waits for the items of one list: they only
+/// help, so a weak connection never holds the question back.
+const Duration avoContextItemsTimeout = Duration(seconds: 4);
+
 /// Lists, the items of the first three and the profile for the assistant
 /// prompt. Reads a running items notifier or the offline cache when there is
 /// one and otherwise does a one-shot fetch, so asking Avo never creates an
-/// `itemsNotifierProvider` (which would keep a realtime channel open).
+/// `itemsNotifierProvider` (which would keep a realtime channel open). A
+/// fetch that takes longer than [avoContextItemsTimeout] is left out.
 Future<AvoContext> buildAvoContext(WidgetRef ref) async {
   final lists = ref.read(listsNotifierProvider).valueOrNull ?? const [];
   final repo = ref.read(itemRepositoryProvider);
@@ -251,9 +267,13 @@ Future<AvoContext> buildAvoContext(WidgetRef ref) async {
         return;
       }
       try {
-        allItems[list.id] = await repo.getListItems(list.id);
+        allItems[list.id] = await repo
+            .getListItems(list.id)
+            .timeout(avoContextItemsTimeout);
       } catch (e) {
-        debugPrint('⚠️ [AVO_TAB] Could not load items for context: $e');
+        debugPrint(
+          '⚠️ [AVO_TAB] Could not load items for context: ${e.runtimeType}',
+        );
       }
     }),
   );

@@ -39,6 +39,7 @@ class AvoConversation {
 
   List<Map<String, dynamic>> get messages => List.unmodifiable(_messages);
   bool get isEmpty => _messages.isEmpty;
+  int get length => _messages.length;
 
   bool get isExpired {
     final last = _lastActivity;
@@ -55,13 +56,16 @@ class AvoConversation {
   /// Ends the conversation when a consent was taken back since it started.
   void applyConsents({required bool health, required bool body}) {
     final before = consents;
-    if (before != null && ((before.health && !health) || (before.body && !body))) {
+    if (before != null &&
+        ((before.health && !health) || (before.body && !body))) {
       reset();
     }
     consents = (health: health, body: body);
   }
 
-  /// Appends the person's question. Returns a mark for [rollback].
+  /// Appends the person's question. Returns a mark for [rollback]; after a
+  /// [trim] the mark is `length - 1` instead (trimming cuts from the front,
+  /// so the question is still the newest message).
   int addQuestion(String text) {
     final mark = _messages.length;
     _messages.add({
@@ -136,10 +140,10 @@ class AvoConversation {
 
   /// The visible text of an assistant turn.
   static String textOf(List<Map<String, dynamic>> content) => [
-        for (final block in content)
-          if (block['type'] == 'text' && block['text'] is String)
-            block['text'] as String,
-      ].join('\n').trim();
+    for (final block in content)
+      if (block['type'] == 'text' && block['text'] is String)
+        block['text'] as String,
+  ].join('\n').trim();
 
   /// A tool_result block for [toolUseId]; [result] is JSON-encoded and
   /// clipped to [maxToolResultChars].
@@ -167,14 +171,14 @@ class AvoConversation {
 enum AvoDeleteTarget { item, list, foodLog, planEntry, historyTrip, listMember }
 
 AvoDeleteTarget? avoDeleteTargetFromJson(String? value) => switch (value) {
-      'item' => AvoDeleteTarget.item,
-      'list' => AvoDeleteTarget.list,
-      'food_log' => AvoDeleteTarget.foodLog,
-      'plan_entry' => AvoDeleteTarget.planEntry,
-      'history_trip' => AvoDeleteTarget.historyTrip,
-      'list_member' => AvoDeleteTarget.listMember,
-      _ => null,
-    };
+  'item' => AvoDeleteTarget.item,
+  'list' => AvoDeleteTarget.list,
+  'food_log' => AvoDeleteTarget.foodLog,
+  'plan_entry' => AvoDeleteTarget.planEntry,
+  'history_trip' => AvoDeleteTarget.historyTrip,
+  'list_member' => AvoDeleteTarget.listMember,
+  _ => null,
+};
 
 /// A deletion Avo proposed. Only a tap on its card runs it, with this
 /// one-time [token], within [AvoPendingDeletes.lifetime] and only while the
@@ -212,8 +216,8 @@ class AvoPendingDelete {
 /// Pending deletions of the current conversation, by one-time token.
 class AvoPendingDeletes {
   AvoPendingDeletes({DateTime Function()? now, Random? random})
-      : _now = now ?? DateTime.now,
-        _random = random ?? Random.secure();
+    : _now = now ?? DateTime.now,
+      _random = random ?? Random.secure();
 
   static const lifetime = Duration(minutes: 10);
 
@@ -229,9 +233,10 @@ class AvoPendingDeletes {
     String? version,
     DateTime? date,
   }) {
-    final token = List.generate(16, (_) => _random.nextInt(256))
-        .map((b) => b.toRadixString(16).padLeft(2, '0'))
-        .join();
+    final token = List.generate(
+      16,
+      (_) => _random.nextInt(256),
+    ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     final pending = AvoPendingDelete(
       token: token,
       target: target,
