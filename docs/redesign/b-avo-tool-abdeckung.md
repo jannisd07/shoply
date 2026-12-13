@@ -761,7 +761,7 @@ also ohne eigenes `edit_diet_profile`), `get_user_profile`, `get_app_info`, `ask
 
 | Rang | Lücke | Beispiel | Aufwand | Warum dieser Rang |
 |---|---|---|---|---|
-| 1 | Abhaken offline (kein Werkzeug fehlt, `check_items` wartet nicht in der Schlange) | „Hak Milch ab“ im Laden ohne Netz | klein, App + `PENDING` am Server | täglich im Laden; wartet auf den G10-Fix (Spec `2026-12-13-rest-b.md`) |
+| 1 | ~~Abhaken offline~~ **erledigt (G12-B):** `check_items` läuft über die Warteschlange | „Hak Milch ab“ im Laden ohne Netz | klein, App + `PENDING` am Server | täglich im Laden |
 | 2 | `navigate` (allgemein) | „Öffne den Wocheneinkauf“ | mittel: Werkzeug, Ziel-Tabelle 5.3, Router | per Stimme sonst kein Weg zur Liste |
 | 3 | `set_list_store` / `set_favorite_stores` | „Den Wocheneinkauf mache ich bei Lidl“ | mittel, nur mit Angebote-Modul | Angebote passen dann zur Liste |
 | 4 | `save_recipe` | „Merk dir das Rezept“ | klein | häufiger Wunsch nach einer Suche |

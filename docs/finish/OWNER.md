@@ -48,6 +48,8 @@ im Ordner `~/shoply-main` nach `git pull`:
       supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd
       supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd
       ```
+      Wird mit `ai` deployt (kein eigener Schritt): `check_items` sagt dem Modell jetzt auch, was `pending: true`
+      heißt (G12-B, Avo hakt offline über die Warteschlange ab).
 - [ ] **Rauchtest im Simulator.** Vorher im Testkonto: Profil → Module → **Avo an** (sonst gibt es keinen Avo-Tab)
       und eine Liste **„Avo-Test“** anlegen, damit keine echte Liste angefasst wird. Dann: Avo fragen „Was steht auf
       meiner Liste Avo-Test?“ (Antwort läuft ein, Listenkarte kommt); „Setz Milch auf Avo-Test“ (Karte „1

@@ -213,7 +213,11 @@ extension AvoListTools on AvoAssistantService {
     }
     final repository = ref.read(itemRepositoryProvider);
     final changes = AvoAssistantService._changes(ref);
-    final before = await AvoAssistantService._itemsOrEmpty(repository, listId);
+    // What the person sees (waiting offline writes included), else the
+    // server's rows: offline the server read fails.
+    final before =
+        changes.writer.shownItems(listId) ??
+        await AvoAssistantService._itemsOrEmpty(repository, listId);
     // Through the offline queue like a tap on the row (G12-B): in the shop
     // without a connection the items are checked off on the phone and go
     // out later. No reload of the list: it already shows the change.
