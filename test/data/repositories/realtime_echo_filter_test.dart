@@ -104,6 +104,34 @@ void main() {
     expect(filter.isEcho(EchoEventType.delete, _none, {'id': 'i2'}), isFalse);
   });
 
+  test('delete, undo, then a foreign delete: not swallowed (G10)', () {
+    // My delete's echo came before the answer (counted as foreign) ...
+    expect(filter.isEcho(EchoEventType.delete, _none, {'id': 'i1'}), isFalse);
+    filter.rememberDelete('i1');
+    // ... then "Widerrufen" puts the row back with the same id.
+    filter.rememberRow(ShoppingItemModel.fromJson(_restRow()));
+    expect(filter.isEcho(EchoEventType.insert, _restRow(), _none), isTrue);
+    // A partner deletes it within the 30 s.
+    expect(filter.isEcho(EchoEventType.delete, _none, {'id': 'i1'}), isFalse);
+  });
+
+  test('restore before the delete echo: reloads, swallows nothing', () {
+    filter
+      ..rememberDelete('i1')
+      ..rememberRow(ShoppingItemModel.fromJson(_restRow()));
+    // Rare and safe: both echoes count as foreign (one reload too many).
+    expect(filter.isEcho(EchoEventType.delete, _none, {'id': 'i1'}), isFalse);
+    expect(filter.isEcho(EchoEventType.insert, _restRow(), _none), isFalse);
+  });
+
+  test('update then delete of a row: both echoes recognised', () {
+    filter
+      ..rememberRow(ShoppingItemModel.fromJson(_restRow()))
+      ..rememberDelete('i1');
+    expect(filter.isEcho(EchoEventType.update, _restRow(), _none), isTrue);
+    expect(filter.isEcho(EchoEventType.delete, _none, {'id': 'i1'}), isTrue);
+  });
+
   test('delete without an id (RLS-trimmed old record) is no echo', () {
     filter.rememberDelete('i1');
     expect(filter.isEcho(EchoEventType.delete, _none, _none), isFalse);

@@ -24,10 +24,14 @@ class RealtimeEchoFilter {
   final Map<String, List<_Remembered>> _rows = {};
   final Map<String, DateTime> _deletes = {};
 
-  /// Remembers [row] as written by this device.
+  /// Remembers [row] as written by this device. An own delete of the same
+  /// id remembered before is over (the row is back, "Widerrufen"): a later
+  /// delete event of that id is someone else's, unless it is remembered
+  /// again. Its own echo, if still on the way, then only reloads once.
   void rememberRow(ShoppingItemModel row) {
     final now = _clock();
     _purge(now);
+    _deletes.remove(row.id);
     final rows = _rows.putIfAbsent(row.id, () => []);
     rows.add(_Remembered(row, now));
     while (rows.length > maxPerItem) {
