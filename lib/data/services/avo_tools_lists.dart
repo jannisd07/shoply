@@ -1,5 +1,18 @@
 part of 'avo_assistant_service.dart';
 
+/// One list as `get_lists` tells the model (server contract
+/// `supabase/functions/_shared/avo_tools.ts`): id, name, number of items,
+/// open items and whether it is shared. No market: it is a guess that loads
+/// per list, and the offer tools read it themselves.
+@visibleForTesting
+Map<String, Object?> avoListSummary(ShoppingListModel list) => {
+  'id': list.id,
+  'name': list.name,
+  'item_count': list.itemCount ?? 0,
+  if (list.uncheckedCount != null) 'open_items': list.uncheckedCount,
+  'shared': list.isShared,
+};
+
 // Lists and items.
 extension AvoListTools on AvoAssistantService {
   Future<Map<String, Object?>> _toolGetLists(
@@ -12,11 +25,7 @@ extension AvoListTools on AvoAssistantService {
     }
     return {
       'found': lists.length,
-      'lists': lists
-          .map(
-            (l) => {'id': l.id, 'name': l.name, 'item_count': l.itemCount ?? 0},
-          )
-          .toList(),
+      'lists': [for (final l in lists) avoListSummary(l)],
     };
   }
 

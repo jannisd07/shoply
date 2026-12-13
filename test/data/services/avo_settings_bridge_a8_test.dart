@@ -1,6 +1,8 @@
 // A8 keys of AvoSettingsBridge (Konzept 18 §5, a8-stand.md "Von Teil B"):
 // lists, recipes, start list, notifications and their times, modules; no
 // accent colour any more (K-06).
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -80,6 +82,29 @@ void main() {
       AvoSettingsBridge.notificationKeys.values.toSet(),
       NotificationSetting.values.toSet(),
     );
+  });
+
+  test('the update_setting key enum of the server is exactly the bridge keys '
+      'without the module keys (G7)', () {
+    // `SETTING_KEYS` in the Avo tool declarations of the edge function `ai`.
+    final source = File(
+      'supabase/functions/_shared/avo_tools.ts',
+    ).readAsStringSync();
+    final block = RegExp(
+      r'export const SETTING_KEYS = \[([^\]]*)\]',
+    ).firstMatch(source);
+    expect(block, isNotNull, reason: 'SETTING_KEYS not found');
+    final serverKeys = [
+      for (final m in RegExp(r'"([a-z_]+)"').allMatches(block!.group(1)!))
+        m.group(1)!,
+    ];
+    final appKeys = [
+      for (final key in AvoSettingsBridge.supportedKeys)
+        if (!key.startsWith('module_')) key,
+    ];
+    expect(serverKeys.toSet(), appKeys.toSet());
+    expect(serverKeys.length, serverKeys.toSet().length, reason: 'duplicates');
+    expect(serverKeys, isNot(contains('accent_color')));
   });
 
   testWidgets('accent_color is an unknown setting', (tester) async {

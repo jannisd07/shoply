@@ -6,7 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { assertEquals, assertRejects, assertStringIncludes, assertThrows } from "@std/assert";
 
 import categoriesFile from "../../_shared/categories.json" with { type: "json" };
-import { FALLBACK_BETA } from "../../_shared/claude.ts";
+import { createClaudeClient, FALLBACK_BETA } from "../../_shared/claude.ts";
 import { AiError } from "../../_shared/errors.ts";
 import type { AiFlags } from "../../_shared/flags.ts";
 import { encodeBase64, MAX_IMAGE_BASE64_CHARS } from "../../_shared/image_input.ts";
@@ -269,6 +269,8 @@ interface LegacyOptions {
   allow?: boolean;
   pro?: boolean;
   limits?: AiFlags["limits"];
+  /** The real createClaudeClient, as extract-shopping-list/index.ts uses it (reads the secret). */
+  realClient?: boolean;
 }
 
 function legacy(opts: LegacyOptions = {}) {
@@ -311,7 +313,7 @@ function legacy(opts: LegacyOptions = {}) {
     },
     readFlags: () => Promise.resolve({ aiEnabled: opts.aiEnabled ?? true, limits: opts.limits ?? LIMITS }),
     quota,
-    claude: () => claude,
+    claude: () => opts.realClient ? createClaudeClient() : claude,
     storage,
   });
   return { handle, claude, removed, downloads, consumed, refunds, records };
@@ -466,6 +468,37 @@ Deno.test("old function: kill switch or a missing limit answer provider_error wi
     assertEquals(h.claude.calls, []);
     assertEquals(h.removed, [PATH]);
   }
+});
+
+Deno.test("old function: without the ANTHROPIC_API_KEY secret it is provider_error, uses no quota, deletes the upload and logs the secret's name", async () => {
+  const saved = Deno.env.get("ANTHROPIC_API_KEY");
+  Deno.env.delete("ANTHROPIC_API_KEY");
+  const lines: string[] = [];
+  const original = { log: console.log, warn: console.warn, error: console.error };
+  console.log = console.warn = console.error = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
+  };
+  const h = legacy({ realClient: true });
+  const res = await (async () => {
+    try {
+      return await h.handle(legacyPost({ image_path: PATH, locale: "de-DE" }));
+    } finally {
+      Object.assign(console, original);
+      if (saved !== undefined) Deno.env.set("ANTHROPIC_API_KEY", saved);
+    }
+  })();
+  assertEquals(res.status, 502);
+  const body = await legacyError(res);
+  assertEquals(body.code, "provider_error");
+  assertEquals(body.message.includes("ANTHROPIC"), false, body.message);
+  assertEquals(h.consumed, []);
+  assertEquals(h.refunds, []);
+  assertEquals(h.records, []);
+  assertEquals(h.downloads, []);
+  assertEquals(h.claude.calls, []);
+  assertEquals(h.removed, [PATH], "the upload is deleted on every outcome");
+  const named = lines.filter((line) => line.includes("provider_error") && line.includes("ANTHROPIC_API_KEY"));
+  assertEquals(named.length, 1, lines.join("\n"));
 });
 
 Deno.test("old function: a missing upload or an unreadable file type is unreadable_image and refunded", async () => {

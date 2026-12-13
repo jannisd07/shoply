@@ -244,10 +244,22 @@ extension AvoRecipeTools on AvoAssistantService {
   bool _planOn(WidgetRef ref) =>
       ref.read(moduleEnabledProvider(AppModule.mealPlan));
 
-  Map<String, Object?> _planOff(WidgetRef ref) => {
-    'not_available': true,
-    'error': AvoAssistantService._t(ref, 'avo_plan_module_off'),
-  };
+  /// The plan tools without the plan. While the module is unreleased it
+  /// cannot be switched on, so the answer says "coming soon", never "off"
+  /// (server contract: the plan tools and set_module say so too).
+  Map<String, Object?> _planOff(WidgetRef ref) => AppModule.mealPlan.released
+      ? {
+          'not_available': true,
+          'error': AvoAssistantService._t(ref, 'avo_plan_module_off'),
+        }
+      : {
+          'not_available': true,
+          'coming_soon': true,
+          'error': AvoAssistantService._t(ref, 'avo_tool_not_available'),
+          'note':
+              'The meal plan is not in the app yet and cannot be switched '
+              'on; it is coming soon.',
+        };
 
   Map<String, Object?> _toolGetPlan(
     Map<String, Object?> args,

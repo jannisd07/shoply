@@ -7,7 +7,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { assertEquals } from "@std/assert";
 
 import { type AuthClientFactory, getUserId } from "../_shared/auth.ts";
-import type { AiUsage } from "../_shared/claude.ts";
+import { type AiUsage, createClaudeClient } from "../_shared/claude.ts";
 import type { AiFlags } from "../_shared/flags.ts";
 import { type AiLimits, type QuotaStore, secondsUntilBerlinMidnight } from "../_shared/quota.ts";
 import { FakeClaude, fakeMessage, type ScriptedReply } from "../_shared/testing/fake_claude.ts";
@@ -21,6 +21,8 @@ const LIMITS: AiLimits = {
 
 interface HarnessOptions {
   claudeMissing?: boolean;
+  /** The real createClaudeClient, as index.ts uses it (reads the secret). */
+  realClient?: boolean;
   aiEnabled?: boolean;
   limits?: AiLimits;
   pro?: boolean;
@@ -73,6 +75,7 @@ function harness(opts: HarnessOptions = {}) {
     quota,
     claude: () => {
       if (opts.claudeMissing) throw new Error("The ANTHROPIC_API_KEY environment variable is missing");
+      if (opts.realClient) return createClaudeClient();
       return claude;
     },
     now: () => NOW,
@@ -250,6 +253,27 @@ Deno.test("a provider error the provider did not bill gives the quota back", asy
   assertEquals(h.records, []);
 });
 
+Deno.test("a Claude timeout is a 504 timeout: the quota stays used, nothing recorded", async () => {
+  const h = harness({ replies: [new Anthropic.APIConnectionTimeoutError()] });
+  const res = await h.handle(post(MILK));
+  assertEquals(res.status, 504);
+  const body = await errorOf(res);
+  assertEquals(body.code, "timeout");
+  assertEquals(body.retry_after_s, undefined);
+  assertEquals(h.consumed.length, 1);
+  assertEquals(h.refunds, []);
+  assertEquals(h.records, []);
+});
+
+Deno.test("a broken connection to Anthropic is a 502 provider_error and refunded", async () => {
+  const h = harness({ replies: [new Anthropic.APIConnectionError({ message: "offline" })] });
+  const res = await h.handle(post(MILK));
+  assertEquals(res.status, 502);
+  assertEquals((await errorOf(res)).code, "provider_error");
+  assertEquals(h.refunds, [{ task: "categorize", amount: 1 }]);
+  assertEquals(h.records, []);
+});
+
 Deno.test("a 4xx from Anthropic (bad key) is a 502 and refunded", async () => {
   const h = harness({ replies: [new Anthropic.AuthenticationError(401, {}, "bad key", new Headers())] });
   const res = await h.handle(post(MILK));
@@ -317,6 +341,45 @@ Deno.test("a missing ANTHROPIC_API_KEY is a provider_error before any quota is u
   assertEquals(res.status, 502);
   assertEquals((await errorOf(res)).code, "provider_error");
   assertEquals(h.consumed, []);
+});
+
+Deno.test("without the ANTHROPIC_API_KEY secret every task is a 502 provider_error, uses no quota and the log names the secret", async () => {
+  const saved = Deno.env.get("ANTHROPIC_API_KEY");
+  Deno.env.delete("ANTHROPIC_API_KEY");
+  const lines: string[] = [];
+  const original = { log: console.log, warn: console.warn, error: console.error };
+  const keep = (...args: unknown[]) => lines.push(args.map(String).join(" "));
+  Object.assign(console, { log: keep, warn: keep, error: keep });
+  const tasks = [
+    MILK,
+    envelope("recommend", { items: ["Milch"] }),
+    envelope("nutrition_estimate", { text: "1 Banane" }),
+  ];
+  const results: Array<{ status: number; code: string; message: string }> = [];
+  try {
+    for (const body of tasks) {
+      const h = harness({ realClient: true });
+      const res = await h.handle(post(body));
+      const error = await errorOf(res);
+      results.push({ status: res.status, code: error.code, message: error.message });
+      assertEquals(h.consumed, [], body.task);
+      assertEquals(h.refunds, [], body.task);
+      assertEquals(h.records, [], body.task);
+      assertEquals(h.claude.calls.length, 0, body.task);
+    }
+  } finally {
+    Object.assign(console, original);
+    if (saved !== undefined) Deno.env.set("ANTHROPIC_API_KEY", saved);
+  }
+  for (const result of results) {
+    assertEquals(result.status, 502);
+    assertEquals(result.code, "provider_error");
+    // The person sees the localized fallback, never the secret's name.
+    assertEquals(result.message.includes("ANTHROPIC"), false, result.message);
+  }
+  // The owner reads the logs after setting the secret: one line per request names it.
+  const named = lines.filter((line) => line.includes("provider_error") && line.includes("ANTHROPIC_API_KEY"));
+  assertEquals(named.length, tasks.length, lines.join("\n"));
 });
 
 Deno.test("a body over 6 MB is a bad_request before any quota is used", async () => {

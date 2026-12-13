@@ -1,5 +1,22 @@
 part of 'avo_assistant_service.dart';
 
+/// One trip as `get_shopping_history` tells the model (server contract
+/// `supabase/functions/_shared/avo_tools.ts`): id, list name, date, the
+/// market when the trip has one, and the items.
+@visibleForTesting
+Map<String, Object?> avoTripSummary(ShoppingHistory trip) {
+  final chainId = trip.storeChainId;
+  final market = chainId == null ? null : storeInfoForChain(chainId)?.name;
+  return {
+    'id': trip.id,
+    'list_name': trip.listName,
+    'completed_at': trip.completedAt.toIso8601String(),
+    if (market != null) 'market': market,
+    'item_count': trip.items.length,
+    'items': [for (final i in trip.items) i.name],
+  };
+}
+
 // History, restocking and cost splitting (Kap. 5.2).
 extension AvoHistoryTools on AvoAssistantService {
   Future<Map<String, Object?>> _toolShoppingHistory(
@@ -20,17 +37,7 @@ extension AvoHistoryTools on AvoAssistantService {
     );
     return {
       'found': history.length,
-      'history': history
-          .map(
-            (h) => {
-              'id': h.id,
-              'list_name': h.listName,
-              'completed_at': h.completedAt.toIso8601String(),
-              'item_count': h.items.length,
-              'items': h.items.map((i) => i.name).toList(),
-            },
-          )
-          .toList(),
+      'history': [for (final h in history) avoTripSummary(h)],
     };
   }
 

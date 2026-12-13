@@ -484,9 +484,80 @@ Deno.test("no tool can delete; propose_delete is the only way and names its targ
   // The card shows the app's own stored name; the model's label is only checked against it.
   assertStringIncludes(props.label.description as string, "its own stored name");
   assertFalse((props.label.description as string).includes("as shown on the card"));
-  assertEquals(props.target_type.enum, ["item", "list", "food_log", "plan_entry", "history_trip", "list_member"]);
+  // No list_member: no tool lists members, and the app removes them only in Listen-Info (G7).
+  assertEquals(props.target_type.enum, ["item", "list", "food_log", "plan_entry", "history_trip"]);
+  const member = { target_type: "list_member", target_id: "u2", label: "Lena" };
+  assertFalse(checkToolInput("propose_delete", member, "full").ok);
+  assertStringIncludes(propose.description!, "Listen-Info");
   const offers = avoTools("full").find((tool) => tool.name === "search_offers")!;
   assertFalse(JSON.stringify(offers).includes("cheapest"));
+});
+
+// ---------------------------------------------------------------------------
+// Tool texts against what the app does today (G7 part E)
+
+function toolText(name: string): string {
+  const found = avoTools("full").find((tool) => tool.name === name);
+  assertExists(found, name);
+  return JSON.stringify(found);
+}
+
+Deno.test("the meal plan tools and set_module say that the meal plan is not in the app yet", () => {
+  for (const name of ["get_plan", "add_to_plan", "move_in_plan", "plan_to_list"]) {
+    assertStringIncludes(toolText(name), "The meal plan is not in the app yet", name);
+    assertStringIncludes(toolText(name), "coming soon", name);
+  }
+  assertStringIncludes(toolText("set_module"), "meal_plan cannot be switched on");
+  // plan_to_list sends the week of `from`, as the app does; it never promises an exact range.
+  assertFalse(toolText("plan_to_list").includes("between two days"));
+  assertStringIncludes(toolText("plan_to_list"), "the week that contains from");
+});
+
+Deno.test("calorie tools promise no week or challenge screen (removed in F6)", () => {
+  const challenges = toolText("get_challenge_status");
+  assertFalse(challenges.includes("happens in the app"));
+  assertStringIncludes(challenges, "no challenge screen");
+  assertStringIncludes(challenges, "calories_weight_goals");
+  const week = toolText("get_weekly_nutrition_summary");
+  assertStringIncludes(week, "no separate week screen");
+  assertStringIncludes(week, "calories_weight_goals");
+});
+
+Deno.test("list, history and offer texts match what the app returns", () => {
+  // get_lists: the app returns no market per list.
+  assertFalse(toolText("get_lists").includes("market"));
+  assertStringIncludes(toolText("get_lists"), "number of open items");
+  // get_list_contents: the context list id is passed explicitly; null falls back to the first list.
+  assertStringIncludes(toolText("get_list_contents"), "pass it whenever you have one");
+  // complete_list: the app never asks for the market; it is added later in the history.
+  const complete = toolText("complete_list");
+  assertFalse(complete.includes("may ask them which market"));
+  assertStringIncludes(complete, "without a market or amount");
+  assertStringIncludes(toolText("get_shopping_history"), "market (when known)");
+  // search_offers: the app always searches at the list's confirmed market.
+  const search = toolText("search_offers");
+  assertFalse(search.includes("or a market the person named"));
+  assertStringIncludes(search, "Not used yet");
+  for (const name of ["search_offers", "get_personalized_deals"]) {
+    assertStringIncludes(toolText(name), "Without a postcode", name);
+  }
+  // update_setting: the gender values the app accepts.
+  assertStringIncludes(toolText("update_setting"), "male, female, other, prefer_not_to_say");
+});
+
+Deno.test("the system prompt sends member removal to Listen-Info and keeps the meal plan out of reach", () => {
+  const de = avoSystem("de", "full").map((b) => b.text).join("\n");
+  const en = avoSystem("en", "full").map((b) => b.text).join("\n");
+  assertFalse(de.includes("ein Mitglied einer Liste, rufst du propose_delete"));
+  assertFalse(en.includes("or a list member, call propose_delete"));
+  assertStringIncludes(de, "„Listen-Info“");
+  assertStringIncludes(en, '"List info"');
+  assertFalse(de.includes("Einträge im Tagebuch oder im Wochenplan"));
+  assertFalse(en.includes("food diary and meal plan entries"));
+  assertStringIncludes(de, "einschalten lässt er sich auch nicht");
+  assertStringIncludes(en, "can't be switched on either");
+  assertStringIncludes(de, "Eine eigene Wochenansicht und Challenges gibt es dort gerade nicht.");
+  assertStringIncludes(en, "no separate week view and no challenges");
 });
 
 Deno.test("the tools array is identical across calls of one conversation", () => {

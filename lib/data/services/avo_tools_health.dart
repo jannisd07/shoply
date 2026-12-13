@@ -1,5 +1,20 @@
 part of 'avo_assistant_service.dart';
 
+/// `get_challenge_status` as the model gets it. Since F6 the app has no
+/// challenge screen, so without an active challenge the answer points
+/// nowhere in the app (server contract `avo_tools.ts`).
+@visibleForTesting
+Map<String, Object?> avoChallengeStatus(List<DietChallenge> challenges) =>
+    challenges.isEmpty
+    ? {
+        'found': 0,
+        'note':
+            'No active diet challenge. The app has no challenge screen '
+            'right now, so a challenge cannot be started or checked in '
+            'there, and this tool cannot start one either.',
+      }
+    : AvoAssistantService.summarizeChallengeStatus(challenges);
+
 // Calories and health (Kap. 5.6, 7.2).
 extension AvoHealthTools on AvoAssistantService {
   Future<Map<String, Object?>> _toolGetUserProfile(WidgetRef ref) async {
@@ -631,7 +646,7 @@ extension AvoHealthTools on AvoAssistantService {
         ]),
       ),
     );
-    return AvoAssistantService.summarizeChallengeStatus(challenges);
+    return avoChallengeStatus(challenges);
   }
 
   Future<Map<String, Object?>> _toolLogWorkout(

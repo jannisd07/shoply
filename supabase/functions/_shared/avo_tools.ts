@@ -10,7 +10,11 @@
 //   get_plan, add_to_plan, plan_to_list, move_in_plan (remove_from_plan is
 //   propose_delete with target_type plan_entry), set_module, log_workout. The
 //   app answers a tool it cannot run yet with an is_error tool_result
-//   ("not available yet").
+//   ("not available yet"). The meal plan module is not released yet
+//   (AppModule.mealPlan released: false), so the plan tools always get that
+//   answer for now, and their descriptions say so (G7).
+// - propose_delete has no list_member target: no tool lists the members of a
+//   list, and the app removes members only in Listen-Info (G7).
 // - get_app_info only answers what the app knows at runtime (Pro price, trial
 //   and contents from the App Store, the person's subscription); the static
 //   app knowledge lives in the system prompt (avo_system.ts).
@@ -81,7 +85,7 @@ const BODY_CONSENT = ' Needs "calories_weight_goals":"shared" in the app context
 /** API limits for strict schemas in one request. */
 export const STRICT_LIMITS = { tools: 20, unionParams: 16, optionalParams: 24 } as const;
 
-export const DELETE_TARGET_TYPES = ["item", "list", "food_log", "plan_entry", "history_trip", "list_member"] as const;
+export const DELETE_TARGET_TYPES = ["item", "list", "food_log", "plan_entry", "history_trip"] as const;
 export const MODULE_IDS = ["offers", "meal_plan", "calories", "avo", "cost_split"] as const;
 export const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
 export const SETTING_KEYS = [
@@ -176,6 +180,10 @@ function tool(spec: ToolSpec): Anthropic.Beta.BetaTool {
 
 const LIST_ID = "List id from get_lists or from the app context.";
 
+/** Appended to every meal plan tool while the module is unreleased. */
+const PLAN_NOT_YET = " The meal plan is not in the app yet: until it is, the app answers that this is not " +
+  "available; then say in one sentence that the meal plan is coming soon.";
+
 const MODULE_NAMES: Readonly<Record<typeof MODULE_IDS[number], string>> = {
   offers: "offers (Preise & Angebote)",
   meal_plan: "meal_plan (Wochenplan)",
@@ -189,7 +197,8 @@ function setModuleTool(variant: ToolsVariant): Anthropic.Beta.BetaTool {
   return tool({
     name: "set_module",
     description: "Switch an app module on or off when the person asks for it; the app shows Undo. Modules: " +
-      `${modules.map((id) => MODULE_NAMES[id]).join(", ")}.`,
+      `${modules.map((id) => MODULE_NAMES[id]).join(", ")}. The meal plan is not in the app yet, so meal_plan ` +
+      "cannot be switched on; the app answers that this is not available.",
     strict: true,
     properties: {
       module: choice(modules, "Which module."),
@@ -205,9 +214,9 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   // Lists and items
   tool({
     name: "get_lists",
-    description: "Show the person's shopping lists with id, name, market, number of open items and whether a list " +
-      "is shared. Call it when you need a list id the app context does not give, or when the person asks about " +
-      "their lists.",
+    description: "Show the person's shopping lists with id, name, number of items, number of open items and " +
+      "whether a list is shared. Call it when you need a list id the app context does not give, or when the person " +
+      "asks about their lists.",
     strict: false,
     properties: {},
   }),
@@ -216,7 +225,13 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
     description: "Show the items on one shopping list, with their ids. Call it before you change, check off, move " +
       "or propose deleting items whose ids you don't have yet.",
     strict: false,
-    properties: { list_id: orNull({ type: "string" }, "List id; null for the list in the app context.") },
+    properties: {
+      list_id: orNull(
+        { type: "string" },
+        "List id from the app context or from get_lists; pass it whenever you have one. null only when neither " +
+          "gives one; the app then takes the person's first list.",
+      ),
+    },
   }),
   tool({
     name: "add_item_to_list",
@@ -290,9 +305,10 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   }),
   tool({
     name: "complete_list",
-    description: "Finish shopping for a list the way the app's finish button does: the trip goes into the " +
-      "history and the checked items leave the list. Call it when the person says they are done shopping. The app " +
-      "may ask them which market they were at.",
+    description: "Finish shopping for a list the way the app's finish button does: the checked items go into the " +
+      "history as one trip and leave the list; if nothing is checked off, the result says so. Call it when the " +
+      "person says they are done shopping. The trip is saved without a market or amount; the person can add both " +
+      "later in the trip in the history.",
     strict: true,
     properties: { list_id: text(LIST_ID) },
   }),
@@ -300,7 +316,8 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   // History and restocking
   tool({
     name: "get_shopping_history",
-    description: "Show the person's recent finished shopping trips with id, date, market and items.",
+    description: "Show the person's recent finished shopping trips with id, list name, date, market (when known) " +
+      "and items.",
     strict: false,
     properties: { limit: orNull({ type: "integer" }, "How many trips, 1 to 30; null for 5.") },
   }),
@@ -381,11 +398,11 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
     },
   }),
 
-  // Meal plan (module Wochenplan)
+  // Meal plan (module Wochenplan, not released yet)
   tool({
     name: "get_plan",
     description: "Show the meal plan (module Wochenplan): which recipes are planned on which days, with entry " +
-      "ids. Call it for questions like what is planned today or this week.",
+      "ids. Call it for questions like what is planned today or this week." + PLAN_NOT_YET,
     strict: false,
     properties: {
       from: orNull({ type: "string", format: "date" }, "First day, YYYY-MM-DD; null for today."),
@@ -395,7 +412,7 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   tool({
     name: "add_to_plan",
     description: "Plan a recipe for a day (module Wochenplan). If the day already has a recipe, the app asks " +
-      "whether to add it or replace the planned one.",
+      "whether to add it or replace the planned one." + PLAN_NOT_YET,
     strict: true,
     properties: {
       date: date("Day, YYYY-MM-DD."),
@@ -406,18 +423,20 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   }),
   tool({
     name: "move_in_plan",
-    description: "Move a planned recipe to another day (module Wochenplan). Get the entry id from get_plan.",
+    description: "Move a planned recipe to another day (module Wochenplan). Get the entry id from get_plan." +
+      PLAN_NOT_YET,
     strict: true,
     properties: { entry_id: text("Plan entry id from get_plan."), date: date("New day, YYYY-MM-DD.") },
   }),
   tool({
     name: "plan_to_list",
-    description: "Put the ingredients of every recipe planned between two days on a shopping list, merged into " +
-      "one line per ingredient (module Wochenplan).",
+    description: "Put the ingredients of the recipes planned in the week that contains from on a shopping list, " +
+      "merged into one line per ingredient (module Wochenplan); in the current week only the days from today on." +
+      PLAN_NOT_YET,
     strict: true,
     properties: {
-      from: date("First day, YYYY-MM-DD."),
-      to: date("Last day, YYYY-MM-DD."),
+      from: date("A day of the week to send, YYYY-MM-DD."),
+      to: date("Last day, YYYY-MM-DD; the app goes by the week of from."),
       list_id: text(LIST_ID),
     },
   }),
@@ -471,7 +490,8 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   tool({
     name: "get_weekly_nutrition_summary",
     description: "A 7-day recap: average calories and macros against the goal, days logged, days within the " +
-      "calorie goal, water, streak, cooked meals and weight change. Call it for how their week went." + BODY_CONSENT,
+      "calorie goal, water, streak, cooked meals and weight change. Call it for how their week went. The app shows " +
+      "it as a card here in the chat; there is no separate week screen, the diary shows single days." + BODY_CONSENT,
     strict: false,
     properties: {},
   }),
@@ -502,8 +522,9 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   }),
   tool({
     name: "get_challenge_status",
-    description: "Status of the person's active diet challenges (16:8 fasting, 30 days without sugar): streak, " +
-      "today's check-in, adherence, days left. Read-only; starting or ending a challenge happens in the app." +
+    description: "Status of diet challenges the person started earlier (16:8 fasting, 30 days without sugar): " +
+      "streak, today's check-in, adherence, days left. Read-only. The app has no challenge screen right now: " +
+      "challenges can't be started, checked in or ended there, so don't send the person anywhere for that." +
       BODY_CONSENT,
     strict: false,
     properties: {},
@@ -512,13 +533,14 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   // Offers (module Preise & Angebote; left out in the no_offers variant)
   tool({
     name: "search_offers",
-    description: "Look up this week's offers for one product at one market, in the person's area: the market " +
-      "of the list, or a market the person named. Offers only, no regular shelf prices; say so if nothing is " +
-      "found. Never use it to compare markets.",
+    description: "Look up this week's offers for one product at the confirmed market of a list, in the person's " +
+      "area. Offers only, no regular shelf prices; say so if nothing is found. Never use it to compare markets. " +
+      "If the person names another market, say that you look up offers at the market of the list. Without a " +
+      "postcode, or when the list has no confirmed market yet, the app shows a card to set it instead.",
     strict: false,
     properties: {
       query: text('Product, e.g. "Milch".'),
-      store: orNull({ type: "string" }, 'Market the person named, e.g. "Lidl"; null for the market of the list.'),
+      store: orNull({ type: "string" }, "Not used yet: the app always searches at the market of the list. Pass null."),
       list_id: orNull({ type: "string" }, "List whose market to use; null for the list in the app context."),
     },
   }),
@@ -528,7 +550,8 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
       'area. The result starts with a summary sentence the app wrote, e.g. "4 von 11 Artikeln diese Woche bei ' +
       'Lidl im Angebot, ca. 3,20 € gespart, in deiner Region"; the app has already rounded the amount and left it ' +
       "out under 0,50 €. Repeat that sentence as it is and never add up savings yourself. Each offer carries the " +
-      "store's own was-price only where the store gives one. Call it for what is on offer from their list.",
+      "store's own was-price only where the store gives one. Call it for what is on offer from their list. " +
+      "Without a postcode, or when the list has no confirmed market yet, the app shows a card to set it instead.",
     strict: false,
     properties: {
       list_id: orNull({ type: "string" }, "List; null for the list in the app context."),
@@ -558,7 +581,8 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
     name: "update_setting",
     description: "Change one setting right away; the app shows Undo. Keys: theme_mode (light, dark, system), " +
       "language (de, en, system), notifications (true, false: all notifications), display_name, " +
-      "age, gender, height_cm, zip_code (5-digit postcode; an empty string removes it). allergies_add, " +
+      "age (years), gender (male, female, other, prefer_not_to_say), height_cm, zip_code (5-digit postcode; an " +
+      "empty string removes it). allergies_add, " +
       "allergies_remove, diet_add and diet_remove change exactly one entry; the app asks the person to confirm " +
       "before an allergy is removed. true or false: recipes_auto_adapt (recipes swap what does not fit the diet), " +
       "show_item_images, suggestions_enabled (suggestions at the end of a list), keep_screen_on (while " +
@@ -596,9 +620,10 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   tool({
     name: "propose_delete",
     description: "Ask the user to confirm a deletion in the app; you cannot delete anything yourself. Call it " +
-      "when the person asks to delete or remove an item, a list, a food diary entry, a meal plan entry, a past " +
-      "shopping trip or a list member, once per thing. The app shows a confirmation card and only the person's " +
-      "tap on Delete deletes. The result only says that the card is shown; nothing is deleted yet.",
+      "when the person asks to delete or remove an item, a list, a food diary entry, a meal plan entry or a past " +
+      "shopping trip, once per thing. The app shows a confirmation card and only the person's tap on Delete " +
+      "deletes. The result only says that the card is shown; nothing is deleted yet. Members of a list are never " +
+      "removed through Avo: the person who made the list does that in the list's menu under Listen-Info (List info).",
     strict: true,
     properties: {
       target_type: choice(DELETE_TARGET_TYPES, "What kind of thing."),
