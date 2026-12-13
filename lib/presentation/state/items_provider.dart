@@ -266,6 +266,12 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   /// longer current finished after newer data and is dropped.
   int _generation = 0;
 
+  /// Loads started so far. A load dropped for a write of this device (not
+  /// overtaken by a newer load) is followed by another one: its snapshot
+  /// may carry a partner's change, and the echo of the own write that used
+  /// to reload the list is filtered now (G10 Abnahme 1).
+  int _loadsStarted = 0;
+
   /// Direct writes in flight ([_mutate]). Realtime echoes are held back
   /// until all of them landed, so a reload never shows a half-written state.
   int _pendingWrites = 0;
@@ -279,8 +285,10 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
   static const _realtimeDebounceDelay = Duration(milliseconds: 300);
 
   /// A load that gets no answer (Wi-Fi without throughput in the shop)
-  /// gives up after this and falls back like any other failed load.
-  static const loadTimeout = Duration(seconds: 10);
+  /// falls back after this like any other failed load; its answer still
+  /// counts when it comes later and no newer load started meanwhile.
+  static const defaultLoadTimeout = Duration(seconds: 10);
+  final Duration _loadTimeout;
 
   /// Back online: catch up with what changed meanwhile (G10).
   StreamSubscription<bool>? _connectivity;
@@ -294,7 +302,9 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     this.listId, {
     ItemWriteQueue? queue,
     Stream<bool>? connectivityChanges,
+    Duration loadTimeout = defaultLoadTimeout,
   }) : _repository = repository,
+       _loadTimeout = loadTimeout,
        _queue = queue ?? _memoryQueue(repository),
        _ownsQueue = queue == null,
        super(_seed(listId)) {
@@ -362,6 +372,9 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
     _repository.unsubscribeFromItemChanges(listId);
   }
 
+  /// A change of the list on the server (a partner's realtime event, or a
+  /// dropped load that may have carried one): one debounced reload, after
+  /// the direct writes in flight.
   void _onRemoteChange() {
     if (_pendingWrites > 0) {
       _reloadWanted = true;
@@ -393,36 +406,61 @@ class ItemsNotifier extends StateNotifier<AsyncValue<List<ShoppingItemModel>>> {
 
   Future<void> loadItems() async {
     final generation = ++_generation;
+    final load = ++_loadsStarted;
     if (state is! AsyncData) {
       state = const AsyncValue.loading();
     }
+    final request = _repository.getListItems(listId);
+    List<ShoppingItemModel> items;
     try {
-      final items = await _repository
-          .getListItems(listId)
-          .timeout(loadTimeout);
-      // The waiting writes go on top, so they must be read from disk first.
-      if (!_queue.isLoaded) await _queue.ready;
-      if (!mounted || generation != _generation) return;
-      _lastSyncedAt = DateTime.now();
-      _serverRows = {for (final i in items) i.id: i};
-      _commit(items);
+      items = await request.timeout(_loadTimeout);
+    } on TimeoutException catch (error, stackTrace) {
+      // No answer yet: fall back now, but keep waiting for it (G10 Abnahme 2).
+      if (mounted && generation == _generation) {
+        await _loadFailed(error, stackTrace);
+      }
+      try {
+        items = await request;
+      } catch (_) {
+        return; // Failed after all: the fallback already shows.
+      }
+      if (load != _loadsStarted) return; // A newer load answers instead.
     } catch (error, stackTrace) {
       if (!mounted || generation != _generation) return;
-      debugPrint(
-        '⚠️ [ITEMS_PROVIDER] Reload failed, keeping current items: '
-        '${error.runtimeType}',
-      );
-      // Keep whatever is on screen; only an empty screen falls back to the
-      // offline cache or shows the error.
-      if (state is AsyncData) return;
-      final cached = await OfflineCacheService.instance.getCachedListItems(
-        listId,
-      );
-      if (!mounted) return;
-      state = cached != null && cached.isNotEmpty
-          ? AsyncValue.data(_withPending(cached))
-          : AsyncValue.error(error, stackTrace);
+      await _loadFailed(error, stackTrace);
+      return;
     }
+    // The waiting writes go on top, so they must be read from disk first.
+    if (!_queue.isLoaded) await _queue.ready;
+    if (!mounted) return;
+    if (generation != _generation) {
+      // A write of this device came in between, so the snapshot may predate
+      // it and is dropped. It may also carry a partner's change whose only
+      // trigger was this load: load again (a newer load does that itself).
+      if (load == _loadsStarted) _onRemoteChange();
+      return;
+    }
+    _lastSyncedAt = DateTime.now();
+    _serverRows = {for (final i in items) i.id: i};
+    _commit(items);
+  }
+
+  /// A load that failed or got no answer in time: whatever is on screen
+  /// stays; only an empty screen falls back to the offline cache or shows
+  /// the error.
+  Future<void> _loadFailed(Object error, StackTrace stackTrace) async {
+    debugPrint(
+      '⚠️ [ITEMS_PROVIDER] Reload failed, keeping current items: '
+      '${error.runtimeType}',
+    );
+    if (state is AsyncData) return;
+    final cached = await OfflineCacheService.instance.getCachedListItems(
+      listId,
+    );
+    if (!mounted) return;
+    state = cached != null && cached.isNotEmpty
+        ? AsyncValue.data(_withPending(cached))
+        : AsyncValue.error(error, stackTrace);
   }
 
   /// Publishes [items] with the waiting writes on top; the offline cache and

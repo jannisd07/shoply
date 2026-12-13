@@ -94,13 +94,29 @@ class _Server extends Fake implements ItemRepository {
   @override
   Future<String?> getListName(String listId) async => 'Wocheneinkauf';
 
+  /// How often the list was read ([getListItems]).
+  int loads = 0;
+
+  /// The next read takes its snapshot at once but answers only when this
+  /// completes (a slow answer while other things happen).
+  Completer<void>? holdNextLoad;
+
+  /// The realtime callback of the open list: a partner's change. Echoes of
+  /// this device's own writes never come (the repository filters them).
+  void Function()? realtime;
+
   @override
   Future<List<ShoppingItemModel>> getListItems(String listId) async {
+    loads++;
     if (offline) throw _noSignal;
-    return [
+    final snapshot = [
       for (final r in rows.values)
         if (r.listId == listId) r,
     ];
+    final hold = holdNextLoad;
+    holdNextLoad = null;
+    if (hold != null) await hold.future;
+    return snapshot;
   }
 
   @override
@@ -223,10 +239,11 @@ class _Server extends Fake implements ItemRepository {
       pushes.add('toggled ${item.name}');
 
   @override
-  void subscribeToItemChanges(String listId, void Function() onUpdate) {}
+  void subscribeToItemChanges(String listId, void Function() onUpdate) =>
+      realtime = onUpdate;
 
   @override
-  void unsubscribeFromItemChanges(String listId) {}
+  void unsubscribeFromItemChanges(String listId) => realtime = null;
 }
 
 var _lists = 0;
@@ -1165,6 +1182,192 @@ void main() {
       changes.add(true);
       await pumpEventQueue();
       expect(ids(n), isNot(contains('k')));
+    });
+  });
+
+  group('partner changes are never lost (G10 Abnahme 1)', () {
+    /// Longer than the realtime debounce (300 ms) of a reload.
+    const settle = Duration(milliseconds: 400);
+
+    Future<(ItemsNotifier, StreamController<bool>)> openList() async {
+      final changes = StreamController<bool>.broadcast();
+      addTearDown(changes.close);
+      final n = ItemsNotifier(
+        server,
+        listId,
+        queue: queue,
+        connectivityChanges: changes.stream,
+      );
+      addTearDown(() {
+        if (n.mounted) n.dispose();
+      });
+      await pumpEventQueue();
+      n.startRealtime();
+      return (n, changes);
+    }
+
+    test(
+      "partner checks off, I check off while the reload runs: both show",
+      () async {
+        final (n, _) = await openList();
+        final hold = server.holdNextLoad = Completer<void>();
+
+        // The partner checks off Milch; its realtime event starts a reload.
+        server.rows['m'] = server.rows['m']!.copyWith(isChecked: true);
+        server.realtime!();
+        await Future<void>.delayed(settle);
+        expect(hold.isCompleted, isFalse, reason: 'the reload is running');
+
+        // Meanwhile I check off Brot (its echo is filtered, never comes).
+        await n.toggleItemChecked('b', true);
+        await pumpEventQueue();
+
+        hold.complete();
+        await pumpEventQueue();
+        await Future<void>.delayed(settle);
+        await pumpEventQueue();
+        expect(row(n, 'b').isChecked, isTrue);
+        expect(
+          row(n, 'm').isChecked,
+          isTrue,
+          reason: "the partner's check-off must not wait for the next change",
+        );
+      },
+    );
+
+    test('partner adds, I add while the reload runs: both show', () async {
+      final (n, _) = await openList();
+      final hold = server.holdNextLoad = Completer<void>();
+
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      server.realtime!();
+      await Future<void>.delayed(settle);
+
+      await n.addItem(name: 'Butter', autoParse: false);
+      await pumpEventQueue();
+
+      hold.complete();
+      await pumpEventQueue();
+      await Future<void>.delayed(settle);
+      await pumpEventQueue();
+      expect(named(n, 'Butter'), hasLength(1));
+      expect(ids(n), contains('k'));
+    });
+
+    test(
+      "back online with waiting writes: the partner's offline changes show",
+      () async {
+        final (n, changes) = await openList();
+        online = false;
+        await n.toggleItemChecked('b', true);
+        expect(queue.pendingFor(listId), hasLength(1));
+
+        // While this phone had no signal the partner checked off Milch and
+        // added Käse; no realtime event reaches a phone without signal.
+        server.rows['m'] = server.rows['m']!.copyWith(isChecked: true);
+        server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+
+        online = true;
+        final hold = server.holdNextLoad = Completer<void>();
+        changes.add(true); // the list reloads ...
+        await pumpEventQueue();
+        await queue.retryAll(); // ... and the waiting check-off goes out
+        await pumpEventQueue();
+
+        hold.complete();
+        await pumpEventQueue();
+        await Future<void>.delayed(settle);
+        await pumpEventQueue();
+        expect(server.rows['b']!.isChecked, isTrue);
+        expect(row(n, 'b').isChecked, isTrue);
+        expect(row(n, 'm').isChecked, isTrue);
+        expect(ids(n), contains('k'));
+      },
+    );
+
+    test('my own check-off alone loads nothing (the G10 gain)', () async {
+      final (n, _) = await openList();
+      final before = server.loads;
+
+      for (final id in ['m', 'b', 'e']) {
+        await n.toggleItemChecked(id, true);
+      }
+      await pumpEventQueue();
+      await Future<void>.delayed(settle);
+      await pumpEventQueue();
+      expect(server.loads, before, reason: 'no reload for own writes');
+      expect(
+        [
+          for (final id in ['m', 'b', 'e']) row(n, id).isChecked,
+        ],
+        [true, true, true],
+      );
+    });
+
+    test('a reload that a newer reload overtook loads no third time', () async {
+      final (n, _) = await openList();
+      final before = server.loads;
+      final hold = server.holdNextLoad = Completer<void>();
+      final first = n.loadItems();
+      await pumpEventQueue();
+      final second = n.loadItems();
+      hold.complete();
+      await Future.wait([first, second]);
+      await Future<void>.delayed(settle);
+      await pumpEventQueue();
+      expect(server.loads, before + 2);
+    });
+  });
+
+  group('a slow answer past the time limit (G10 Abnahme 2)', () {
+    const limit = Duration(milliseconds: 50);
+
+    ItemsNotifier slowList() {
+      final n = ItemsNotifier(server, listId, queue: queue, loadTimeout: limit);
+      addTearDown(() {
+        if (n.mounted) n.dispose();
+      });
+      return n;
+    }
+
+    test('a later answer still shows when no newer load started', () async {
+      final n = slowList();
+      await pumpEventQueue();
+      final hold = server.holdNextLoad = Completer<void>();
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      final load = n.loadItems();
+      await Future<void>.delayed(limit * 3);
+      expect(ids(n), ['m', 'b', 'e'], reason: 'past the limit: as it was');
+
+      hold.complete();
+      await load;
+      expect(ids(n), contains('k'));
+    });
+
+    test('first load past the limit: error first, then the rows', () async {
+      final hold = server.holdNextLoad = Completer<void>();
+      final n = slowList();
+      await Future<void>.delayed(limit * 3);
+      expect(n.state.hasError, isTrue, reason: 'no cache for this list');
+
+      hold.complete();
+      await pumpEventQueue();
+      expect(ids(n), ['m', 'b', 'e']);
+    });
+
+    test('a later answer a newer load overtook is dropped', () async {
+      final n = slowList();
+      await pumpEventQueue();
+      final hold = server.holdNextLoad = Completer<void>();
+      final slow = n.loadItems(); // snapshot without Käse, answers late
+      await Future<void>.delayed(limit * 3);
+      server.rows['k'] = _item('k', listId, 'Käse', order: 3);
+      await n.loadItems();
+      expect(ids(n), contains('k'));
+
+      hold.complete();
+      await slow;
+      expect(ids(n), contains('k'), reason: 'the older snapshot never wins');
     });
   });
 
