@@ -80,8 +80,9 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       einen Artikel hinzufügen. Im Dashboard unter Edge Functions → `send-push-notification` → Logs steht dann eine
       Zeile `[send-push-notification] mode=user_ids recipients=1 sent=1 skipped=0 removed=0 failed=0 not_allowed=0`.
       Solange APNs nicht geklärt ist (§3), steht dort `failed=1 fcm_errors=…` statt `sent=1`; wichtig ist
-      `not_allowed=0`. Ab (a) bekommen **Bewertungs-Pushes alter Builds 403** (sie schicken ein Token, und auf diesem Weg
-      erlaubt die neue Function nur sich selbst und Listenpartner); mit dem G8-Build gehen sie wieder, sobald (b) angewendet ist.
+      `not_allowed=0`. Ab (a) bekommen **Bewertungs-Pushes alter Builds 403** (sie schicken ein Token, und auf diesem
+      Weg erlaubt die neue Function nur sich selbst und Listenpartner); mit dem G8-Build gehen sie wieder, sobald (b)
+      angewendet ist.
 - [ ] **(b) Stufe 1 anwenden**, gleich nach (a) (bricht nichts; bis dahin gehen auch neue Bewertungs-Pushes nicht,
       weil ihr Merker `recipe_rating_pushes` fehlt): Inhalt von
       `supabase/migrations/20261213000000_g8_server_rights.sql` im **SQL-Editor** ausführen. Neu: RPCs
@@ -141,9 +142,7 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       ```bash
       supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd
       ```
-      ```bash
-      supabase functions deploy send-push-notification --project-ref rtwzzerhgieyxsijemsd
-      ```
+      `send-push-notification` nicht hier, sondern nach §1 (vorher sichern, mit `--no-verify-jwt`, Stufe 1 gleich danach).
 - [ ] Dashboard → Authentication → Providers prüfen: **Apple** hat `com.dominik.shoply` unter „Client IDs“;
       **Google** hat die iOS-Client-ID `595687303381-0lkcria4dis8m5u36iflej3alosaep1a.apps.googleusercontent.com`
       (die App meldet sich damit an, `supabase_service.dart:145`).
