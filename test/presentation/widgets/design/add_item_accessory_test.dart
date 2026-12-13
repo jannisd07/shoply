@@ -542,6 +542,125 @@ void main() {
       );
     });
 
+    // G11: the list's field had no limit (the Avo composer has one).
+    group('200 characters by default', () {
+      testWidgets('typing stops at 200; the counter shows near the limit', (
+        tester,
+      ) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        await _pump(
+          tester,
+          AddItemAccessory(placeholder: _placeholder, controller: controller),
+        );
+        await tester.enterText(_field, 'a' * 185);
+        await tester.pump();
+        expect(find.textContaining('characters left'), findsNothing);
+        await tester.enterText(_field, 'a' * 195);
+        await tester.pump();
+        expect(find.text('5 characters left'), findsOneWidget);
+        await tester.enterText(_field, 'a' * 199);
+        await tester.pump();
+        expect(find.text('1 character left'), findsOneWidget);
+        await tester.enterText(_field, 'a' * 200);
+        await tester.pump();
+        // One more letter at the limit is refused.
+        _fromPlatform(tester, '${'a' * 200}b');
+        await tester.pump();
+        expect(controller.text, 'a' * 200);
+        expect(tester.testTextInput.editingState!['text'], 'a' * 200);
+        expect(find.text('0 characters left'), findsOneWidget);
+        await tester.enterText(_field, 'a' * 20);
+        await tester.pump();
+        expect(find.textContaining('characters left'), findsNothing);
+      });
+
+      testWidgets('a 200-character paste is kept, 201 are cut to 200', (
+        tester,
+      ) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        await _pump(
+          tester,
+          AddItemAccessory(placeholder: _placeholder, controller: controller),
+        );
+        final paste = List.generate(200, (i) => 'abcdefghij'[i % 10]).join();
+        await tester.enterText(_field, paste);
+        await tester.pump();
+        expect(controller.text, paste);
+        controller.clear();
+        await tester.pump();
+        await tester.enterText(_field, '${paste}Z');
+        await tester.pump();
+        expect(controller.text, paste);
+        expect(tester.testTextInput.editingState!['text'], paste);
+      });
+
+      testWidgets('an own maxLength replaces the default', (tester) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        await _pump(
+          tester,
+          AddItemAccessory(
+            placeholder: _placeholder,
+            controller: controller,
+            maxLength: 20,
+          ),
+        );
+        await tester.enterText(_field, 'a' * 30);
+        await tester.pump();
+        expect(controller.text, 'a' * 20);
+      });
+
+      testWidgets('a late update with 200 sent characters and the next letter '
+          'keeps only the letter', (tester) async {
+        // The limit must not cut the 201 characters to the old 200 before
+        // the late-update watch sees them.
+        final (controller, submitted) = await _pumpSubmitting(tester);
+        final long = 'x' * 200;
+        _fromPlatform(tester, long);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        expect(submitted, [long]);
+        expect(controller.text, isEmpty);
+        _fromPlatform(tester, '${long}B');
+        await tester.pump();
+        expect(controller.text, 'B');
+        expect(tester.testTextInput.editingState!['text'], 'B');
+        _fromPlatform(tester, 'Bi');
+        await tester.pump();
+        expect(controller.text, 'Bi');
+        expect(submitted, [long]);
+      });
+
+      testWidgets('a letter refused at the limit does not count as the '
+          "keyboard's text at Return", (tester) async {
+        final (controller, submitted) = await _pumpSubmitting(tester);
+        final long = List.generate(200, (i) => 'abcdefghij'[i % 10]).join();
+        _fromPlatform(tester, long);
+        await tester.pump();
+        // Cursor at the start, one more letter: refused, and the field sends
+        // its 200 characters back to the keyboard.
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(
+            text: 'Q$long',
+            selection: const TextSelection.collapsed(offset: 1),
+          ),
+        );
+        await tester.pump();
+        expect(controller.text, long);
+        expect(tester.testTextInput.editingState!['text'], long);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        expect(submitted, [long]);
+        _fromPlatform(tester, '${long}B');
+        await tester.pump();
+        expect(
+          controller.text,
+          'B',
+          reason: 'the sent text does not come back',
+        );
+      });
+    });
+
     testWidgets('plus is decorative when empty, "Add" button with text', (
       tester,
     ) async {

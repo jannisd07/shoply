@@ -67,6 +67,11 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
 - Nach dem Hinzufügen scrollt die Liste zur neuen (oder erhöhten) Zeile über dem Eingabefeld und hebt sie kurz hervor;
   VoiceOver sagt „Gurke hinzugefügt“. Fokus und Tastatur bleiben.
 - `ItemsNotifier.addItem` liefert die gespeicherte Zeile (`Future<ShoppingItemModel?>`); `offer_actions` rät nicht mehr.
+- Nacharbeit nach der Abnahme: Return mit Hardware-Tastatur verliert keine Buchstaben mehr und bringt nach dem Leeren
+  keinen alten Text zurück (Absenden in `onEditingComplete`, Formatter gegen späte Tastatur-Updates; gilt auch für den
+  Avo-Composer). Chips halten nach einem Tipp still (Haken, 0,7 s), ein Doppeltipp legt nichts doppelt an. Feld
+  höchstens 200 Zeichen. Leerzustand einer leeren Liste rückt bei offener Tastatur über die Chips. Ein Artikel, der
+  vor dem ersten Laden hinzugefügt wird, wird nicht doppelt angelegt. Verwaiste Übersetzungen entfernt.
 
 ## 2026-12-13: G7 KI fertig (ohne Schlüssel, nicht deployt)
 

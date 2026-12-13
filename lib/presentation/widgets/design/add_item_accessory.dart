@@ -10,6 +10,7 @@ import 'package:flutter/services.dart'
         HardwareKeyboard,
         KeyDownEvent,
         KeyEvent,
+        LengthLimitingTextInputFormatter,
         LogicalKeyboardKey,
         MaxLengthEnforcement,
         TextInputFormatter;
@@ -85,6 +86,9 @@ const double _disabledOpacity = 0.4; // Konzept 00 §12.20
 const Duration _lateUpdateWindow = Duration(seconds: 1); // D2
 const int _lateUpdateMaxExtra = 3; // D2
 
+/// Longest entry in the add-item field (G11; the Avo composer has its own).
+const int _addItemMaxLength = 200; // D2
+
 // D2 X-Avo glyphs that are not in [AvoIcons] yet.
 const AvoIconData _waveformIcon = AvoIconData([
   AvoIconPath('M5 10v4M9 7v10M13 5v14M17 8v8M21 11v2'),
@@ -144,7 +148,9 @@ class AddItemAccessory extends StatelessWidget {
     this.textInputAction = TextInputAction.done,
     this.semanticHint,
     this.submitLabel,
+    this.maxLength = _addItemMaxLength,
   }) : assert(maxLines >= 1),
+       assert(maxLength == null || maxLength > 0),
        assert(
          trailing == null || trailingText == null,
          'Pass either trailing or trailingText.',
@@ -202,6 +208,11 @@ class AddItemAccessory extends StatelessWidget {
   /// VoiceOver label of the plus circle while there is text; defaults to
   /// "Hinzufügen".
   final String? submitLabel;
+
+  /// Longest entry, 200 characters by default; null for no limit. Typing
+  /// and pasting stop there; from 10 characters before it a counter shows
+  /// above the capsule.
+  final int? maxLength;
 
   /// Key of the plus circle (tests read its state from the first [Opacity]
   /// below it: 40 % while the focused field is empty).
@@ -355,6 +366,7 @@ class AddItemAccessory extends StatelessWidget {
       autofocus: autofocus,
       textInputAction: textInputAction,
       semanticHint: semanticHint,
+      maxLength: maxLength,
       startInset: _leadingInset - overlap,
       endInset: endsWithMic ? _trailingInset - _micOverlap : _trailingInset,
       above: above,
@@ -833,6 +845,9 @@ class _GlassInputState extends State<_GlassInput> {
   late final TextInputFormatter _lateFilter = TextInputFormatter.withFunction(
     _dropSent,
   );
+  late final TextInputFormatter _settled = TextInputFormatter.withFunction(
+    _keepSettled,
+  );
 
   TextEditingController get _controller =>
       widget.controller ?? (_ownController ??= TextEditingController());
@@ -990,6 +1005,15 @@ class _GlassInputState extends State<_GlassInput> {
     return result;
   }
 
+  /// Last formatter, after the length limit: when the limit refused or cut
+  /// the edit, the field sends its own text back to the keyboard, so that is
+  /// the keyboard's text now (not the refused one, which [submit] would take
+  /// for a keyboard still behind).
+  TextEditingValue _keepSettled(TextEditingValue old, TextEditingValue value) {
+    if (value.text != _keyboardText) _lastRaw = _keyboardText = value.text;
+    return value;
+  }
+
   /// Hands the trimmed text to the caller; keeps text and focus.
   void submit() {
     if (!widget.enabled) return;
@@ -1081,9 +1105,19 @@ class _GlassInputState extends State<_GlassInput> {
               focusNode: _focus,
               autofocus: widget.autofocus && widget.enabled,
               enabled: widget.enabled,
-              maxLength: widget.maxLength,
-              maxLengthEnforcement: MaxLengthEnforcement.enforced,
-              inputFormatters: [_lateFilter],
+              // The limit sits between the two, not after them (as
+              // `maxLength:` would put it): it sees the text after the cut
+              // (a late "200 sent + B" is "B", not refused at 200), and
+              // [_settled] sees what it leaves.
+              inputFormatters: [
+                _lateFilter,
+                if (widget.maxLength case final max?)
+                  LengthLimitingTextInputFormatter(
+                    max,
+                    maxLengthEnforcement: MaxLengthEnforcement.enforced,
+                  ),
+                _settled,
+              ],
               style: context.text(AvoTextStyle.body),
               cursorColor: colors.tint,
               decoration: null,

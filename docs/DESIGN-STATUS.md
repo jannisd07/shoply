@@ -53,6 +53,10 @@ Vollbild, Komponenten-Blatt mit Tokens). Die Komponenten-Seite ist die Vorlage f
   die Zeile passen, kein Scrollen. Der Chip mit dem getippten Text ist getönt; ein Angebot hängt als kleines
   Preisschild oben an seiner Ecke (schiebt nichts). Nichts Deckendes über der Liste, keine Sheets. Transparenz
   reduzieren macht die Chips deckend, Bewegung reduzieren macht das Erscheinen zur Überblendung.
+- **Nach einem Tipp** (Nacharbeit): der Chip zeigt einen Haken und nimmt keinen zweiten Tipp an; die Reihe rückt erst
+  nach 0,7 s ohne Tipp oder beim nächsten Buchstaben nach und nimmt während des Rückens keine Tipps an. Das Feld nimmt
+  höchstens 200 Zeichen (Zähler ab 190). In einer leeren Liste rückt der Leerzustand bei Fokus über Feld und Chips,
+  damit „Zettel importieren“ treffbar bleibt.
 
 ## Hinweis-Toast (`AvoToast`)
 

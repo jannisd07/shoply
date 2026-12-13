@@ -104,7 +104,40 @@ und ist nicht im Pfad, kein `PointerCancel`). iOS 26.0 konnte erst nach G1s Spik
    hängen an einer festen Kennung (Name, beim getippten Text eine feste). Nach einem Tipp zeigt der Chip einen Haken
    und nimmt keinen Tipp mehr an, die Reihe bleibt, wie sie war, und rückt erst nach etwa 0,7 s ohne Tipp nach (sofort,
    sobald getippt wird). Ein Generationszähler hätte den zweiten schnellen Tipp nur still verworfen; so trifft jeder
-   schnelle Tipp den Artikel, auf den der Finger gezielt hat.
+   schnelle Tipp den Artikel, auf den der Finger gezielt hat. Während die Reihe nachrückt (und unter Reduce Motion
+   150 ms nach dem Sprung), nimmt sie keine Tipps an (`AbsorbPointer`): ein Tipp in die Bewegung fügt nichts hinzu,
+   statt den Nachbarn zu treffen, der gerade unter dem Finger durchläuft.
+12. **Return geht über die Plattform, nicht über einen eigenen Tasten-Handler** (Abnahme, Fund 1): Auf iOS liest die
+   App die Return-Taste nicht selbst. UIKit schickt nach dem letzten Buchstaben die Aktion `done`/`send`, also kann
+   Return die letzten Buchstaben nicht mehr überholen („T1 Apfe“). Abgeschickt wird in `onEditingComplete`, nicht in
+   `onSubmitted`: mit `onSubmitted` baut Flutter nach jeder Aktion die Tastatur-Verbindung neu auf (flutter#84240),
+   und Tasten in dieser Lücke gingen verloren (im Simulator kam nur der erste von 10 Artikeln an). Android behält
+   einen Tasten-Handler, weil dort Return im mehrzeiligen Feld einen Zeilenumbruch einfügen würde.
+13. **Spät-Filter statt späterem Leeren** (Abnahme, Fund 1): Das Feld wird beim Absenden sofort geleert (der nächste
+   Artikel soll gleich getippt werden können). Bekommt UIKit das Leeren erst nach weiteren Tasten mit, schickt es den
+   alten Text vorn mit („KiwiP“). Ein Formatter schneidet ihn ab. Scharf wird er nur, wenn das erste späte Update
+   alter Text plus 1–3 Zeichen ist; ein eingefügtes oder diktiertes „Milchreis“ nach „Milch“ bleibt so stehen. Danach
+   schneidet er weiter, solange UIKit hinterherhinkt (der alte Text plus unser Text, oder Autokorrektur auf dem alten
+   Text), höchstens 1 s nach dem letzten Schnitt, und hört bei Fokusverlust und Text aus dem Code auf. Echte
+   Hardware-Tasten reiht die iOS-Engine ohnehin hinter Flutter ein (`FlutterKeyboardManager` wartet auf die
+   Antwort), dort tritt das nicht auf. Betroffen sind die Bildschirmtastatur bei schnellem Tippen, während Dart
+   beschäftigt ist, und Eingaben, die direkt in UIKit landen (der Typ-Befehl des Simulators, etwa 100 Zeichen pro
+   Sekunde). Verworfen: erst nach dem Abgleich mit UIKit leeren (es gibt keine Rückmeldung, wann UIKit den Stand
+   übernommen hat) und die Verbindung nach jedem Absenden neu aufbauen (verliert Tasten, siehe Punkt 12).
+14. **Leerzustand rückt bei Fokus über Feld und Chips** (Gesamttest G11, Fund 1): In einer leeren Liste mit offener
+   Tastatur lag die Chip-Reihe über dem Link „Zettel importieren“. Die Liste scrollt sich selbst hoch, bis das Ende
+   des Links 8 pt über Feld und Chips steht, mit derselben Bewegung wie beim Aufdecken einer neuen Zeile. Die Person
+   kann es nicht selbst tun: ein Tipp auf die Liste schließt die Tastatur. Ein größerer Abstand unten allein bewegt den
+   Leerzustand nicht (er steht oben unter dem Kopf), und Zentrieren über den Chips passt bei AX-Größen nicht (Kopf und
+   Leerzustand sind höher als der Platz). Gemessen wird die echte Lage von Feld und Chips, weil der gerechnete Wert bei
+   AX-Größen zwei Chip-Zeilen annimmt (bei AX5 69 pt zu viel). Bei AX5 mit langem Text und zwei Chip-Zeilen ist nur
+   das Ende des Links unter der Werkzeugleiste zu sehen, nie unter den Chips. Der Leerzustand „Alles erledigt“ hat
+   vermutlich dasselbe und bleibt offen.
+15. **Höchstens 200 Zeichen im Hinzufügen-Feld** (Gesamttest G11, Fund 2): Standardwert in `AddItemAccessory`, damit
+   jeder Aufrufer ihn hat; Zähler ab 190 wie im Avo-Composer. Die Grenze sitzt hinter dem Spät-Filter (ein spätes
+   „200 Zeichen + B“ wird zu „B“, statt an der Grenze abgelehnt zu werden), dahinter merkt sich das Feld, was die
+   Grenze übrig ließ (sonst kam nach Return der abgelehnte alte Text zurück). Text aus dem Code (Diktat, Wiederherstellen
+   nach Fehler) begrenzt sie nicht, Formatter sehen nur Tastatur-Eingaben.
 
 ## 5. Bausteine und Dateien
 

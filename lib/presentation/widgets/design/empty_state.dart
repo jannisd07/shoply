@@ -32,6 +32,7 @@ class EmptyState extends StatelessWidget {
     this.onAction,
     this.pose,
     this.icon,
+    this.actionKey,
   });
 
   /// Short title, 20/25 semibold ("Noch nichts auf der Liste.").
@@ -52,6 +53,10 @@ class EmptyState extends StatelessWidget {
   /// A symbol instead of the figure, e.g. `Icon(CupertinoIcons.checkmark)`;
   /// drawn 48 pt in `secondaryLabel` unless the icon sets its own values.
   final Widget? icon;
+
+  /// Key on the action, for a screen that needs its place (the list moves
+  /// it clear of the add field and its chips).
+  final Key? actionKey;
 
   @override
   Widget build(BuildContext context) {
@@ -105,7 +110,7 @@ class EmptyState extends StatelessWidget {
           ],
           if (label != null && action != null) ...[
             const SizedBox(height: AvoSpacing.s),
-            _PlainButton(label: label, onPressed: action),
+            _PlainButton(key: actionKey, label: label, onPressed: action),
           ],
         ],
       ),
@@ -116,7 +121,7 @@ class EmptyState extends StatelessWidget {
 /// Plain text button, 17/22 tint, at least 44 × 44, shrinking and dimming the
 /// moment it is touched (spring, interruptible; Reduce Motion: dim only).
 class _PlainButton extends StatefulWidget {
-  const _PlainButton({required this.label, required this.onPressed});
+  const _PlainButton({super.key, required this.label, required this.onPressed});
 
   final String label;
   final VoidCallback onPressed;

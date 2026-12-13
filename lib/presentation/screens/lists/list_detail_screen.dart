@@ -228,6 +228,15 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   final _composerTop = ValueNotifier<double>(0);
   double _composerTopNext = 0;
 
+  /// The empty list's link "Zettel importieren", moved clear of the add
+  /// field and its chips while the field has focus ([_clearEmptyStateLater]).
+  final _emptyActionKey = GlobalKey(debugLabel: 'listEmptyAction');
+
+  /// The add field with its chips as laid out, and whether the price badge
+  /// reaches above them, as last built (it lies outside their box).
+  final _composerKey = GlobalKey(debugLabel: 'listComposer');
+  bool _composerBadge = false;
+
   String get _listId => widget.listId;
 
   ItemsNotifier get _items => ref.read(itemsNotifierProvider(_listId).notifier);
@@ -241,6 +250,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     _avo = ref.read(avoScreenContextProvider.notifier);
     applyListArrival(ref, context, listId: _listId, arrival: widget.arrival);
     _scroll.addListener(_onScroll);
+    _composerTop.addListener(_clearEmptyStateLater);
     unawaited(_loadCustomCategories());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -858,19 +868,41 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
   /// against the finger (the list settling from the screen's own jump is
   /// not theirs and is replaced). Runs after a frame, so the row's place is
   /// laid out. Reduce Motion jumps.
-  Future<void> _clearOfComposer(String id) async {
-    final reduce = context.reduceMotion;
-    if (!_alive || !_scroll.hasClients || _personMovesList) return;
+  Future<void> _clearOfComposer(String id) {
     final row = _builtRows[id];
-    final box = row != null && row.mounted ? row.findRenderObject() : null;
+    return _moveClearOfComposer(
+      row != null && row.mounted ? row.findRenderObject() : null,
+    );
+  }
+
+  /// [_clearOfComposer] for any laid out [box] of the list. With [endWins]
+  /// (the empty state's link) its end stays above the add field even where
+  /// its top then goes under the toolbar, it only ever moves up, and the
+  /// field's top is the laid out one: at accessibility sizes the computed
+  /// one counts the chips on two lines, which would push the link under the
+  /// toolbar on small screens. With the price badge the computed one stays
+  /// (the badge lies outside the laid out box).
+  Future<void> _moveClearOfComposer(
+    RenderObject? box, {
+    bool endWins = false,
+  }) async {
+    if (!_alive || !_scroll.hasClients || _personMovesList) return;
+    final reduce = context.reduceMotion;
     final screen = context.findRenderObject();
     if (box is! RenderBox || screen is! RenderBox) return;
     if (!box.attached || !box.hasSize || !screen.hasSize) return;
     final rect = box.localToGlobal(Offset.zero, ancestor: screen) & box.size;
     final top = _toolbarBottom;
-    final bottom = screen.size.height - _composerTopNow - AvoSpacing.s;
+    var composerTop = screen.size.height - _composerTopNow;
+    final composer = endWins && !_composerBadge
+        ? _composerKey.currentContext?.findRenderObject()
+        : null;
+    if (composer is RenderBox && composer.attached && composer.hasSize) {
+      composerTop = composer.localToGlobal(Offset.zero, ancestor: screen).dy;
+    }
+    final bottom = composerTop - AvoSpacing.s;
     var delta = rect.bottom > bottom ? rect.bottom - bottom : 0.0;
-    if (rect.top - delta < top) delta = rect.top - top;
+    if (!endWins && rect.top - delta < top) delta = rect.top - top;
     // Less than a point: already in place.
     if (delta.abs() < 1) return;
     final position = _scroll.position;
@@ -904,6 +936,30 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_alive) _composerTop.value = _composerTopNext;
     });
+  }
+
+  /// While the add field has focus, moves the empty list's empty state up
+  /// until its link "Zettel importieren" stands above the field and its
+  /// chips (G11). With the keyboard open a touch on the list closes it, so
+  /// the person could not move it there, and at large text the header and
+  /// the empty state do not fit above the keyboard. Asked for when the
+  /// field's computed top changes, when the field and its chips change size
+  /// (chips wrapping) and when the empty state is built; runs once that top
+  /// has rested for a frame (the keyboard has stopped moving).
+  void _clearEmptyStateLater() {
+    if (!_alive || !_focus.hasFocus) return;
+    final top = _composerTopNow;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!_alive || !_focus.hasFocus || top != _composerTopNow) return;
+        unawaited(
+          _moveClearOfComposer(
+            _emptyActionKey.currentContext?.findRenderObject(),
+            endWins: true,
+          ),
+        );
+      })
+      ..ensureVisualUpdate();
   }
 
   // ---------------------------------------------------------------- menu
@@ -1256,19 +1312,31 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
                   // A revealed row stops above it (`_clearOfComposer`),
                   // the list's end leaves room for it (`_BottomInset`).
                   _composerTopNow = top;
+                  _composerBadge = badge;
                   _noteComposerTop(top);
                   return AvoToastClearance(top: (_) => top, child: composer!);
                 },
                 child: composer,
               ),
-              child: ListDetailComposer(
-                listId: _listId,
-                controller: _controller,
-                focusNode: _focus,
-                onSubmitted: _submit,
-                onAddItem: _addChip,
-                refocusAllowed: _refocusAllowed,
-                totalText: totalText,
+              // Chips coming or wrapping onto a second line: the empty
+              // state's link moves clear of them (`_clearEmptyStateLater`).
+              child: NotificationListener<SizeChangedLayoutNotification>(
+                onNotification: (_) {
+                  _clearEmptyStateLater();
+                  return false;
+                },
+                child: SizeChangedLayoutNotifier(
+                  key: _composerKey,
+                  child: ListDetailComposer(
+                    listId: _listId,
+                    controller: _controller,
+                    focusNode: _focus,
+                    onSubmitted: _submit,
+                    onAddItem: _addChip,
+                    refocusAllowed: _refocusAllowed,
+                    totalText: totalText,
+                  ),
+                ),
               ),
             ),
           ),
@@ -1319,6 +1387,8 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
       // Right after the onboarding the tip T1 already says what to type,
       // and the room belongs to the suggestion chips (Konzept 17 §3.12).
       if (widget.arrival == OnboardingArrival.created) return const [];
+      // Also when it shows only now, with the keyboard already open.
+      _clearEmptyStateLater();
       return [
         SliverToBoxAdapter(
           child: EmptyState(
@@ -1327,6 +1397,7 @@ class _ListDetailScreenState extends ConsumerState<ListDetailScreen>
             message: context.tr('list_detail_empty_message'),
             actionLabel: context.tr('list_detail_menu_import'),
             onAction: _importNote,
+            actionKey: _emptyActionKey,
           ),
         ),
       ];

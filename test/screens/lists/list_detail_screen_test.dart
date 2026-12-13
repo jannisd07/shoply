@@ -1668,6 +1668,150 @@ void main() {
     });
   });
 
+  group('empty list, add field focused (G11)', () {
+    // With the keyboard open a touch on the list closes it, so the person
+    // cannot move the empty state out from under the chips themselves.
+
+    /// The empty list with the add field focused above a [keyboard].
+    Future<void> pumpFocused(
+      WidgetTester tester,
+      _Setup setup,
+      LayoutCase layout,
+      double keyboard,
+    ) async {
+      await loadLayoutFonts();
+      tester.view.physicalSize = Size(layout.width * 3, kLayoutHeight * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: setup.overrides,
+          child: layoutHarness(
+            layout,
+            Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(viewInsets: EdgeInsets.only(bottom: keyboard)),
+                child: setup.screen(focusAdd: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      // Focus, the chips, the list moving clear of them.
+      await _reveal(tester);
+    }
+
+    /// The link ends above the chip row and, if [whole], starts below the
+    /// toolbar.
+    void expectLinkClear(WidgetTester tester, {bool whole = true}) {
+      final link = find.text(_en('list_detail_menu_import'));
+      expect(link, findsOneWidget);
+      final linkRect = tester.getRect(link);
+      final chipRect = tester.getRect(find.byType(SuggestionChipRow));
+      final toolbar = tester.getRect(find.byType(ListDetailToolbar));
+      expect(
+        linkRect.bottom,
+        lessThanOrEqualTo(chipRect.top + 0.5),
+        reason:
+            'link ends at ${linkRect.bottom}, chips start at ${chipRect.top}',
+      );
+      if (!whole) return;
+      // The whole link, also at AX5 on 320 pt above a keyboard (two lines
+      // in the 152 pt between toolbar and chips).
+      expect(
+        linkRect.top,
+        greaterThanOrEqualTo(toolbar.bottom - 0.5),
+        reason:
+            'link starts at ${linkRect.top}, the toolbar ends at '
+            '${toolbar.bottom}',
+      );
+    }
+
+    final cases = <(LayoutCase, double)>[
+      (const LayoutCase(width: 390, scale: 1), 336),
+      (
+        const LayoutCase(width: 402, scale: 1.35, brightness: Brightness.dark),
+        336,
+      ),
+      (const LayoutCase(width: 390, scale: 2), 336),
+      (const LayoutCase(width: 402, scale: 3.1), 336),
+      (const LayoutCase(width: 375, scale: 3.1, bold: true), 300),
+      (const LayoutCase(width: 320, scale: 3.1), 300),
+      (const LayoutCase(width: 320, scale: 3.1, reduceMotion: true), 300),
+    ];
+    for (final (layout, keyboard) in cases) {
+      testWidgets('"Import a note" stands above the chips and takes the tap '
+          'at $layout', (tester) async {
+        final setup = _Setup(items: const AsyncData([]));
+        await pumpFocused(tester, setup, layout, keyboard);
+        expect(find.byType(SuggestionChipRow), findsOneWidget);
+        expectLinkClear(tester);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text(_en('list_detail_menu_import')));
+        await tester.pump();
+        expect(setup.actions.calls, ['import:$_listId']);
+        expect(setup.notifier.added, isEmpty, reason: 'no chip took the tap');
+        await _settleTimers(tester);
+      });
+    }
+
+    testWidgets('typing a long entry at AX5: the link stays above the chips '
+        'as they wrap', (tester) async {
+      final setup = _Setup(items: const AsyncData([]));
+      await pumpFocused(
+        tester,
+        setup,
+        const LayoutCase(width: 402, scale: 3.1),
+        336,
+      );
+      final before = tester.getRect(find.byType(SuggestionChipRow));
+      await tester.enterText(find.byType(EditableText), 'Laktosefreie Milch');
+      await _reveal(tester);
+      final after = tester.getRect(find.byType(SuggestionChipRow));
+      expect(after.height, greaterThan(before.height), reason: 'wrapped');
+      // A taller field and two chip lines leave less room than the link's
+      // two lines: its end stays above the chips, never under them.
+      expectLinkClear(tester, whole: false);
+      await _settleTimers(tester);
+    });
+
+    testWidgets('a start chip that comes later and wraps at AX5: the link '
+        'moves clear of it', (tester) async {
+      // Only the chip row grows: the add field's computed top already
+      // counts two chip lines at AX sizes, so only its size says so.
+      final frequent = <String>[];
+      final setup = _Setup(items: const AsyncData([]), frequent: frequent);
+      await pumpFocused(
+        tester,
+        setup,
+        const LayoutCase(width: 402, scale: 3.1),
+        336,
+      );
+      final before = tester.getRect(find.byType(SuggestionChipRow));
+      frequent.add('Laktosefreie Bio-Vollmilch');
+      ProviderScope.containerOf(
+        tester.element(find.byType(ListDetailScreen)),
+      ).invalidate(addFrequentItemNamesProvider);
+      await _reveal(tester);
+      expect(find.text('Laktosefreie Bio-Vollmilch'), findsOneWidget);
+      final after = tester.getRect(find.byType(SuggestionChipRow));
+      expect(after.height, greaterThan(before.height), reason: 'wrapped');
+      expectLinkClear(tester, whole: false);
+    });
+
+    testWidgets('without focus the empty state stays where it is', (
+      tester,
+    ) async {
+      final setup = _Setup(items: const AsyncData([]));
+      await _pump(tester, setup);
+      await _reveal(tester);
+      expect(_listPosition(tester).pixels, 0);
+    });
+  });
+
   layoutMatrix('ListDetailScreen with aisles and "Erledigt"', (context) {
     final setup = _Setup(offers: true);
     return ProviderScope(

@@ -226,8 +226,11 @@ Return in `AddItemAccessory` und im Avo-Composer: Auf iOS liest die App die Tast
 letzten Buchstaben die Aktion des Felds (`done`/`send`, nie `newline`). Abgeschickt wird in `onEditingComplete`, nicht
 in `onSubmitted`: mit `onSubmitted` baut Flutter nach jeder Aktion die Tastatur-Verbindung neu auf, und Tasten in
 dieser Lücke gehen verloren. Auf Android schickt ein Tasten-Handler Return ab (dort würde es im mehrzeiligen Feld
-einen Zeilenumbruch einfügen). Leert der Aufrufer das Feld beim Absenden, kürzt ein Formatter 400 ms lang ein spätes
-Tastatur-Update „alter Text + bis zu 3 Zeichen“ auf die neuen Zeichen. Die Chip-Reihe hält nach einem Tipp still
+einen Zeilenumbruch einfügen). Leert der Aufrufer das Feld beim Absenden, kürzt ein Formatter ein spätes
+Tastatur-Update „alter Text + 1 bis 3 Zeichen“ auf die neuen Zeichen und schneidet danach weiter, solange die Tastatur
+hinterherhängt (Fenster 1 s, beginnt bei jedem Schnitt neu; endet bei Text ohne den alten Anfang, Code-Änderung oder
+Fokusverlust). Das Hinzufügen-Feld nimmt höchstens 200 Zeichen an (`maxLength`, Zähler ab 190); die Grenze sitzt
+hinter diesem Formatter. Die Chip-Reihe hält nach einem Tipp still
 (Haken, Chip gesperrt) und rückt erst nach 0,7 s ohne Tipp oder beim nächsten Tippen nach; während sie rückt, nimmt sie
 keine Tipps an.
 
