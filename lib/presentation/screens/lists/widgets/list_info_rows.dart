@@ -33,9 +33,13 @@ class ListInfoActionRow extends StatefulWidget {
 
 class _ListInfoActionRowState extends State<ListInfoActionRow>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _highlight = AnimationController.unbounded(
-    vsync: this,
-  );
+  late final AnimationController _highlight;
+
+  @override
+  void initState() {
+    super.initState();
+    _highlight = AnimationController.unbounded(vsync: this);
+  }
 
   @override
   void dispose() {

@@ -63,7 +63,7 @@ class RollingNumber extends StatefulWidget {
 
 class _RollingNumberState extends State<RollingNumber>
     with SingleTickerProviderStateMixin {
-  late final Ticker _ticker = createTicker(_tick);
+  late final Ticker _ticker;
   Duration _now = Duration.zero;
 
   /// Character columns from the right: index 0 is the last character, so
@@ -78,6 +78,12 @@ class _RollingNumberState extends State<RollingNumber>
     fractionDigits: widget.fractionDigits,
     locale: widget.locale,
   );
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_tick);
+  }
 
   @override
   void didChangeDependencies() {

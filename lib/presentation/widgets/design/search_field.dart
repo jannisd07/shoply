@@ -78,7 +78,7 @@ class _AvoSearchFieldState extends State<AvoSearchField>
     with SingleTickerProviderStateMixin {
   TextEditingController? _ownController;
   FocusNode? _ownFocus;
-  late final AnimationController _cancel = AnimationController(vsync: this);
+  late final AnimationController _cancel;
   bool _hasText = false;
   bool _focused = false;
 
@@ -94,6 +94,7 @@ class _AvoSearchFieldState extends State<AvoSearchField>
   @override
   void initState() {
     super.initState();
+    _cancel = AnimationController(vsync: this);
     _controller.addListener(_onText);
     _focus.addListener(_onFocus);
     _hasText = _controller.text.isNotEmpty;

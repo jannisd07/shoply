@@ -579,9 +579,7 @@ class _PressHighlight extends StatefulWidget {
 
 class _PressHighlightState extends State<_PressHighlight>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _highlight = AnimationController.unbounded(
-    vsync: this,
-  );
+  late final AnimationController _highlight;
 
   void _press() {
     _highlight
@@ -603,6 +601,7 @@ class _PressHighlightState extends State<_PressHighlight>
   @override
   void initState() {
     super.initState();
+    _highlight = AnimationController.unbounded(vsync: this);
     _highlight.value = 0;
   }
 

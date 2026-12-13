@@ -70,15 +70,19 @@ class TipRow extends StatefulWidget {
 
 class _TipRowState extends State<TipRow> with SingleTickerProviderStateMixin {
   /// 0 = resting, 1 = slid out by its whole width.
-  late final AnimationController _slide = AnimationController.unbounded(
-    vsync: this,
-  );
+  late final AnimationController _slide;
   double _width = 1;
   bool _gone = false;
 
   /// Read in build; the drag callbacks run outside of it.
   bool _reduceMotion = false;
   bool _rtl = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _slide = AnimationController.unbounded(vsync: this);
+  }
 
   @override
   void dispose() {

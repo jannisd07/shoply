@@ -150,7 +150,13 @@ class _LogGlyph extends StatefulWidget {
 
 class _LogGlyphState extends State<_LogGlyph> with SingleTickerProviderStateMixin {
   static const double _from = 0.6; // grows out of the plus
-  late final AnimationController _scale = AnimationController.unbounded(vsync: this, value: 1);
+  late final AnimationController _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _scale = AnimationController.unbounded(vsync: this, value: 1);
+  }
 
   @override
   void didUpdateWidget(_LogGlyph oldWidget) {

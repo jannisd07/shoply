@@ -327,10 +327,16 @@ class _SpringChevron extends StatefulWidget {
 
 class _SpringChevronState extends State<_SpringChevron>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _turn = AnimationController.unbounded(
-    vsync: this,
-    value: widget.open ? 0.5 : 0,
-  );
+  late final AnimationController _turn;
+
+  @override
+  void initState() {
+    super.initState();
+    _turn = AnimationController.unbounded(
+      vsync: this,
+      value: widget.open ? 0.5 : 0,
+    );
+  }
 
   @override
   void didUpdateWidget(covariant _SpringChevron oldWidget) {

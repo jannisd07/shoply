@@ -60,7 +60,13 @@ class EstimatePill extends StatefulWidget {
 }
 
 class _EstimatePillState extends State<EstimatePill> with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(vsync: this, duration: _kPulse);
+  late final AnimationController _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulse = AnimationController(vsync: this, duration: _kPulse);
+  }
 
   @override
   void didChangeDependencies() {

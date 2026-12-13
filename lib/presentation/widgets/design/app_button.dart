@@ -54,10 +54,16 @@ class PressableScale extends StatefulWidget {
 
 class _PressableScaleState extends State<PressableScale>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _press = AnimationController(vsync: this);
+  late final AnimationController _press;
   bool _reduceMotion = false;
 
   bool get _active => widget.enabled && widget.onPressed != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _press = AnimationController(vsync: this);
+  }
 
   @override
   void didUpdateWidget(covariant PressableScale oldWidget) {

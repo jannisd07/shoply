@@ -64,10 +64,7 @@ class CodeStep extends ConsumerStatefulWidget {
 class _CodeStepState extends ConsumerState<CodeStep>
     with SingleTickerProviderStateMixin {
   final _controller = TextEditingController();
-  late final AnimationController _shake = AnimationController(
-    vsync: this,
-    duration: _kShakeDuration,
-  );
+  late final AnimationController _shake;
   late DateTime _sentAt;
   Timer? _ticker;
 
@@ -86,6 +83,7 @@ class _CodeStepState extends ConsumerState<CodeStep>
   @override
   void initState() {
     super.initState();
+    _shake = AnimationController(vsync: this, duration: _kShakeDuration);
     // The code was sent right before this step appeared.
     _sentAt = ref.read(authClockProvider)();
     _startTicker();

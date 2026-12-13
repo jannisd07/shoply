@@ -44,12 +44,18 @@ class HighlightableRow extends StatefulWidget {
 
 class _HighlightableRowState extends State<HighlightableRow>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _fade = AnimationController(
-    vsync: this,
-    duration: AvoMotion.fadeReduced,
-    value: 0,
-  );
+  late final AnimationController _fade;
   bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fade = AnimationController(
+      vsync: this,
+      duration: AvoMotion.fadeReduced,
+      value: 0,
+    );
+  }
 
   @override
   void didChangeDependencies() {

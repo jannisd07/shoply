@@ -24,10 +24,13 @@ class AvoActivityDots extends StatefulWidget {
 
 class _AvoActivityDotsState extends State<AvoActivityDots>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _wave = AnimationController(
-    vsync: this,
-    duration: _waveDuration,
-  );
+  late final AnimationController _wave;
+
+  @override
+  void initState() {
+    super.initState();
+    _wave = AnimationController(vsync: this, duration: _waveDuration);
+  }
 
   @override
   void didChangeDependencies() {

@@ -49,13 +49,16 @@ class StepProgress extends StatefulWidget {
 
 class _StepProgressState extends State<StepProgress>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _value = AnimationController.unbounded(
-    vsync: this,
-    value: _target,
-  );
+  late final AnimationController _value;
 
   double get _target =>
       widget.total <= 0 ? 0 : (widget.step / widget.total).clamp(0.0, 1.0);
+
+  @override
+  void initState() {
+    super.initState();
+    _value = AnimationController.unbounded(vsync: this, value: _target);
+  }
 
   @override
   void didUpdateWidget(covariant StepProgress oldWidget) {

@@ -26,12 +26,15 @@ class CalorieBar extends StatefulWidget {
 
 class _CalorieBarState extends State<CalorieBar>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _value = AnimationController.unbounded(
-    vsync: this,
-    value: _target,
-  );
+  late final AnimationController _value;
 
   double get _target => widget.fraction.clamp(0.0, 1.0);
+
+  @override
+  void initState() {
+    super.initState();
+    _value = AnimationController.unbounded(vsync: this, value: _target);
+  }
 
   @override
   void didUpdateWidget(CalorieBar oldWidget) {
