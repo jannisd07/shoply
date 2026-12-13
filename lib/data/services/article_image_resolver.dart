@@ -17,6 +17,51 @@ import 'package:shoply/data/services/open_food_facts_service.dart'
 /// `assets/illustrations/`.
 const Map<String, String> articleIllustrationKeys = {};
 
+/// A word made of digits only ("15" in "milch 15"), left out of the
+/// illustration key.
+final RegExp _digitsOnly = RegExp(r'^\d+$');
+
+/// Results of [ArticleImageResolver.candidatesFor]; top-level so the
+/// resolver's constructor stays `const`.
+final Map<_CandidatesKey, List<ArticleImageSource>> _candidatesCache = {};
+
+/// What [ArticleImageResolver.candidatesFor] depends on: the illustrations
+/// map (by identity) and the item's name, barcode and category fields.
+@immutable
+class _CandidatesKey {
+  const _CandidatesKey(
+    this.illustrations,
+    this.name,
+    this.barcode,
+    this.categoryId,
+    this.category,
+  );
+
+  final Map<String, String> illustrations;
+  final String name;
+  final String? barcode;
+  final String? categoryId;
+  final String? category;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CandidatesKey &&
+      identical(other.illustrations, illustrations) &&
+      other.name == name &&
+      other.barcode == barcode &&
+      other.categoryId == categoryId &&
+      other.category == category;
+
+  @override
+  int get hashCode => Object.hash(
+    identityHashCode(illustrations),
+    name,
+    barcode,
+    categoryId,
+    category,
+  );
+}
+
 /// One picture an article image can show. [ArticleImageResolver] lists them
 /// in priority order; the widget shows the first one that is available.
 @immutable
@@ -115,17 +160,50 @@ class ArticleImageResolver {
   final Map<String, String> illustrations;
 
   /// All pictures [item] can show, best first; always ends with
-  /// [NeutralImage].
+  /// [NeutralImage]. The list is unmodifiable.
+  ///
+  /// Remembered per [illustrations] map (by identity) and the item fields
+  /// that decide it, so a list of 100 rows does not normalize names and
+  /// resolve categories again on every build. [illustrations] must not
+  /// change after it is handed in (the default is `const`).
   List<ArticleImageSource> candidatesFor(ShoppingItemModel item) {
+    final key = _CandidatesKey(
+      illustrations,
+      item.name,
+      item.barcode,
+      item.categoryId,
+      item.category,
+    );
+    final cached = _candidatesCache[key];
+    if (cached != null) return cached;
+    if (_candidatesCache.length >= candidatesCacheLimit) {
+      _candidatesCache.clear();
+    }
+    return _candidatesCache[key] = _resolve(item);
+  }
+
+  /// Most results [candidatesFor] keeps; on overflow it starts over.
+  @visibleForTesting
+  static const int candidatesCacheLimit = 1024;
+
+  /// How many results [candidatesFor] keeps right now.
+  @visibleForTesting
+  static int get candidatesCacheSize => _candidatesCache.length;
+
+  /// Forgets all results of [candidatesFor].
+  @visibleForTesting
+  static void clearCandidatesCache() => _candidatesCache.clear();
+
+  List<ArticleImageSource> _resolve(ShoppingItemModel item) {
     final key = illustrationKeyFor(item.name);
     final code = item.barcode?.trim() ?? '';
     final category = _categoryOf(item);
-    return [
+    return List.unmodifiable(<ArticleImageSource>[
       if (key != null) IllustrationImage(key),
       if (isValidBarcode(code)) OffPhotoImage(code),
       if (category != null) CategorySymbolImage(category),
       const NeutralImage(),
-    ];
+    ]);
   }
 
   /// The illustration key for [name]: the normalized name, then the name
@@ -138,7 +216,7 @@ class ArticleImageResolver {
     if (normalized.isEmpty) return null;
     final words = normalized
         .split(' ')
-        .where((w) => !RegExp(r'^\d+$').hasMatch(w))
+        .where((w) => !_digitsOnly.hasMatch(w))
         .toList();
     for (final candidate in [
       normalized,
@@ -154,7 +232,7 @@ class ArticleImageResolver {
   static String? _categoryOf(ShoppingItemModel item) {
     final raw = (item.categoryId ?? item.category)?.trim() ?? '';
     if (raw.isEmpty) return null;
-    if (Categories.allIds.contains(raw)) return raw;
+    if (Categories.allIdSet.contains(raw)) return raw;
     return Categories.getIdByName(raw, 'de') ??
         Categories.getIdByName(raw, 'en') ??
         customCategory;

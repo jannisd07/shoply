@@ -127,12 +127,51 @@ class ShoppingModeView extends StatefulWidget {
 
 /// A checked row that still stands in its aisle. Each has its own timer
 /// (no wall clock, so it behaves the same under test time).
+/// What an aisle row is built from (see `_rows`).
+typedef _RowInputs = ({
+  ShoppingItemModel item,
+  bool appear,
+  bool? byOther,
+  bool? leaving,
+});
+
 class _Hold {
   _Hold({required this.byOther});
 
   final bool byOther;
   bool leaving = false;
   Timer? timer;
+}
+
+/// What the shopping mode derives from its items: counts, the aisles and
+/// the cart. Recomputed only when one of its inputs changes.
+class _ShoppingDerived {
+  _ShoppingDerived({
+    required this.source,
+    required this.order,
+    required this.language,
+    required this.heldIds,
+    required this.total,
+    required this.done,
+    required this.inAisle,
+    required this.inCart,
+    required this.aisles,
+    required this.aisleIds,
+  });
+
+  // Inputs.
+  final List<ShoppingItemModel>? source;
+  final ShoppingAisleOrder order;
+  final String language;
+  final Set<String> heldIds;
+
+  // Results.
+  final int total;
+  final int done;
+  final List<ShoppingItemModel> inAisle;
+  final List<ShoppingItemModel> inCart;
+  final List<ShoppingAisle> aisles;
+  final Set<String> aisleIds;
 }
 
 class _ShoppingModeViewState extends State<ShoppingModeView> {
@@ -145,6 +184,16 @@ class _ShoppingModeViewState extends State<ShoppingModeView> {
   /// Ids shown in the aisles in the last build; null before the first one.
   Set<String>? _aisleIds;
 
+  /// The last result of [_derive]; a check causes about three builds, which
+  /// reuse it while items, held rows, order and language stay the same.
+  _ShoppingDerived? _derived;
+
+  /// The aisle rows of the last builds by item id, with what they were
+  /// built from. A check rebuilds the view about three times; rows whose
+  /// item and hold did not change come back as the same widget, so
+  /// Flutter skips them instead of rebuilding every row (G10).
+  final Map<String, (_RowInputs, Widget)> _rows = {};
+
   bool _cartOpen = false;
   bool _finishing = false;
   bool _reduced = false;
@@ -156,11 +205,17 @@ class _ShoppingModeViewState extends State<ShoppingModeView> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = context.reduceMotion;
+    // Language or text size: the rows read them, build them again.
+    _rows.clear();
   }
 
   @override
   void didUpdateWidget(covariant ShoppingModeView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.showImages != widget.showImages ||
+        oldWidget.listId != widget.listId) {
+      _rows.clear();
+    }
     final before = oldWidget.items;
     final now = widget.items;
     if (before == null || now == null || identical(before, now)) return;
@@ -182,6 +237,7 @@ class _ShoppingModeViewState extends State<ShoppingModeView> {
       if (!present.contains(id)) _drop(id);
     }
     _ownChanges.removeWhere((id, _) => !present.contains(id));
+    _rows.removeWhere((id, _) => !present.contains(id));
     if (byOthers.isEmpty) return;
     for (final item in byOthers) {
       _hold(item.id, byOther: true);
@@ -322,7 +378,62 @@ class _ShoppingModeViewState extends State<ShoppingModeView> {
 
   // ------------------------------------------------------------- building
 
+  /// Counts, aisles and cart for [items]; reuses the last result when the
+  /// items list (by identity), the held row ids, [ShoppingModeView.order]
+  /// (by identity) and [language] are unchanged.
+  _ShoppingDerived _derive(List<ShoppingItemModel>? items, String language) {
+    final last = _derived;
+    if (last != null &&
+        identical(last.source, items) &&
+        identical(last.order, widget.order) &&
+        last.language == language &&
+        last.heldIds.length == _held.length &&
+        _held.keys.every(last.heldIds.contains)) {
+      return last;
+    }
+    final all = items ?? const <ShoppingItemModel>[];
+    final inAisle = [
+      for (final i in all)
+        if (!i.isChecked || _held.containsKey(i.id)) i,
+    ];
+    final inCart = [
+      for (final i in all)
+        if (i.isChecked && !_held.containsKey(i.id)) i,
+    ]..sort(_newestCheckFirst);
+    return _derived = _ShoppingDerived(
+      source: items,
+      order: widget.order,
+      language: language,
+      heldIds: {..._held.keys},
+      total: all.length,
+      done: all.where((i) => i.isChecked).length,
+      inAisle: inAisle,
+      inCart: inCart,
+      aisles: shoppingAisles(
+        inAisle,
+        order: widget.order,
+        languageCode: language,
+      ),
+      aisleIds: {for (final i in inAisle) i.id},
+    );
+  }
+
   Widget _row(ShoppingItemModel item, {required bool appear}) {
+    final hold = _held[item.id];
+    final inputs = (
+      item: item,
+      appear: appear,
+      byOther: hold?.byOther,
+      leaving: hold?.leaving,
+    );
+    final cached = _rows[item.id];
+    if (cached != null && cached.$1 == inputs) return cached.$2;
+    final row = _buildRow(item, appear: appear);
+    _rows[item.id] = (inputs, row);
+    return row;
+  }
+
+  Widget _buildRow(ShoppingItemModel item, {required bool appear}) {
     final hold = _held[item.id];
     final byOther = hold?.byOther ?? false;
     final edit = context.tr('common_edit_item');
@@ -417,25 +528,14 @@ class _ShoppingModeViewState extends State<ShoppingModeView> {
     final colors = context.colors;
     final items = widget.items;
     final language = Localizations.localeOf(context).languageCode;
-    final all = items ?? const <ShoppingItemModel>[];
-    final total = all.length;
-    final done = all.where((i) => i.isChecked).length;
-
-    final inAisle = [
-      for (final i in all)
-        if (!i.isChecked || _held.containsKey(i.id)) i,
-    ];
-    final inCart = [
-      for (final i in all)
-        if (i.isChecked && !_held.containsKey(i.id)) i,
-    ]..sort(_newestCheckFirst);
-    final aisles = shoppingAisles(
-      inAisle,
-      order: widget.order,
-      languageCode: language,
-    );
+    final derived = _derive(items, language);
+    final total = derived.total;
+    final done = derived.done;
+    final inAisle = derived.inAisle;
+    final inCart = derived.inCart;
+    final aisles = derived.aisles;
     final previous = _aisleIds;
-    _aisleIds = {for (final i in inAisle) i.id};
+    _aisleIds = derived.aisleIds;
     bool appears(ShoppingItemModel i) =>
         previous != null && !previous.contains(i.id);
 

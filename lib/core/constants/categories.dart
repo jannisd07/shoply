@@ -145,12 +145,36 @@ class Categories {
     return all.map((cat) => cat.getName(languageCode)).toList();
   }
 
-  static List<String> get allIds => all.map((cat) => cat.id).toList();
+  /// The built-in category IDs in [all]'s order; computed once (unmodifiable).
+  static final List<String> allIds = List.unmodifiable(
+    all.map((cat) => cat.id),
+  );
+
+  /// [allIds] as a set, for `contains` on hot paths.
+  static final Set<String> allIdSet = Set.unmodifiable(allIds);
+
+  /// Punctuation [getIdByName] ignores.
+  static final RegExp _punctuation = RegExp(r'[.,!?;:]');
+
+  /// Most names per language [getIdByName] remembers; on overflow it starts
+  /// over.
+  static const int _idByNameCacheLimit = 512;
+
+  /// Results of [getIdByName] per language code and name, misses (null)
+  /// included. [all] is `const`, so a result never goes stale.
+  static final Map<String, Map<String, String?>> _idByNameCache = {};
 
   static String? getIdByName(String name, String languageCode) {
+    final cache = _idByNameCache.putIfAbsent(languageCode, () => {});
+    if (cache.containsKey(name)) return cache[name];
+    if (cache.length >= _idByNameCacheLimit) cache.clear();
+    return cache[name] = _findIdByName(name, languageCode);
+  }
+
+  static String? _findIdByName(String name, String languageCode) {
     try {
       // Normalize the input name (trim, lowercase, remove punctuation)
-      final normalizedInput = name.trim().toLowerCase().replaceAll(RegExp(r'[.,!?;:]'), '');
+      final normalizedInput = name.trim().toLowerCase().replaceAll(_punctuation, '');
       
       // Try exact match first
       for (final cat in all) {
@@ -162,7 +186,7 @@ class Categories {
       
       // Try normalized match
       for (final cat in all) {
-        final catName = cat.getName(languageCode).toLowerCase().replaceAll(RegExp(r'[.,!?;:]'), '');
+        final catName = cat.getName(languageCode).toLowerCase().replaceAll(_punctuation, '');
         if (catName == normalizedInput) {
           return cat.id;
         }

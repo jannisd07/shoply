@@ -106,17 +106,24 @@ bool articleImagesShown(BuildContext context, WidgetRef ref) =>
 /// use this to start hairlines at the text edge.
 bool articleImagePossible(WidgetRef ref, ShoppingItemModel item) {
   final symbols = ref.watch(articleCategorySymbolsProvider);
-  return ref
-      .watch(articleImageResolverProvider)
-      .candidatesFor(item)
-      .any(
-        (c) => switch (c) {
-          IllustrationImage() || OffPhotoImage() => true,
-          CategorySymbolImage(:final categoryId) => symbols[categoryId] != null,
-          NeutralImage() => false,
-        },
-      );
+  return _hasPicture(
+    ref.watch(articleImageResolverProvider).candidatesFor(item),
+    symbols,
+  );
 }
+
+/// Whether one of [candidates] is a real picture: an illustration, a photo
+/// or a category symbol that exists in [symbols].
+bool _hasPicture(
+  List<ArticleImageSource> candidates,
+  Map<String, AvoIconData> symbols,
+) => candidates.any(
+  (c) => switch (c) {
+    IllustrationImage() || OffPhotoImage() => true,
+    CategorySymbolImage(:final categoryId) => symbols[categoryId] != null,
+    NeutralImage() => false,
+  },
+);
 
 /// Whether the rows of [items] show pictures: [articleImagesShown] and at
 /// least one item can have one.
@@ -176,10 +183,15 @@ class ArticleImage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!articleImagesShown(context, ref)) return const SizedBox.shrink();
+    // Once per build: the same check as [articleImagePossible], without
+    // resolving the candidates a second time.
     final candidates = ref
         .watch(articleImageResolverProvider)
         .candidatesFor(item);
-    final hasPicture = articleImagePossible(ref, item);
+    final hasPicture = _hasPicture(
+      candidates,
+      ref.watch(articleCategorySymbolsProvider),
+    );
     final icon = neutralIcon ?? AvoIcons.bag;
     if (!hasPicture) {
       // Nothing for this item. Rows of a section where other items have a

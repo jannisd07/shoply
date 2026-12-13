@@ -7,6 +7,7 @@ import 'package:shoply/data/models/shopping_item_model.dart';
 import 'package:shoply/data/models/store_offer.dart';
 import 'package:shoply/presentation/providers/offer_display_prefs_provider.dart';
 import 'package:shoply/presentation/providers/price_comparison_provider.dart';
+import 'package:shoply/presentation/screens/lists/widgets/shopping_mode_aisles.dart';
 import 'package:shoply/presentation/screens/lists/widgets/shopping_mode_view.dart';
 import 'package:shoply/presentation/widgets/design/app_button.dart';
 import 'package:shoply/presentation/widgets/design/undo_toast.dart';
@@ -66,6 +67,9 @@ class _HostState extends State<_Host> {
   int finishes = 0;
   int closes = 0;
   int retries = 0;
+  ShoppingAisleOrder order = const ShoppingAisleOrder();
+
+  void setOrder(ShoppingAisleOrder value) => setState(() => order = value);
 
   void set(String id, bool checked) => setState(() {
     items = [
@@ -79,6 +83,7 @@ class _HostState extends State<_Host> {
     listId: 'l1',
     title: 'Wocheneinkauf',
     items: items,
+    order: order,
     companions: widget.companions,
     offline: widget.offline,
     loadFailed: widget.loadFailed,
@@ -392,6 +397,51 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(find.text('Bananen'), findsNothing);
+    await _settle(tester);
+  });
+
+  testWidgets('a new aisle order re-sorts the aisles, items unchanged', (
+    tester,
+  ) async {
+    final host = await _pump(tester, _Host(items: _week));
+    double top(String heading) => tester.getTopLeft(find.text(heading)).dy;
+    expect(top('FRUITS & VEGETABLES'), lessThan(top('DAIRY PRODUCTS')));
+
+    final items = host.items;
+    host.setOrder(
+      const ShoppingAisleOrder(categoryOrder: ['dairy', 'fruits_vegetables']),
+    );
+    await tester.pump();
+    expect(identical(host.items, items), isTrue);
+    expect(top('DAIRY PRODUCTS'), lessThan(top('FRUITS & VEGETABLES')));
+  });
+
+  testWidgets('two quick checks: both held, then both in the cart', (
+    tester,
+  ) async {
+    final host = await _pump(tester, _Host(items: _week));
+    await tester.tap(find.text('Bananen'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('Gurken'));
+    await tester.pump();
+    expect(host.saved, ['Bananen:true', 'Gurken:true']);
+    expect(find.text('Bananen'), findsOneWidget);
+    expect(find.text('Gurken'), findsOneWidget);
+    expect(_progress('3 of 4 done'), findsOneWidget);
+
+    // Both holds (0.6 s each) are over.
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(find.text('Bananen'), findsNothing);
+    expect(find.text('Gurken'), findsNothing);
+    expect(find.text('FRUITS & VEGETABLES'), findsNothing);
+    expect(find.text('DAIRY PRODUCTS'), findsOneWidget);
+
+    await tester.tap(find.text('IN THE CART'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bananen'), findsOneWidget);
+    expect(find.text('Gurken'), findsOneWidget);
+    expect(find.text('Eier'), findsOneWidget);
     await _settle(tester);
   });
 }

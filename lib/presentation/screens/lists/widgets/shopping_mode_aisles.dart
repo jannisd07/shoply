@@ -72,7 +72,7 @@ String shoppingCategoryOf(
   if (CustomCategory.isCustomId(raw)) {
     return customIds.contains(raw) ? raw : 'other';
   }
-  if (Categories.allIds.contains(raw)) return raw;
+  if (Categories.allIdSet.contains(raw)) return raw;
   return Categories.getIdByName(raw, languageCode) ?? 'other';
 }
 
@@ -85,9 +85,10 @@ List<ShoppingAisle> shoppingAisles(
   required String languageCode,
 }) {
   final customById = {for (final c in order.customCategories) c.id: c};
+  final customIds = customById.keys.toSet();
   final byCategory = <String, List<ShoppingItemModel>>{};
   for (final item in items) {
-    final id = shoppingCategoryOf(item, customById.keys.toSet(), languageCode);
+    final id = shoppingCategoryOf(item, customIds, languageCode);
     (byCategory[id] ??= []).add(item);
   }
 
@@ -305,12 +306,15 @@ class ShoppingRowMotion extends StatefulWidget {
 
 class _ShoppingRowMotionState extends State<ShoppingRowMotion>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _shown = AnimationController(
-    vsync: this,
-    value: widget.appear ? 0 : 1,
-  );
+  late final AnimationController _shown;
   bool _started = false;
   bool _reduced = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shown = AnimationController(vsync: this, value: widget.appear ? 0 : 1);
+  }
 
   @override
   void didChangeDependencies() {
