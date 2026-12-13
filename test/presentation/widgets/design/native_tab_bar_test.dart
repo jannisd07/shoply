@@ -5,11 +5,13 @@
 // draws.
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shoply/core/design/design.dart';
 import 'package:shoply/presentation/widgets/design/native_tab_bar.dart';
+import 'package:shoply/presentation/widgets/design/success_moment.dart';
 
 import '../../../layout/layout_matrix.dart';
 
@@ -180,6 +182,18 @@ Future<_FakeNative> _pump(
   await tester.pump();
   expect(fake.id, isNotNull, reason: 'platform view requested');
   return fake;
+}
+
+/// Answers the platform channel (haptics) the success moment calls.
+void _silencePlatform(WidgetTester tester) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (_) async => null,
+  );
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
 }
 
 double _barHeight(WidgetTester tester) =>
@@ -458,7 +472,7 @@ void main() {
       expect(update['selectedIndex'], 1);
     }, variant: _iOS);
 
-    testWidgets('a failed update is sent again on the next rebuild', (
+    testWidgets('a failed update is sent again after the next frame', (
       tester,
     ) async {
       var failures = 0;
@@ -483,13 +497,9 @@ void main() {
         ),
       );
       await tester.pump();
-      // The update sent right after creation failed.
+      // The update sent right after creation failed; the check after the
+      // next frame sends the same params again, no rebuild needed.
       expect(failures, 1);
-      expect(native.updates, hasLength(1));
-
-      // Same params: sent again, because the last one never arrived.
-      setOuter(() {});
-      await tester.pump();
       expect(native.updates, hasLength(2));
       expect(native.updates.last.arguments, native.updates.first.arguments);
 
@@ -552,47 +562,279 @@ void main() {
       variant: _iOS,
     );
 
-    testWidgets(
-      'interactive: off while a route covers the bar, on again after pop',
-      (tester) async {
-        tester.view.physicalSize = const Size(402 * 3, kLayoutHeight * 3);
-        tester.view.devicePixelRatio = 3;
-        addTearDown(tester.view.reset);
-        final native = _FakeNative();
-        addTearDown(native.dispose);
-        final navigator = GlobalKey<NavigatorState>();
-        await tester.pumpWidget(
-          MaterialApp(
-            navigatorKey: navigator,
-            home: Stack(
-              children: [
-                Positioned(left: 0, right: 0, bottom: 0, child: _bar()),
-              ],
+    group('covered: Flutter content over the capsule', () {
+      Object? lastCovered(_FakeNative native) =>
+          (native.updates.last.arguments as Map)['covered'];
+
+      testWidgets(
+        'a full-screen route covers the bar while it slides in, leaves it '
+        'unpainted (not covered) once it is up, and the pop uncovers it in its '
+        'first frame, not after the exit animation',
+        (tester) async {
+          tester.view.physicalSize = const Size(402 * 3, kLayoutHeight * 3);
+          tester.view.devicePixelRatio = 3;
+          addTearDown(tester.view.reset);
+          final native = _FakeNative();
+          addTearDown(native.dispose);
+          final navigator = GlobalKey<NavigatorState>();
+          await tester.pumpWidget(
+            MaterialApp(
+              navigatorKey: navigator,
+              home: Stack(
+                children: [
+                  Positioned(left: 0, right: 0, bottom: 0, child: _bar()),
+                ],
+              ),
             ),
-          ),
-        );
-        await tester.pump();
-        expect(native.creationParams!['interactive'], isTrue);
+          );
+          await tester.pump();
+          expect(native.creationParams!['covered'], isFalse);
+          expect(lastCovered(native), isFalse);
 
-        Object? lastInteractive() =>
-            (native.updates.last.arguments as Map)['interactive'];
+          // Like the cooking mode: a cover from the bottom on the root
+          // navigator.
+          unawaited(
+            navigator.currentState!.push(
+              CupertinoPageRoute<void>(
+                fullscreenDialog: true,
+                builder: (_) => const ColoredBox(color: Color(0xFF000000)),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(
+            lastCovered(native),
+            isTrue,
+            reason: 'covered from the first frame',
+          );
+          await tester.pumpAndSettle();
+          expect(
+            lastCovered(native),
+            isFalse,
+            reason:
+                'offstage under the opaque route the bar is not painted; it '
+                'must come back on the direct path, not the delayed one',
+          );
+          expect(find.byType(NativeTabBar), findsNothing);
 
-        // A full-screen route on top (dialogs are routes too): Flutter's
-        // touch delay is off natively, so the bar must stop taking taps.
+          navigator.currentState!.pop();
+          await tester.pump();
+          expect(
+            lastCovered(native),
+            isFalse,
+            reason:
+                'the leaving route ignores touches from the start of the '
+                'pop, so a tap on a tab must already reach the bar',
+          );
+          await tester.pumpAndSettle();
+          expect(lastCovered(native), isFalse);
+        },
+        variant: _iOS,
+      );
+
+      testWidgets('a dialog covers the bar until it is closed', (tester) async {
+        final native = await _pump(tester, _bar());
         unawaited(
-          navigator.currentState!.push(
-            MaterialPageRoute<void>(builder: (_) => const SizedBox()),
+          showDialog<void>(
+            context: tester.element(find.byType(NativeTabBar)),
+            builder: (_) => const Center(child: Text('Sicher?')),
           ),
         );
         await tester.pumpAndSettle();
-        expect(lastInteractive(), isFalse);
+        expect(lastCovered(native), isTrue);
 
-        navigator.currentState!.pop();
+        Navigator.of(tester.element(find.text('Sicher?'))).pop();
         await tester.pumpAndSettle();
-        expect(lastInteractive(), isTrue);
-      },
-      variant: _iOS,
-    );
+        expect(lastCovered(native), isFalse);
+      }, variant: _iOS);
+
+      testWidgets(
+        'the success moment (an overlay entry, no route) covers the bar while '
+        'it shows',
+        (tester) async {
+          _silencePlatform(tester);
+          final native = await _pump(tester, _bar());
+          var gone = false;
+          unawaited(
+            showSuccessMoment(
+              tester.element(find.byType(NativeTabBar)),
+              title: 'Einkauf gespeichert.',
+            ).then((_) => gone = true),
+          );
+          await tester.pump();
+          expect(lastCovered(native), isTrue);
+
+          for (var i = 0; i < 30 && !gone; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          await tester.pump();
+          expect(gone, isTrue);
+          expect(lastCovered(native), isFalse);
+        },
+        variant: _iOS,
+      );
+
+      testWidgets(
+        'content over part of the capsule covers it; content above the '
+        'capsule, in the headroom or see-through over it does not',
+        (tester) async {
+          final native = await _pump(
+            tester,
+            _bar(),
+            native: _FakeNative(
+              answer: (call) => call.method == 'metrics' ? _metricsMap : null,
+            ),
+          );
+          await tester.pump();
+          final overlay = Overlay.of(
+            tester.element(find.byType(NativeTabBar)),
+            rootOverlay: true,
+          );
+          final barTop = tester.getTopLeft(find.byType(NativeTabBar)).dy;
+
+          Future<bool?> coveredWith(Widget layer) async {
+            final entry = OverlayEntry(builder: (_) => layer);
+            overlay.insert(entry);
+            await tester.pump();
+            final covered = lastCovered(native) as bool?;
+            entry.remove();
+            entry.dispose();
+            await tester.pump();
+            expect(lastCovered(native), isFalse);
+            return covered;
+          }
+
+          Widget tappable({double? top, double? bottom, double? height}) =>
+              Positioned(
+                left: 0,
+                right: 0,
+                top: top,
+                bottom: bottom,
+                height: height,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {},
+                ),
+              );
+
+          // A toast resting above the bar.
+          expect(
+            await coveredWith(
+              Stack(children: [tappable(top: barTop - 80, height: 60)]),
+            ),
+            isFalse,
+          );
+          // Only the lens headroom above the capsule (14 pt).
+          expect(
+            await coveredWith(
+              Stack(children: [tappable(top: barTop, height: 12)]),
+            ),
+            isFalse,
+          );
+          // A toast whose lower edge just reaches over the capsule's top.
+          expect(
+            await coveredWith(
+              Stack(children: [tappable(top: barTop - 40, height: 58)]),
+            ),
+            isTrue,
+          );
+          // Something over the rounded right end only.
+          expect(
+            await coveredWith(
+              Stack(
+                children: [
+                  Positioned(
+                    right: 0,
+                    width: 30,
+                    top: barTop,
+                    height: 97,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {},
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            isTrue,
+          );
+          // A layer that ignores touches.
+          expect(
+            await coveredWith(
+              const IgnorePointer(
+                child: ColoredBox(
+                  color: Color(0xFF000000),
+                  child: SizedBox.expand(),
+                ),
+              ),
+            ),
+            isFalse,
+          );
+          // A toast rising through the lower part of the capsule.
+          expect(
+            await coveredWith(
+              Stack(children: [tappable(top: barTop + 60, height: 80)]),
+            ),
+            isTrue,
+          );
+          // A see-through layer over everything that lets touches through.
+          expect(
+            await coveredWith(
+              GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () {},
+                child: const SizedBox.expand(),
+              ),
+            ),
+            isFalse,
+          );
+        },
+        variant: _iOS,
+      );
+
+      testWidgets(
+        'a bar offstage under the keyboard is not covered, and covered again '
+        'when it comes back under a dialog',
+        (tester) async {
+          var offstage = false;
+          late StateSetter setOuter;
+          final native = await _pump(
+            tester,
+            StatefulBuilder(
+              builder: (context, setState) {
+                setOuter = setState;
+                return Offstage(offstage: offstage, child: _bar());
+              },
+            ),
+          );
+          unawaited(
+            showDialog<void>(
+              context: tester.element(find.byType(NativeTabBar)),
+              builder: (_) => const Center(child: Text('Name')),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(lastCovered(native), isTrue);
+
+          // The keyboard comes up: the shell takes the bar offstage.
+          setOuter(() => offstage = true);
+          await tester.pump();
+          await tester.pump();
+          expect(lastCovered(native), isFalse);
+
+          // The keyboard goes, the dialog is still there.
+          setOuter(() => offstage = false);
+          await tester.pump();
+          await tester.pump();
+          expect(lastCovered(native), isTrue);
+
+          Navigator.of(tester.element(find.text('Name'))).pop();
+          await tester.pumpAndSettle();
+          expect(lastCovered(native), isFalse);
+        },
+        variant: _iOS,
+      );
+    });
 
     testWidgets(
       'implausible capsule: the whole bar takes touches, the headroom stays '

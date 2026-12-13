@@ -19,8 +19,8 @@ import UIKit
 /// Contract with Dart (`lib/presentation/widgets/design/native_tab_bar.dart`):
 /// - creation params and `update`: `items` (list of maps with `title`,
 ///   `symbol`, `selectedSymbol`, `accessibilityId`), `selectedIndex`, `tint`
-///   (ARGB int), `style` (`light`/`dark`), `interactive` (bool, default
-///   true; false while Flutter content covers the bar, see `PinnedTabBar`).
+///   (ARGB int), `style` (`light`/`dark`), `covered` (bool, default false;
+///   true while Flutter content lies over the capsule, see `PinnedTabBar`).
 /// - `metrics` (call): returns the last metrics map, `{}` until measured.
 /// - native → Dart `didSelect` (int): the person tapped a tab, also the one
 ///   that is already selected (Dart then goes to that tab's root).
@@ -113,32 +113,49 @@ private final class PinnedTabBar: UITabBar {
     /// the platform channel. A short tap can end before that answer, above
     /// all the first one after launch, and the iOS 27 tab bar then drops it
     /// (simulator 27.0: first tap after launch lost 3 of 3 with the delay,
-    /// 3 of 3 arrived without it). Dart takes every touch on the capsule
-    /// anyway (`EagerGestureRecognizer`), so the delay buys nothing here and
-    /// is switched off for this view only. Flutter content covering the bar
-    /// (a full-screen route, a dialog) is handled by `interactive` instead.
+    /// 3 of 3 arrived without it). While nothing in Flutter lies over the
+    /// capsule, Dart takes every touch on it anyway (`EagerGestureRecognizer`),
+    /// so the delay buys nothing and is off. While Flutter content covers
+    /// the capsule (`covered`: a route, a dialog, an overlay entry) it is on
+    /// again: Flutter decides each touch, and a touch meant for that content
+    /// never reaches the bar, while one Flutter gives to the bar still does.
     /// Flutter 3.47 has the supported way (`doNotBlockGesture`); until then
-    /// the private class is matched by name, and without it nothing changes.
+    /// the private classes are matched by name, and without them nothing
+    /// changes.
+    var flutterDecides = false {
+        didSet {
+            if flutterDecides != oldValue { applyTouchDelay() }
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
-        // Only Flutter's interceptor around this view (the container's
-        // superview), never anything further up.
+        applyTouchDelay()
+        #if DEBUG
+        if flutterTouchDelay().isEmpty {
+            NSLog("⚠️ [TabBar] Flutter's delaying recognizer not found, taps may lag")
+        }
+        #endif
+    }
+
+    private func applyTouchDelay() {
+        flutterTouchDelay().forEach { $0.isEnabled = flutterDecides }
+    }
+
+    /// The delaying recognizer of Flutter's interceptor around this view
+    /// (the container's superview), never anything further up.
+    private func flutterTouchDelay() -> [UIGestureRecognizer] {
         var view = superview
         while let current = view {
             if NSStringFromClass(type(of: current)).hasSuffix("TouchInterceptingView") {
-                let delaying = (current.gestureRecognizers ?? []).filter {
+                return (current.gestureRecognizers ?? []).filter {
                     NSStringFromClass(type(of: $0)).hasSuffix("DelayingGestureRecognizer")
                 }
-                delaying.forEach { $0.isEnabled = false }
-                if !delaying.isEmpty { return }
-                break
             }
             view = current.superview
         }
-        #if DEBUG
-        NSLog("⚠️ [TabBar] Flutter's delaying recognizer not found, taps may lag")
-        #endif
+        return []
     }
 }
 
@@ -162,7 +179,7 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
     static let lensHeadroom: CGFloat = 14
 
     private let container: TabBarContainer
-    private let bar: UITabBar = PinnedTabBar()
+    private let bar = PinnedTabBar()
     private let channel: FlutterMethodChannel
     private var itemSpecs: [[String: Any]] = []
     private var selectedIndex = 0
@@ -237,12 +254,12 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
         if let index = args["selectedIndex"] as? Int {
             selectedIndex = index
         }
-        if let interactive = args["interactive"] as? Bool {
-            // Off while a Flutter route or dialog covers the bar: Flutter's
-            // touch delay is switched off for this view (`PinnedTabBar`), so
-            // the bar would otherwise take taps meant for that content.
-            bar.isUserInteractionEnabled = interactive
-            bar.accessibilityElementsHidden = !interactive
+        if let covered = args["covered"] as? Bool {
+            // Flutter content over the capsule: Flutter decides each touch
+            // again (`PinnedTabBar.flutterDecides`), and VoiceOver skips the
+            // bar like the rest of what lies underneath.
+            bar.flutterDecides = covered
+            bar.accessibilityElementsHidden = covered
         }
         if let specs = args["items"] as? [[String: Any]],
            !Self.sameItems(specs, itemSpecs) {

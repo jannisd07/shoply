@@ -308,6 +308,20 @@ class _NativeTabBarState extends State<NativeTabBar> {
   /// What the native side was last sent; null sends on the next build.
   Map<String, Object?>? _sent;
 
+  /// The parameters of the last build, without [_covered].
+  Map<String, Object?> _built = const {};
+
+  /// Whether Flutter content lies over the capsule; see [_probe].
+  bool _covered = false;
+
+  final _regionKey = GlobalKey();
+  int? _viewId;
+
+  /// False while the bar's route is offstage under an opaque one (the
+  /// overlay turns its tickers off): the bar is not painted then.
+  bool _onstage = true;
+  bool _probeScheduled = false;
+
   /// Runs until the view is created, then until it answers `metrics`.
   Timer? _watchdog;
   bool _reportedUnavailable = false;
@@ -323,18 +337,55 @@ class _NativeTabBarState extends State<NativeTabBar> {
       _unavailableTimeout,
       () => _reportUnavailable('the platform view was not created'),
     );
+    _scheduleProbe();
   }
 
-  Map<String, Object?> _params(BuildContext context) => {
+  Map<String, Object?> _buildParams(BuildContext context) => {
     'items': [for (final item in widget.items) item.toMap()],
     'selectedIndex': widget.selectedIndex,
     'tint': context.colors.tint.toARGB32(),
     'style': Theme.of(context).brightness == Brightness.dark ? 'dark' : 'light',
-    // False while a route or dialog lies on top of the bar's route: the
-    // native side has switched off Flutter's touch delay for the bar, so it
-    // must not take taps meant for that content.
-    'interactive': ModalRoute.isCurrentOf(context) ?? true,
   };
+
+  Map<String, Object?> get _params => {..._built, 'covered': _covered};
+
+  /// After every frame: would Flutter give a touch on the capsule to other
+  /// content (a route, a dialog, an overlay entry such as the success moment
+  /// or a toast)? The native side has switched off Flutter's touch delay for
+  /// the bar and turns it back on while `covered`, so Flutter decides those
+  /// touches again. Asking Flutter's own hit test covers every kind of
+  /// content without each one having to report itself, and a leaving route
+  /// (which ignores touches) uncovers the bar in the first frame of its pop.
+  /// A bar that is not painted (offstage under an opaque route or the
+  /// keyboard) is not covered: UIKit has taken it out of the window, and
+  /// when it comes back (the cooking mode pops, the keyboard goes) it must
+  /// come back on the direct path, where a quick first tap is not dropped.
+  /// Post-frame callbacks never schedule a frame, so an idle app costs
+  /// nothing.
+  void _scheduleProbe() {
+    if (_probeScheduled) return;
+    _probeScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback(_probe);
+  }
+
+  void _probe(Duration _) {
+    _probeScheduled = false;
+    if (!mounted) return;
+    _scheduleProbe();
+    final region = _regionKey.currentContext?.findRenderObject();
+    final viewId = _viewId;
+    if (region is! _RenderHitRegion || viewId == null) return;
+    final covered =
+        _onstage &&
+        region.covered(viewId: viewId, columns: widget.items.length);
+    // An update that failed (`_sent` cleared) goes out again here too.
+    if (covered == _covered && (_sent != null || _channel == null)) return;
+    if (covered != _covered && kDebugMode) {
+      debugPrint('🔵 [TabBar] covered: $covered');
+    }
+    _covered = covered;
+    _sync(_params);
+  }
 
   void _onCreated(int id) {
     _watchdog?.cancel();
@@ -343,7 +394,7 @@ class _NativeTabBarState extends State<NativeTabBar> {
     channel.setMethodCallHandler(_handle);
     _channel = channel;
     // Whatever changed between build and creation.
-    _sync(_params(context));
+    _sync(_params);
     _checkAlive();
   }
 
@@ -450,17 +501,21 @@ class _NativeTabBarState extends State<NativeTabBar> {
 
   @override
   Widget build(BuildContext context) {
-    final params = _params(context);
+    _built = _buildParams(context);
+    _viewId = View.maybeOf(context)?.viewId;
+    _onstage = TickerMode.valuesOf(context).enabled;
+    final params = _params;
     if (_channel != null) {
       // After the frame: never call into the platform during build.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _sync(params);
+        if (mounted) _sync(_params);
       });
     }
     final metrics = _metrics;
     return SizedBox(
       height: metrics?.height ?? widget.estimatedHeight,
       child: _HitRegion(
+        key: _regionKey,
         region: metrics?.capsuleRect,
         child: UiKitView(
           viewType: NativeTabBar.viewType,
@@ -481,7 +536,11 @@ class _NativeTabBarState extends State<NativeTabBar> {
 /// view is taller and wider than its capsule; without this the headroom and
 /// the margins would swallow taps meant for the content below.
 class _HitRegion extends SingleChildRenderObjectWidget {
-  const _HitRegion({required this.region, required Widget super.child});
+  const _HitRegion({
+    super.key,
+    required this.region,
+    required Widget super.child,
+  });
 
   /// The part of the box that takes touches; null takes the whole box.
   final Rect? region;
@@ -501,11 +560,75 @@ class _RenderHitRegion extends RenderProxyBox {
 
   Rect? region;
 
+  /// Set while [covered] runs Flutter's hit test; [_reached] records whether
+  /// the test got as far as this bar.
+  bool _probing = false;
+  bool _reached = false;
+
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
-    final region = this.region;
-    if (region != null && !region.contains(position)) return false;
+    final area = region ?? Offset.zero & size;
+    if (!area.contains(position)) return false;
+    // Everything above at this point let the touch through.
+    if (_probing) _reached = true;
     return super.hitTest(result, position: position);
+  }
+
+  /// How far inside the capsule's edges the outer probe points sit, so
+  /// content that only reaches over an edge (a toast sliding in) counts.
+  static const double _edgeInset = 2;
+
+  /// Whether a touch on the capsule would go to other Flutter content: a
+  /// route, a dialog or an overlay entry over the bar. Runs Flutter's own
+  /// hit test, the one that decides where a real touch goes, at the top
+  /// edge, the middle and the bottom edge, each at both ends and under each
+  /// of [columns] tabs, and checks that it gets as far as this bar (a
+  /// see-through layer that lets touches through does not cover it; the
+  /// platform view itself takes every touch that arrives, also before it
+  /// exists). A bar an ancestor does not paint (`Offstage` under the
+  /// keyboard) is never covered.
+  bool covered({required int viewId, required int columns}) {
+    if (!attached || !hasSize || columns < 1 || !_painted) return false;
+    final area = region ?? Offset.zero & size;
+    if (area.width <= 2 * _edgeInset || area.height <= 2 * _edgeInset) {
+      return false;
+    }
+    final inner = area.deflate(_edgeInset);
+    final ys = [inner.top, area.center.dy, inner.bottom];
+    final xs = [
+      inner.left,
+      for (var i = 0; i < columns; i++)
+        area.left + area.width * (i + 0.5) / columns,
+      inner.right,
+    ];
+    final toGlobal = getTransformTo(null);
+    _probing = true;
+    try {
+      for (final y in ys) {
+        for (final x in xs) {
+          _reached = false;
+          RendererBinding.instance.hitTestInView(
+            HitTestResult(),
+            MatrixUtils.transformPoint(toGlobal, Offset(x, y)),
+            viewId,
+          );
+          if (!_reached) return true;
+        }
+      }
+    } finally {
+      _probing = false;
+    }
+    return false;
+  }
+
+  /// Whether every ancestor paints this bar (an `Offstage` does not).
+  bool get _painted {
+    RenderObject child = this;
+    for (var parent = child.parent; parent != null; parent = parent.parent) {
+      if (!parent.paintsChild(child)) return false;
+      child = parent;
+    }
+    return true;
   }
 
   @override
