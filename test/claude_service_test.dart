@@ -316,13 +316,10 @@ void main() {
       expect(error.httpStatus, isNull);
     });
 
-    test('no first event in time gives timeout', () async {
+    test('no answer from the server in time gives timeout', () async {
       final client = MockClient.streaming((request, body) async {
         await body.drain<void>();
-        return http.StreamedResponse(
-          StreamController<List<int>>().stream, // never emits
-          200,
-        );
+        return Completer<http.StreamedResponse>().future; // never answers
       });
 
       final events = await _service(client)
@@ -331,6 +328,27 @@ void main() {
           .toList();
 
       expect((events.single as AvoStreamError).code, 'timeout');
+    });
+
+    test('a quiet 200 (tool-only round) waits for the total limit, not the '
+        'first-event one', () async {
+      final client = MockClient.streaming((request, body) async {
+        await body.drain<void>();
+        return http.StreamedResponse(
+          StreamController<List<int>>().stream, // never emits
+          200,
+        );
+      });
+
+      final watch = Stopwatch()..start();
+      final events = await _service(client)
+          .streamAvo(const {},
+              firstEventTimeout: const Duration(milliseconds: 20),
+              totalTimeout: const Duration(milliseconds: 300))
+          .toList();
+
+      expect((events.single as AvoStreamError).code, 'timeout');
+      expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(250));
     });
 
     test('the total limit cuts a stream that keeps trickling', () async {

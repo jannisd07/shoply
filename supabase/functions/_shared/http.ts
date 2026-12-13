@@ -63,13 +63,16 @@ export function parseLocale(value: unknown, fallback: Locale = "de"): Locale {
   return fallback;
 }
 
-/** Events of a streamed task; `done` is sent by sseResponse itself. */
+/** Events of a streamed task; `started` and `done` are sent by sseResponse itself. */
 export type SseEvent = "text" | "message" | "error";
 export type SseSend = (event: SseEvent, data: unknown) => void;
 
 /**
- * Streams `event: <name>\ndata: <json>\n\n` frames. A thrown error becomes an
- * `error` event `{code, message}`; the stream always ends with `done`.
+ * Streams `event: <name>\ndata: <json>\n\n` frames. The stream always starts with
+ * `started` (so the app hears the answer at once, even when a round only calls
+ * tools and sends no text until `message`) and always ends with `done`. A thrown
+ * error becomes an `error` event `{code, message}`. Apps ignore event names they
+ * don't know, older builds included.
  *
  * `signal` aborts when the app hangs up: forward it to the upstream Claude
  * stream (`stream.abort()`) so it stops generating and billing. Writes after
@@ -92,6 +95,7 @@ export function sseResponse(
           open = false;
         }
       };
+      write("started", {});
       (async () => {
         try {
           await run(write, hangUp.signal);

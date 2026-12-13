@@ -197,14 +197,17 @@ interface Frame {
   data: Record<string, unknown>;
 }
 
+/** The frames after `started`, which every stream must send first. */
 async function readFrames(res: Response): Promise<Frame[]> {
   const text = await res.text();
-  return text.split("\n\n").filter((chunk) => chunk.trim() !== "").map((chunk) => {
+  const frames = text.split("\n\n").filter((chunk) => chunk.trim() !== "").map((chunk) => {
     const lines = chunk.split("\n");
     const event = lines.find((line) => line.startsWith("event: "))!.slice("event: ".length);
     const data = JSON.parse(lines.find((line) => line.startsWith("data: "))!.slice("data: ".length));
     return { event, data };
   });
+  assertEquals(frames[0]?.event, "started");
+  return frames.slice(1);
 }
 
 function deferred<T>() {

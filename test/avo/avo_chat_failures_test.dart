@@ -1,7 +1,7 @@
 // G7 "KI fertig", Teil A: Avo's answer when the edge function `ai` fails.
 // The real path (AvoAssistantService → ClaudeService.streamAvo) against a
 // fake server: every failure ends with its code, nothing hangs (8 s to the
-// first event, a tool that never ends, "Stopp" during a tool), and a failed
+// server's answer, 60 s for a round, a tool that never ends, "Stopp" during a tool), and a failed
 // question leaves no half turn in the history, so "Erneut versuchen" sends
 // the same question once, also after a second 502.
 import 'dart:async';
@@ -25,7 +25,7 @@ import 'package:shoply/presentation/state/language_provider.dart';
 class _Server {
   _Server(this.answers);
 
-  final List<http.StreamedResponse Function()> answers;
+  final List<FutureOr<http.StreamedResponse> Function()> answers;
   final List<Map<String, dynamic>> bodies = [];
 
   http.Client client() => MockClient.streaming((request, body) async {
@@ -33,7 +33,7 @@ class _Server {
       jsonDecode(utf8.decode(await body.toBytes())) as Map<String, dynamic>,
     );
     if (answers.isEmpty) throw StateError('no answer scripted');
-    return answers.removeAt(0)();
+    return await answers.removeAt(0)();
   });
 
   /// The messages the last request sent to the server.
@@ -59,6 +59,10 @@ http.StreamedResponse Function() _events(List<String> chunks) =>
 /// A stream that is opened and never sends anything.
 http.StreamedResponse Function() _silent() =>
     () => http.StreamedResponse(StreamController<List<int>>().stream, 200);
+
+/// The server never answers: no status line, no headers.
+Future<http.StreamedResponse> Function() _noAnswer() =>
+    () => Completer<http.StreamedResponse>().future;
 
 http.StreamedResponse Function() _offline() =>
     () => throw http.ClientException('Connection closed');
@@ -341,8 +345,10 @@ void main() {
     expect(service.debugMessages, isEmpty);
   });
 
-  testWidgets('timeout: no first event within 8 seconds', (tester) async {
-    serve(_Server([_silent()]));
+  testWidgets('timeout: no answer from the server within 8 seconds', (
+    tester,
+  ) async {
+    serve(_Server([_noAnswer()]));
     final ref = await _ref(tester);
     final r = await _ask(
       tester,
@@ -352,6 +358,28 @@ void main() {
       wait: const Duration(seconds: 9),
     );
     expect(r.errorCode, 'timeout');
+    expect(service.debugMessages, isEmpty);
+  });
+
+  testWidgets('a 200 that stays quiet (a round that only calls tools) is no '
+      'timeout after 8 seconds, only after the total 60', (tester) async {
+    serve(_Server([_silent()]));
+    final ref = await _ref(tester);
+    AvoResponse? response;
+    unawaited(service.chat('Hallo', ref: ref).then((r) => response = r));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump();
+    }
+    await tester.pump(const Duration(seconds: 9));
+    await _realTurn(tester);
+    expect(response, isNull, reason: 'the server answered: 8 s is no limit');
+
+    await tester.pump(const Duration(seconds: 52));
+    for (var i = 0; i < 20 && response == null; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+      if (response == null) await _realTurn(tester);
+    }
+    expect(response?.errorCode, 'timeout');
     expect(service.debugMessages, isEmpty);
   });
 

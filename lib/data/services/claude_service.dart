@@ -209,9 +209,13 @@ class ClaudeService {
   /// Streams one Avo turn (task `avo_chat`).
   ///
   /// Ends after `done`, after an [AvoStreamError] (also for HTTP errors and
-  /// timeouts: nothing at all within [firstEventTimeout], or the whole turn
-  /// over [totalTimeout]), when the listener cancels, or on
+  /// timeouts: no answer from the server within [firstEventTimeout], or the
+  /// whole turn over [totalTimeout]), when the listener cancels, or on
   /// [cancelAvoStream]. It never emits a stream error.
+  ///
+  /// [firstEventTimeout] ends with the HTTP 200 (or the first event, if that
+  /// comes sooner): a round that only calls tools sends nothing until its
+  /// `message`, so only [totalTimeout] counts once the server answered.
   Stream<AvoStreamEvent> streamAvo(
     Map<String, dynamic> input, {
     Duration firstEventTimeout = const Duration(seconds: 8),
@@ -383,6 +387,9 @@ class _AvoStreamSession {
         );
         return;
       }
+      // The server answered. A round that only calls tools streams no text
+      // until `message`, so from here only the total limit counts.
+      _firstEventTimer?.cancel();
       _events = response.stream
           .transform(utf8.decoder)
           .transform(const LineSplitter())

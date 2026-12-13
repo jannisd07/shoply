@@ -68,7 +68,7 @@ async function readAll(res: Response): Promise<string> {
   return await res.text();
 }
 
-Deno.test("sseResponse streams named events and always ends with done", async () => {
+Deno.test("sseResponse starts with started, streams named events and always ends with done", async () => {
   const res = sseResponse(async (send) => {
     send("text", { delta: "Hal" });
     await Promise.resolve();
@@ -78,7 +78,8 @@ Deno.test("sseResponse streams named events and always ends with done", async ()
   assertEquals(res.headers.get("access-control-allow-origin"), "*");
   assertEquals(
     await readAll(res),
-    'event: text\ndata: {"delta":"Hal"}\n\n' +
+    "event: started\ndata: {}\n\n" +
+      'event: text\ndata: {"delta":"Hal"}\n\n' +
       'event: text\ndata: {"delta":"lo"}\n\n' +
       "event: done\ndata: {}\n\n",
   );
@@ -89,7 +90,8 @@ Deno.test("sseResponse turns a failure into an error event before done", async (
     throw new AiError("timeout", "slow");
   }, "en");
   const text = await readAll(res);
-  const [errorEvent, doneEvent] = text.trim().split("\n\n");
+  const [startedEvent, errorEvent, doneEvent] = text.trim().split("\n\n");
+  assertEquals(startedEvent, "event: started\ndata: {}");
   assertEquals(errorEvent.split("\n")[0], "event: error");
   const data = JSON.parse(errorEvent.split("\n")[1].slice("data: ".length));
   assertEquals(data.code, "timeout");
@@ -114,6 +116,20 @@ Deno.test("sseResponse aborts the run's signal when the app hangs up", async () 
   await reader.cancel();
   await finished;
   assertEquals(seen?.aborted, true);
+});
+
+Deno.test("sseResponse sends started before the run has said anything", async () => {
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => (release = resolve));
+  const res = sseResponse(async (send) => {
+    await waiting; // a round that only calls tools: nothing until `message`
+    send("message", { content: [], stop_reason: "tool_use" });
+  }, "de");
+  const reader = res.body!.getReader();
+  const first = await reader.read();
+  assertEquals(new TextDecoder().decode(first.value), "event: started\ndata: {}\n\n");
+  release();
+  await reader.cancel();
 });
 
 Deno.test("sseResponse survives a run that fails after the app hung up", async () => {
