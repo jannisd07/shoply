@@ -418,7 +418,9 @@ class AiCategorizationService {
           _cachePut(key, id);
         }
       }
-      _noteSuccess('categorize');
+      // Same guard as `recommend`: a success after a sign-out is not this
+      // account's (the early return above already holds it; kept explicit).
+      if (epoch == _epoch) _noteSuccess('categorize');
       if (answers.isNotEmpty) _persist();
       debugPrint(
           '✅ [AI_CATEGORY] Claude categorized ${answers.length}/${sent.length}');

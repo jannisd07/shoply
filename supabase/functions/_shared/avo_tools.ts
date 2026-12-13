@@ -179,6 +179,9 @@ function tool(spec: ToolSpec): Anthropic.Beta.BetaTool {
 }
 
 const LIST_ID = "List id from get_lists or from the app context.";
+/** add_item_to_list, update_item, move_items: an offline write waits on the phone. */
+const PENDING = " If the result has pending: true, the phone is offline: the change is saved there and goes " +
+  "out once it is back online. Say so; the others on the list don't see it yet.";
 
 /** Appended to every meal plan tool while the module is unreleased. */
 const PLAN_NOT_YET = " The meal plan is not in the app yet: until it is, the app answers that this is not " +
@@ -237,7 +240,7 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
     name: "add_item_to_list",
     description: "Add one item to a shopping list right away; the app shows Undo next to it. For several items, " +
       "call this once per item in the same turn. If the person did not say which list and the app context names " +
-      "none while they have several lists, use ask_pick_list instead.",
+      "none while they have several lists, use ask_pick_list instead." + PENDING,
     strict: true,
     properties: {
       list_id: text(LIST_ID),
@@ -270,7 +273,7 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   tool({
     name: "update_item",
     description: "Change an item: rename it or change its amount, unit or note. Pass null for every field that " +
-      "stays the same. Get the item id from get_list_contents.",
+      "stays the same. Get the item id from get_list_contents." + PENDING,
     strict: true,
     properties: {
       list_id: text(LIST_ID),
@@ -283,7 +286,8 @@ const ALL_TOOLS: readonly Anthropic.Beta.BetaTool[] = Object.freeze([
   }),
   tool({
     name: "move_items",
-    description: "Move items from one list to another. They keep their checked state, category and price.",
+    description: "Move items from one list to another. They keep their checked state, category and price." +
+      PENDING,
     strict: true,
     properties: {
       from_list_id: text("List the items are on now."),

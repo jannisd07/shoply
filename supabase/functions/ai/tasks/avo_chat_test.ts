@@ -423,6 +423,14 @@ Deno.test("calories, weight and goals have their own consent", () => {
   }
 });
 
+Deno.test("list writes say what pending: true means (offline, waits on the phone)", () => {
+  for (const name of ["add_item_to_list", "update_item", "move_items"]) {
+    const tool = avoTools("full").find((t) => t.name === name)!;
+    assertStringIncludes(tool.description!, "pending: true", name);
+    assertStringIncludes(tool.description!, "offline", name);
+  }
+});
+
 Deno.test("a consent taken back mid-conversation ends the conversation: the app must start a new one", () => {
   for (const [flag, key] of [["consent_health", "allergies"], ["consent_body", "modules"]] as const) {
     const shared = { ...CONTEXT, allergies: ["Erdnüsse"], [flag]: true };

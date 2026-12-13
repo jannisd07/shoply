@@ -143,9 +143,14 @@ class AvoErrorSection extends StatelessWidget {
     this.retryAt,
     this.partlyDone = false,
     this.partlyDoneHidden = false,
+    this.offline = false,
   });
 
   final String code;
+
+  /// The device has no connection: `network_error` says "Offline" only
+  /// then; online it says Avo can't be reached.
+  final bool offline;
 
   /// Null hides "Erneut versuchen" (the question was asked again already).
   final VoidCallback? onRetry;
@@ -200,7 +205,11 @@ class AvoErrorSection extends StatelessWidget {
           ),
         );
       case 'network_error':
-        return _retry(context, error, context.tr('avo_offline'));
+        return _retry(
+          context,
+          error,
+          context.tr(offline ? 'avo_offline' : 'avo_err_unreachable'),
+        );
       case 'timeout':
         return _retry(context, error, context.tr('avo_err_timeout'));
       case 'rate_limited':

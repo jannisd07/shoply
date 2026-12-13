@@ -94,7 +94,13 @@ extension AvoListTools on AvoAssistantService {
       unit: unit,
     );
     payloads.add(AvoWidgetPayload.listChange(added));
-    return {'success': true, 'list_id': listId, 'name': name};
+    // Offline the row waits in the queue: Avo must not say others see it.
+    return {
+      'success': true,
+      'list_id': listId,
+      'name': name,
+      'pending': added.pendingOffline,
+    };
   }
 
   /// Puts one item on [listId] the way the list screen does and describes
@@ -269,7 +275,11 @@ extension AvoListTools on AvoAssistantService {
       ref,
     ).updated(listId: listId, before: before, updates: updates);
     if (change != null) payloads.add(AvoWidgetPayload.listChange(change));
-    return {'success': true, 'updated_fields': updates.keys.toList()};
+    return {
+      'success': true,
+      'updated_fields': updates.keys.toList(),
+      'pending': change?.pendingOffline ?? false,
+    };
   }
 
   Future<Map<String, Object?>> _toolMoveItems(
@@ -304,7 +314,12 @@ extension AvoListTools on AvoAssistantService {
         'moved_count': moved,
       };
     }
-    return {'success': true, 'moved_count': moved, 'to_list_id': toListId};
+    return {
+      'success': true,
+      'moved_count': moved,
+      'to_list_id': toListId,
+      'pending': change?.pendingOffline ?? false,
+    };
   }
 
   Future<Map<String, Object?>> _toolCreateList(

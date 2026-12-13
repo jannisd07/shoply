@@ -126,6 +126,7 @@ class AvoTurnView extends ConsumerWidget {
         AvoErrorSection(
           code: turn.errorCode!,
           retryAt: turn.retryAt,
+          offline: offline,
           // "Die Änderungen oben bleiben gespeichert." only for changes the
           // server has; one still in the offline queue is done in part,
           // one it refused is not done at all.

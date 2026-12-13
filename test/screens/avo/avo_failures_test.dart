@@ -223,18 +223,15 @@ void main() {
       );
     });
 
-    testWidgets('network_error mid-answer after a done change: offline, the '
-        'change stays, retry', (tester) async {
+    testWidgets('network_error mid-answer after a done change, online: '
+        'unreachable (not "offline"), the change stays, retry', (tester) async {
       final backend = FakeAvoBackend([
         AvoScript(payloads: [_added()], errorCode: 'network_error'),
         const AvoScript.text('Eier stehen jetzt auch drauf.'),
       ]);
       await _pump(tester, backend);
       await _ask(tester, 'Milch und Eier drauf');
-      expect(
-        find.text("You're offline. Avo needs a connection."),
-        findsOneWidget,
-      );
+      expect(find.text("Avo can't be reached right now."), findsOneWidget);
       expect(find.text(_saved), findsOneWidget);
       expect(find.text('1 added'), findsOneWidget);
       await tester.tap(find.text('Try again'));
@@ -245,8 +242,8 @@ void main() {
       expect(find.text('Eier stehen jetzt auch drauf.'), findsOneWidget);
     });
 
-    testWidgets('network_error after text came: offline with "Try again", '
-        'not "Not sent" (M8)', (tester) async {
+    testWidgets('network_error after text came, online: unreachable with '
+        '"Try again", not "Not sent" (M8)', (tester) async {
       final backend = FakeAvoBackend([
         const AvoScript(deltas: ['Auf deiner'], errorCode: 'network_error'),
         const AvoScript.text('Auf deiner Liste stehen Milch und Eier.'),
@@ -254,10 +251,7 @@ void main() {
       await _pump(tester, backend);
       await _ask(tester, 'Was steht auf meiner Liste?');
       expect(find.text('Not sent'), findsNothing);
-      expect(
-        find.text("You're offline. Avo needs a connection."),
-        findsOneWidget,
-      );
+      expect(find.text("Avo can't be reached right now."), findsOneWidget);
       await tester.tap(find.text('Try again'));
       await settle(tester);
       expect(backend.asked, hasLength(2));

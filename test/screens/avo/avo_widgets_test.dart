@@ -890,5 +890,32 @@ void main() {
       expect(find.text("That didn't work."), findsOneWidget);
       expect(find.text("Avo can't be reached right now."), findsOneWidget);
     });
+
+    testWidgets('network_error says "offline" only when the device is', (
+      tester,
+    ) async {
+      Widget section({required bool offline}) => _host(
+        AvoErrorSection(
+          code: 'network_error',
+          offline: offline,
+          onRetry: () {},
+          onSignIn: () {},
+        ),
+      );
+      await tester.pumpWidget(section(offline: false));
+      expect(find.text("Avo can't be reached right now."), findsOneWidget);
+      expect(
+        find.text("You're offline. Avo needs a connection."),
+        findsNothing,
+      );
+      expect(find.text('Try again'), findsOneWidget);
+
+      await tester.pumpWidget(section(offline: true));
+      expect(
+        find.text("You're offline. Avo needs a connection."),
+        findsOneWidget,
+      );
+      expect(find.text('Try again'), findsOneWidget);
+    });
   });
 }
