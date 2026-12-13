@@ -16,7 +16,7 @@ im Ordner `~/shoply-main` nach `git pull`:
 - [ ] **Secret setzen.** `read -rs` fragt den Schlüssel unsichtbar ab, so landet er weder in der Shell-History noch
       auf dem Bildschirm (einfügen, Enter):
       ```bash
-      read -rs K && supabase secrets set ANTHROPIC_API_KEY="$K" --project-ref rtwzzerhgieyxsijemsd && unset K
+      read -rs K && supabase secrets set ANTHROPIC_API_KEY="$K" --project-ref rtwzzerhgieyxsijemsd; unset K
       supabase secrets list --project-ref rtwzzerhgieyxsijemsd   # Name muss erscheinen
       ```
 - [ ] **Laufende Version sichern.** In einem leeren Ordner **außerhalb** des Repos, sonst überschreibt der Download
@@ -33,11 +33,15 @@ im Ordner `~/shoply-main` nach `git pull`:
          ~/g7-sicherung/supabase/functions/_shared ~/g7-sicherung/supabase/functions/extract-shopping-list/index.ts
       (cd ~/g7-sicherung/supabase/functions/ai && npx --yes deno check --config deno.json index.ts ../extract-shopping-list/index.ts)
       ```
-      **Fehlt etwas oder ist `deno check` rot: nicht deployen**, erst den Commit der laufenden Version notieren. In
-      `supabase functions list --project-ref rtwzzerhgieyxsijemsd` die Spalte `UPDATED_AT` von `ai` ablesen, dann
-      `git log -1 --format='%h %ci %s' --until='<UPDATED_AT>' -- supabase/functions/ai supabase/functions/_shared`.
-      Den Hash hier notieren: `________`. Das ist die beste Annahme: wurde damals ungespeicherter Code deployt, weicht
-      die laufende Version davon ab.
+      **Fehlt etwas oder ist `deno check` rot: nicht deployen**, erst die Commits der laufenden Versionen notieren,
+      für jede Function einzeln. In `supabase functions list --project-ref rtwzzerhgieyxsijemsd` die Spalte
+      `UPDATED_AT` von `ai` und von `extract-shopping-list` ablesen (die Zeit ist UTC, darum das `+0000`), dann:
+      ```bash
+      git log -1 --format='%h %ci %s' --until='<UPDATED_AT von ai> +0000' -- supabase/functions/ai supabase/functions/_shared
+      git log -1 --format='%h %ci %s' --until='<UPDATED_AT von extract-shopping-list> +0000' -- supabase/functions/extract-shopping-list supabase/functions/_shared
+      ```
+      Hashes notieren: `ai` `________`, `extract-shopping-list` `________`. Das ist die beste Annahme: wurde damals
+      ungespeicherter Code deployt, weicht die laufende Version davon ab.
 - [ ] **Tests, dann deployen:**
       ```bash
       (cd supabase/functions/ai && npx --yes deno test --config deno.json --allow-env --allow-net=127.0.0.1 . ../_shared ../extract-shopping-list)
@@ -61,12 +65,14 @@ im Ordner `~/shoply-main` nach `git pull`:
       supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-sicherung
       supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-sicherung
       ```
-      Ohne brauchbare Sicherung vom notierten Commit aus (`<hash>` von oben):
+      Ohne brauchbare Sicherung von den notierten Commits aus (je Function ihr eigener Hash von oben):
       ```bash
-      git worktree add ~/g7-rueckweg <hash>
-      supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-rueckweg
-      supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-rueckweg
-      git worktree remove ~/g7-rueckweg
+      git worktree add ~/g7-rueckweg-ai <hash ai>
+      supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-rueckweg-ai
+      git worktree remove ~/g7-rueckweg-ai
+      git worktree add ~/g7-rueckweg-esl <hash extract-shopping-list>
+      supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd --workdir ~/g7-rueckweg-esl
+      git worktree remove ~/g7-rueckweg-esl
       ```
       Das Secret bleibt dabei gesetzt; die alte Version nutzt es nur, wenn sie es kennt.
 - [ ] Den alten Gemini-Key in Google AI Studio widerrufen (steckt in alten Builds).
