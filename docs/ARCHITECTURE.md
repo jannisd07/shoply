@@ -373,6 +373,9 @@ mit Fokus und leerem Feld ist es gedimmt (nur Haptik), mit Text fügt es hinzu.
   Empfängerin und nur einmal je Rezept und Person (`recipe_rating_pushes`); Texte, die die App selbst baut
   (Beitritt, Kostenteilung, für die alte Function auch die Bewertung), stehen in `translations/notifications.dart`
   und gehen in der App-Sprache des Absenders (`pushLanguageCode()`).
+  Ein Token, das in mehr als einer `users`-Zeile steht, beliefert die Function nie (Doppel-Token-Sperre, G8-Folge);
+  darum leert jedes Abmelden vorher das eigene Token (`SupabaseService.signOut` → `signOutReleasingPushToken`), und
+  das Anmelden setzt es neu (`main.dart`, `signedIn`).
 
 ## Offline und Cache
 

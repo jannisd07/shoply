@@ -108,6 +108,9 @@ Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-
 - Die App tritt per RPC bei, holt Mitgliedernamen, Rezept-Autoren und „hinzugefügt von“ über `PublicProfileService` und
   schickt Pushes per User-ID; fehlen RPC oder neue Function, nimmt sie bis zum Neustart den alten Weg.
   `web/list.html` liest keine Listen mehr mit dem anon key (lief nie). Schritte für den Owner: `OWNER.md` §1.
+- G8-Folge (Sicherheits-Review): Die Push-Function beliefert kein Token, das in mehr als einer `users`-Zeile steht
+  oder kein reines FCM-Token ist (sonst Push mit eigenem Text auf ein fremdes Gerät), und jedes Abmelden leert vorher
+  das eigene Token; Grenzfälle in der G8-Spec, Restrisiko bis (d) in `OWNER.md` §1.
 
 ## 2026-11-27: F3 Angebote, Einkauf abschließen, Verlauf
 

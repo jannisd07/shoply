@@ -169,3 +169,42 @@ OPEN-ISSUES §1, OWNER.md §1. **Nichts wird angewendet oder deployt**; der Owne
 (`npx -y deno@2 test --config supabase/tests/deno.json --allow-read --allow-env supabase/tests/server_rights_test.ts`),
 Deno-Tests der Function, Review-Agent. Kein Simulator nötig (nichts Sichtbares geändert außer Fehlertexten, die es
 schon gibt).
+
+## Folge nach Sicherheits-Review (G8-Folge, 13.12.2026 nachts)
+
+**Fund (vorbestehend, schon in v24):** Bis Stufe 2 (d) liest jedes Konto alle `users.fcm_token` und darf jede Spalte
+der eigenen Zeile schreiben; sich selbst darf man immer einen Push schicken. Wer ein fremdes Token in die eigene Zeile
+(oder in ein zweites eigenes Konto als „Partner“) schreibt, landet mit frei gewähltem Text als Shoply-Push auf dem
+fremden Gerät.
+
+**Entscheidung: Doppel-Token-Sperre in der Function** (`handler.ts`, Kopfkommentar „Shared-token lock“).
+- Ein Token, das in mehr als einer `users`-Zeile steht, wird nie beliefert: user_ids-Weg (auch Bewertungs-Push) und
+  alter Token-Weg (dort 403 „Recipient not allowed“). Prüfabfrage mit service_role über **alle** Zeilen mit dem Token,
+  nicht nur die der Empfänger, in Blöcken zu 20 Tokens (kurze URL). Keine Zeile kann beweisen, dass sie die echte
+  Besitzerin des Geräts ist; darum wird keine bevorzugt (auch nicht die neueste: die wäre die des Angreifers).
+- Ein Token, das kein reines FCM-Token ist (`[A-Za-z0-9_:-]`, höchstens 4096 Zeichen), wird ebenfalls nicht beliefert,
+  damit eine Abwandlung („Token “ mit Leerzeichen) nicht am exakten Vergleich vorbeirutscht.
+- Fail closed: schlägt die Prüfabfrage fehl oder kommt ein Block mit 1000 Zeilen oder mehr zurück (PostgREST kürzt
+  dort, eine zweite Besitzerin könnte fehlen), wird für diese Anfrage nichts gesendet, Antwort 500 „Internal error“.
+- Antwort unverändert: Gesperrte zählen unter `skipped` (die App liest nur die Zahlen). Log zusätzlich
+  `shared_token=` und `bad_token=` (Teile von `skipped`), alter Weg `mode=token result=shared_token|bad_token`; nie
+  Tokens oder Ids. 15 neue/geänderte Deno-Tests (89 insgesamt), gegen den alten Handler alle rot.
+
+**App:** Bisher leerte nur „Abmelden“ im Konto-Bildschirm das Token. Jetzt macht es `SupabaseService.signOut` selbst
+(vor dem signOut mit der noch gültigen Sitzung, höchstens 3 s, Fehler nur geloggt), also auch der Abbruch beim
+Passwort-Zurücksetzen. Hat beim Konto-Löschen Google ein anderes Konto angemeldet, nimmt die App ihr Token dort wieder
+heraus (nur solange es noch das dieses Geräts ist). Anmelden setzt das Token wie bisher neu (`main.dart`, `signedIn`).
+
+**Grenzfälle:**
+- *Ein Gerät, zwei Konten nacheinander:* Wurde das erste Konto ordentlich abgemeldet, ist sein Token leer, das zweite
+  bekommt Pushes. Blieb es stehen (alte Builds, Abmelden offline über 3 s, Sitzung serverseitig beendet, Google-Fall
+  mitten im Speichern), bekommt keines der beiden Konten auf diesem Gerät Pushes, bis eines das Token abgibt (Abmelden,
+  anderes Gerät, Mitteilungen aus). Bewusst hingenommen; alte Doppel räumt die SQL-Zeile in `OWNER.md` §1 mit (a) auf.
+- *Ein Konto, zwei Geräte:* unverändert (eine Spalte, das zuletzt gespeicherte Gerät gewinnt). Abmelden leert die
+  Spalte wie bisher auch dann, wenn sie schon das Token des anderen Geräts hält; das holt es sich beim nächsten Start
+  zurück.
+- *Nicht abgedeckt:* Ein Token, das in **keiner** Zeile mehr steht (Gerät abgemeldet, Mitteilungen aus), ist bei FCM
+  weiter gültig. Wer es vorher abgegriffen hat, kann es als einzige Besitzerin eintragen. Stufe 2 (d) beendet das
+  Abgreifen; schon abgegriffene Tokens sterben erst, wenn die App beim Abmelden ihr FCM-Token löscht
+  (`FirebaseMessaging.deleteToken()`, braucht einen Test auf einem echten Gerät, OPEN-ISSUES §2).
+- *Mengenlimit je Aufrufer:* fehlt weiter, Owner-Entscheidung (OPEN-ISSUES §2), bräuchte eine Migration.

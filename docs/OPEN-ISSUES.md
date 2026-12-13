@@ -85,6 +85,12 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 
 ## 2. Sicherheit und Abos
 
+- **FCM-Token beim Abmelden löschen (G8-Folge, 13.12.):** Die Push-Function sperrt Tokens, die in mehr als einer
+  `users`-Zeile stehen. Ein Token, das in keiner Zeile mehr steht (Gerät abgemeldet oder Mitteilungen aus), bleibt bei
+  FCM aber gültig; wer es vor Stufe 2 (d) abgegriffen hat, kann es als einzige Besitzerin eintragen und dem Gerät
+  Pushes mit eigenem Text schicken. Lösung: beim Abmelden und bei „Mitteilungen aus“ zusätzlich
+  `FirebaseMessaging.instance.deleteToken()` aufrufen (beim nächsten Anmelden gibt es ein neues Token). Claude kann es
+  bauen; braucht danach einen Test auf einem echten iPhone (Push nach Ab- und Wiederanmelden), darum nicht nachts.
 - **`shopping_items` (F1, Listen-Warteschlange), am 13.12. gelesen (G8):** Die INSERT-Regel prüft nur die
   Mitgliedschaft, eine von der App gewählte `id` und ein fremdes `added_by` gehen also durch (Hinzufügen nach
   Verbindungsabbruch bleibt ohne Doppel). Aber der Trigger `update_shopping_items_updated_at` setzt `updated_at` bei
@@ -152,6 +158,7 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
 | Push-Erlaubnis | Wird beim ersten Start gefragt. Lieber im Onboarding oder beim ersten Teilen fragen? |
 | "Verlauf löschen" | Soll das auch die Kaufstatistik (Grundlage der Empfehlungen) löschen? |
 | Mehrere Geräte | Nur das zuletzt benutzte Gerät bekommt Pushes (`users.fcm_token`). Auf `user_devices` umstellen? |
+| Mengenlimit für Pushes | `send-push-notification` hat kein Limit je Aufrufer: ein Konto kann sich und seinen Listenpartnern beliebig oft Pushes schicken (G8-Folge, Sicherheits-Review 13.12.). Vorschlag: höchstens n Aufrufe pro Minute je Konto (z. B. 30), gezählt in einer kleinen Tabelle wie `list_join_attempts`; braucht eine Migration (Claude baut sie, du wendest sie an). Einführen, und mit welchem n? |
 | Mitglied entfernen | Wer entfernt wurde, kommt mit dem alten Code wieder hinein (G8). Beim Entfernen automatisch einen neuen Code erzeugen (alte Links gehen dann nicht mehr) oder so lassen? |
 | `macos/`, `web/` | Behalten? `web/` enthält die Deep-Link-Seite und die AASA-Datei. |
 | Eigener Markt pro Liste | „Markt wählen“ bietet „„Bio Kaiser“ als eigenen Markt verwenden“ nur ohne Liste an: `list_store_assignments_b.chain_id` nimmt nur Ketten-IDs. Für eigene Märkte eine Spalte (z. B. `custom_name`) per Migration ergänzen? |

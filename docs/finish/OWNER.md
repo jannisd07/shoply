@@ -112,11 +112,29 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       Rauchtest mit einem Build ab `main` 436311b (G8) auf einem **echten iPhone** (`flutter run -d <iPhone>`; der
       Simulator bekommt keine FCM-Pushes) oder dem nächsten TestFlight-Build: eine mit Jannis geteilte Liste öffnen und
       einen Artikel hinzufügen. Im Dashboard unter Edge Functions → `send-push-notification` → Logs steht dann eine
-      Zeile `[send-push-notification] mode=user_ids recipients=1 sent=1 skipped=0 removed=0 failed=0 not_allowed=0`.
+      Zeile `[send-push-notification] mode=user_ids recipients=1 sent=1 skipped=0 removed=0 failed=0 not_allowed=0
+      shared_token=0 bad_token=0` (eine Zeile).
       Solange APNs nicht geklärt ist (§3), steht dort `failed=1 fcm_errors=…` statt `sent=1`; wichtig ist
       `not_allowed=0`. Ab (a) bekommen **Bewertungs-Pushes alter Builds 403** (sie schicken ein Token, und auf diesem
       Weg erlaubt die neue Function nur sich selbst und Listenpartner; teilen Bewerterin und Autorin eine Liste, geht der
       alte Weg weiter, mit dem Text des alten Builds); mit dem G8-Build gehen sie wieder, sobald (b) angewendet ist.
+      **Mit (a) kommt auch die Doppel-Token-Sperre** (G8-Folge): Ein Push-Token, das in mehr als einer `users`-Zeile
+      steht, wird nicht mehr beliefert (sonst kann jemand ein fremdes Token in die eigene Zeile schreiben und sich selbst
+      einen Push mit eigenem Text schicken). Echte Doppel gibt es, wenn auf einem Gerät nacheinander zwei Konten
+      angemeldet waren und das erste sein Token behalten hat; dieses Gerät bekäme dann gar keine Pushes mehr. Darum
+      gleich nach (a) im SQL-Editor nachsehen und die Doppel leeren (die Geräte speichern ihr Token beim nächsten
+      App-Start von selbst neu):
+      ```sql
+      select count(*) as doppelte_tokens from (
+        select fcm_token from public.users where fcm_token is not null group by fcm_token having count(*) > 1
+      ) d;
+      -- nur wenn die Zahl über 0 ist:
+      update public.users set fcm_token = null
+      where fcm_token in (
+        select fcm_token from public.users where fcm_token is not null group by fcm_token having count(*) > 1
+      );
+      ```
+      Im Log steht danach `shared_token=0`; steht dort später öfter eine Zahl über 0, sag Claude Bescheid.
 - [ ] **(b) Stufe 1 anwenden**, gleich nach (a) (bricht nichts; bis dahin gehen auch neue Bewertungs-Pushes nicht,
       weil ihr Merker `recipe_rating_pushes` fehlt): Inhalt von
       `supabase/migrations/20261213000000_g8_server_rights.sql` im **SQL-Editor** ausführen. Neu: RPCs
@@ -134,6 +152,14 @@ laufen bis Schritt (d). Reihenfolge einhalten:
       altes Gerät mehr läuft: **14 Tage lang keine Zeile `mode=token`** in den Logs von `send-push-notification`
       (Dashboard → Logs, Suche `mode=token`). Die Logs reichen dort je nach Tarif nur wenige Tage zurück: darum
       mindestens alle 2–3 Tage nachsehen oder im Log Explorer den ganzen Zeitraum abfragen. Erst dann (d).
+- [ ] **Restrisiko bis (d) — Termin jetzt festlegen.** Bis Stufe 2 angewendet ist, liest jedes angemeldete Konto
+      E-Mail, Allergien, Alter, Größe und Push-Token **aller** Konten und kann jeder geteilten Liste ohne Code
+      beitreten (die alten offenen Regeln bleiben bis (d) stehen, damit alte Builds laufen). Die Doppel-Token-Sperre
+      aus (a) verhindert nur den Push-Missbrauch mit fremden Tokens, nicht das Mitlesen. Darum (d) mit **festem
+      Termin direkt nach den 14 Tagen ohne `mode=token`** in den Kalender eintragen (also 14 Tage nach dem Tag, an dem
+      das letzte Gerät den G8-Build hat), nicht „irgendwann“. Was auch nach (d) bleibt: ein vorher abgegriffenes Token
+      eines inzwischen abgemeldeten Geräts lässt sich weiter eintragen (OPEN-ISSUES §2, „FCM-Token beim Abmelden
+      löschen“).
 - [ ] **(d) Stufe 2 anwenden**, erst nach (a)–(c): Inhalt von
       `supabase/migrations/20261213000100_g8_close_open_reads.sql` im SQL-Editor ausführen (bricht mit klarer
       Meldung ab und ändert nichts, wenn Stufe 1 fehlt oder danach noch eine offene Regel übrig wäre). **Nicht mit
