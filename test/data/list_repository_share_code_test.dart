@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -124,6 +125,16 @@ void main() {
     test('every generated code passes unchanged', () {
       expect(ListRepository.shareCodeLength, 6);
       expect(ListRepository.normalizeShareCode('Z9Z9Z9'), 'Z9Z9Z9');
+    });
+
+    test('new codes have no 0/O or 1/I to mix up (G11)', () {
+      final random = Random(7);
+      for (var i = 0; i < 500; i++) {
+        final code = ListRepository.generateRandomCode(random);
+        expect(code, hasLength(ListRepository.shareCodeLength));
+        expect(code, isNot(matches(RegExp('[0O1I]'))));
+        expect(ListRepository.normalizeShareCode(code), code);
+      }
     });
   });
 

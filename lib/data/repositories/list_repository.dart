@@ -161,7 +161,7 @@ class ListRepository {
     await _supabase.from('shopping_lists').update(updates).eq('id', listId);
   }
 
-  /// The length of a share code ([_generateRandomCode]).
+  /// The length of a share code ([generateRandomCode]).
   static const shareCodeLength = kShareCodeChars;
 
   /// [input] as a share code ([parseShareCode]): separators removed, upper
@@ -172,7 +172,7 @@ class ListRepository {
   /// working. Callers that only need *a* code reuse the list's current one
   /// (`ShareListScreen._ensureCode`).
   Future<String> generateShareCode(String listId) async {
-    final code = _generateRandomCode();
+    final code = generateRandomCode();
 
     // Generate share link
     final shareLink = AppConfig.generateShareLink(code);
@@ -467,12 +467,18 @@ class ListRepository {
     return row?['owner_id'] as String?;
   }
 
-  String _generateRandomCode() {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    final random = Random.secure();
+  /// Characters of a new share code: no 0/O and no 1/I (G11). Codes are
+  /// read aloud and typed from another phone, and a code like "0TV6S0" is
+  /// easily typed as "OTV6SO". Old codes with those characters still work.
+  static const shareCodeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+  /// A new random share code from [shareCodeAlphabet].
+  @visibleForTesting
+  static String generateRandomCode([Random? random]) {
+    final r = random ?? Random.secure();
     var code = '';
-    for (var i = 0; i < 6; i++) {
-      code += chars[random.nextInt(chars.length)];
+    for (var i = 0; i < shareCodeLength; i++) {
+      code += shareCodeAlphabet[r.nextInt(shareCodeAlphabet.length)];
     }
     return code;
   }
