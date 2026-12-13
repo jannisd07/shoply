@@ -17,7 +17,7 @@ Stand im Code (2026-11-07), beim Redesign umbauen:
 
 | Art | Dateien |
 |---|---|
-| Hereingleitende Panels (Rezeptdetail, Kochmodus und `select_list_bottom_sheet` seit F5 frei) | `lists/widgets/`: `zip_code_sheet`, `checkout_store_sheet`, `list_detail_menu`, `list_price_summary_bar`, `import_review_sheet`, `item_offer_sheet` · `lists/category_order_screen` · `home/weekly_deals_screen` · `history/widgets/split_cost_sheet` · `profile/profile_screen` · `core/widgets/design_system.dart` · `data/services/contextual_prompt_service.dart` |
+| Hereingleitende Panels (Rezeptdetail, Kochmodus und `select_list_bottom_sheet` seit F5 frei; `import_review_sheet` und `attachment_sheet` sind Vollbild bzw. Menü, geprüft G7 13.12.2026) | `lists/widgets/`: `zip_code_sheet`, `checkout_store_sheet`, `list_detail_menu`, `list_price_summary_bar`, `item_offer_sheet` · `lists/category_order_screen` · `home/weekly_deals_screen` · `history/widgets/split_cost_sheet` · `profile/profile_screen` · `core/widgets/design_system.dart` · `data/services/contextual_prompt_service.dart` |
 | Schieberegler | keine mehr: `calories/goal_setup_screen.dart` (B6, 09.11.2026) und `onboarding/widgets/onboarding_goal_page.dart` (A7) sind entfernt |
 
 ## Gewählte Richtung: D2 "Glas"

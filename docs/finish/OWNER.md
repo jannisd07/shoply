@@ -4,6 +4,45 @@ Sitzungen ergänzen diese Liste; erledigte Punkte löschen. Details zu Server-Pu
 Stand 27.11.2026 (F7 Release-Vorbereitung). Reihenfolge = Reihenfolge der Arbeit. Befehle im Ordner `~/shoply-main`.
 Supabase-Projekt: `rtwzzerhgieyxsijemsd`. Apple-Team: `CTBGYBDPP4`. Bundle-ID: `com.dominik.shoply`.
 
+## KI einschalten (G7, 13.12.2026): Schlüssel setzen, deployen, Rauchtest
+
+Heute läuft keine KI: in Supabase fehlt `ANTHROPIC_API_KEY`, jede Anfrage endet mit `502 provider_error` (die App
+zeigt dann klare Meldungen mit „Erneut versuchen“, Kategorien kommen lokal). Der Server-Code im Repo ist fertig und
+getestet (212 Deno-Tests), aber nicht deployt. Reihenfolge, alles im Ordner `~/shoply-main` nach `git pull`:
+
+- [ ] **Schlüssel anlegen:** Claude Console → API Keys → neuer Schlüssel; dort auch **Settings → Limits** eine
+      harte Monatsgrenze setzen (z. B. 20 €).
+- [ ] **Secret setzen** (den Schlüssel nur im eigenen Terminal eintippen, nie in einen Chat oder ins Repo):
+      ```bash
+      supabase secrets set ANTHROPIC_API_KEY=<schlüssel> --project-ref rtwzzerhgieyxsijemsd
+      supabase secrets list --project-ref rtwzzerhgieyxsijemsd   # Name muss erscheinen
+      ```
+- [ ] **Sicherung der laufenden Version** (falls etwas schiefgeht):
+      ```bash
+      mkdir -p ~/shoply-backup-ai && cd ~/shoply-backup-ai
+      supabase functions download ai --project-ref rtwzzerhgieyxsijemsd
+      supabase functions download extract-shopping-list --project-ref rtwzzerhgieyxsijemsd
+      cd ~/shoply-main
+      ```
+- [ ] **Tests, dann deployen:**
+      ```bash
+      (cd supabase/functions/ai && npx --yes deno test --config deno.json --allow-env --allow-net=127.0.0.1 . ../_shared ../extract-shopping-list)
+      supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd
+      supabase functions deploy extract-shopping-list --project-ref rtwzzerhgieyxsijemsd
+      ```
+- [ ] **Rauchtest im Simulator** (Liste „Avo-Test“): Avo fragen „Was steht auf meiner Liste?“ (Antwort läuft ein,
+      Listenkarte kommt); Artikel „Milch“ hinzufügen (Kategorie Milchprodukte, nach ein paar Sekunden ggf.
+      verfeinert); Avo fragen „Kann ich den Wochenplan einschalten?“ (Avo sagt „kommt bald“); ein Foto eines Zettels
+      über das Listen-Menü lesen lassen. Läuft die App seit dem 502 schon, bis zu 5 Minuten warten oder neu starten
+      (die Kategorie-KI pausiert nach Fehlern).
+- [ ] **Logs prüfen:** Dashboard → Edge Functions → `ai` → Logs. Erwartet: `✅ [AI] categorize 200`,
+      `🔵 [AI] avo_chat stream started`, `✅ [AI] avo_chat end_turn`. `… 502 provider_error … ANTHROPIC_API_KEY secret
+      is not set` heißt: Secret fehlt noch. Andere 502/400 bei `avo_chat`: bitte die Zeile an Claude geben (Restrisiko
+      laut Spec `docs/superpowers/specs/2026-12-13-ki-fertig.md`: Ersatzmodell nach einer Ablehnung). Bei Fehlern die
+      Sicherung zurück deployen: `supabase functions deploy ai --project-ref rtwzzerhgieyxsijemsd` aus
+      `~/shoply-backup-ai` heraus.
+- [ ] Den alten Gemini-Key in Google AI Studio widerrufen (steckt in alten Builds).
+
 ## 0. Jetzt
 
 - [ ] Im Simulator **iPhone 17 (iOS 26.5)** in der App anmelden, damit zwei Sitzungen parallel testen können.

@@ -2,6 +2,22 @@
 
 Größere Änderungen am Repo, neueste oben. Kleine Fixes stehen nur in der Git-Historie.
 
+## 2026-12-13: G7 KI fertig (ohne Schlüssel, nicht deployt)
+
+- Jeder KI-Einstieg (Avo-Chat, Kategorie, Kalorien-Schätzung, Essensfoto, Zettel lesen, Avo-Foto) zeigt bei
+  `provider_error` (heute: Schlüssel fehlt), Limit, abgeschaltet, offline und Zeitüberschreitung eine eigene Meldung
+  auf Deutsch und Englisch, mit „Erneut versuchen“ wo es hilft. Nichts hängt, Eingabe und Foto bleiben stehen.
+- Avo: eine gescheiterte Runde fällt ganz aus dem Verlauf, jedes Werkzeug hat 60 s, „Stopp“ wirkt immer; Karten
+  folgen der Offline-Warteschlange („Wird gesendet“, dann erledigt oder „Nicht gespeichert“). Bestätigungskarte nutzt
+  `AppButton`. „Postleitzahl“ statt „Region“.
+- Kategorie-KI pausiert nach Fehlern (30 s bis 5 min) statt für jeden Artikel neu zu fragen.
+- Kalorien: Fristen 15 s (Text) und 45 s (Foto), Getipptes wird nie von einer späten Schätzung überschrieben, S10
+  zeigt „Kalorien pro Portion“ immer. Zettel lesen: Limit und „viel los“ getrennt, letztes Bild 15 min erneut lesbar
+  (nur im Speicher, nur fürs eigene Konto).
+- Server (`ai`, nicht deployt): Avo-Werkzeuge an die App angepasst (Wochenplan „kommt bald“, keine Wochen- und
+  Challenge-Screens, kein Löschziel „Mitglied“), Modell-Aufrufe gegen die API-Regeln geprüft, 212 Deno-Tests.
+  Befehle für den Owner oben in `docs/finish/OWNER.md`.
+
 ## 2026-12-13: Funktions-Reste (Nacht-Paket G9)
 
 - CI-Test der Offline-Warteschlange wieder grün (Test-Uhr statt echter Uhr).

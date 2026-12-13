@@ -939,15 +939,19 @@ ohne Podfile-Makros immer „abgelehnt“). Foto in 1024 px Kantenlänge, JPEG 8
 
 | Zustand | Verhalten |
 |---|---|
-| Schätzt (meist 3 bis 8 s, höchstens 30 s) | Pille „Wird geschätzt …“, Tonflächen, Kapsel aus; Zurück bricht ohne Frage ab |
+| Schätzt (meist 3 bis 8 s, höchstens 45 s) | Pille „Wird geschätzt …“, Tonflächen, Kapsel aus; Zurück bricht ohne Frage ab. Nach 45 s gibt der Bildschirm auf wie bei `timeout`, eine späte Antwort ändert nichts mehr |
 | Fertig | Ansage „Schätzung fertig: Spaghetti Bolognese, ungefähr 650 Kilokalorien, unsicher“, keine Haptik |
 | Kein Essen (`no_food_detected`) | statt Karte: `questionmark.circle` 48 #6C6C70, „Auf dem Foto ist kein Essen zu erkennen.“, getönte Kapsel 44 „Neues Foto“, Text-Knopf „Manuell eintragen“ |
 | Foto unbrauchbar (`unreadable_image`) | „Das Foto ist zu dunkel oder unscharf.“ + „Neues Foto“ |
-| Abgelehnt (`refused`) | „Dieses Foto kann nicht geschätzt werden.“ + „Manuell eintragen“ |
-| Fehler, Zeitüberschreitung (`provider_error`, `timeout`, `network_error`) | `StatusRow` „Die Schätzung hat nicht geklappt.“ + `retry`, Foto bleibt, Fehler-Haptik |
-| Offline | „Offline. Die Schätzung braucht eine Verbindung.“ + `retry` |
-| Tageslimit (`quota_exceeded`) | Texte wie S3 (`cal_photo_limit_free` / `_pro`), Foto bleibt, „Manuell eintragen“ |
+| Abgelehnt (`refused`, `bad_request`) | „Dieses Foto kann nicht geschätzt werden.“ + „Manuell eintragen“ |
+| Fehler (`provider_error`, auch alles Unerwartete) | `StatusRow` „Die Schätzung hat nicht geklappt.“ + „Erneut versuchen“ (schickt dasselbe Foto), „Manuell eintragen“ (Mahlzeit und Tag kommen mit), Fehler-Haptik |
+| Zu lange (`timeout` oder 45 s ohne Antwort) | „Die Schätzung hat zu lange gedauert.“ + „Erneut versuchen“, „Manuell eintragen“ |
+| Verbindung abgerissen (`network_error`, Gerät online) | „Die Schätzung kam nicht durch. Prüf deine Verbindung.“ + „Erneut versuchen“, „Manuell eintragen“ |
+| Offline (Gerät offline) | `StatusRow` offline „Offline. Die Schätzung braucht eine Verbindung.“ + „Erneut versuchen“ |
+| Viel los (`rate_limited`) | „Gerade ist viel los. Versuch es gleich noch einmal.“; „Erneut versuchen“ erst nach der Wartezeit vom Server (ohne Angabe 10 s), „Manuell eintragen“ sofort |
+| Tageslimit (`quota_exceeded`) | Texte wie S3 (`cal_photo_limit_free` / `_pro`), Foto bleibt, „Manuell eintragen“, kein „Erneut versuchen“ |
 | KI aus (`ai_disabled`) | „Foto-Schätzungen sind gerade nicht verfügbar.“ + „Manuell eintragen“ |
+| Abgemeldet (`unauthorized`, `not_signed_in`) | „Deine Anmeldung ist abgelaufen. Melde dich neu an, um schätzen zu lassen.“ + „Manuell eintragen“; kein Anmelde-Knopf, kein „Erneut versuchen“ |
 | Pro gesperrt (falls entschieden) | Fußnote „Mit {pro} schätzt {app} Kalorien aus Fotos.“ + `ProBadge`, Kapsel heißt „Schätzen“ und öffnet `/pro?feature=cal_photo` |
 | Verlassen mit Ergebnis, nicht eingetragen | Alert „Schätzung verwerfen?“ / „Das Essen wird nicht eingetragen.“ / „Verwerfen“ (destruktiv) · „Weiter bearbeiten“ |
 | „Eintragen“ | zurück zum Ausgangsort von S3 (S3 wird übersprungen), Rückgängig „Spaghetti Bolognese eingetragen“; der Eintrag bleibt „geschätzt“ mit seiner Sicherheitsstufe; Health schreibt sofort, ein Widerrufen löscht den Health-Wert wieder |
@@ -981,6 +985,10 @@ ohne Podfile-Makros immer „abgelehnt“). Foto in 1024 px Kantenlänge, JPEG 8
 | `cal_photo_refused` | Dieses Foto kann nicht geschätzt werden. | This photo can't be estimated. |
 | `cal_estimate_error` | Die Schätzung hat nicht geklappt. | The estimate didn't work. |
 | `cal_estimate_offline` | Offline. Die Schätzung braucht eine Verbindung. | You're offline. The estimate needs a connection. |
+| `cal_estimate_no_connection` | Die Schätzung kam nicht durch. Prüf deine Verbindung. | The estimate didn't come through. Check your connection. |
+| `cal_estimate_timeout` | Die Schätzung hat zu lange gedauert. | The estimate took too long. |
+| `cal_estimate_busy` | Gerade ist viel los. Versuch es gleich noch einmal. | Avo is busy right now. Try again in a moment. |
+| `cal_estimate_sign_in` | Deine Anmeldung ist abgelaufen. Melde dich neu an, um schätzen zu lassen. | Your sign-in has expired. Sign in again to use estimates. |
 | `cal_ai_off` | Foto-Schätzungen sind gerade nicht verfügbar. | Photo estimates aren't available right now. |
 | `cal_pro_photo` | Mit {pro} schätzt {app} Kalorien aus Fotos. | With {pro}, {app} estimates calories from photos. |
 | `cal_estimate_button` | Schätzen | Estimate |
@@ -1154,7 +1162,10 @@ voller Breite, Chips brechen um; 320 pt Nährwert-Zeile 2 × 2; ab AX1 Produktbi
 7. Unten getönte Kapsel 54 „Eintragen“ (aktiv mit gültigem Namen und gültiger kcal-Zahl).
 
 **Zustände.** Ungültige Zahl: `cal_number_invalid` unter dem Feld. Offline: „Kalorien schätzen lassen“ entfällt.
-Schätzung fehlgeschlagen: Zeile unter dem Knopf „Die Schätzung hat nicht geklappt.“ + `retry`. Ungespeichert verlassen:
+Schätzung fehlgeschlagen: `StatusRow` unter dem Knopf, alles Getippte bleibt, Kalorien lassen sich immer selbst
+eintragen (Tabelle unten). Was während der Schätzung getippt wird, gehört der Person: hat sie Name oder Kalorien
+geändert, wird die Schätzung ganz verworfen (keine KI-Makros neben eigenen kcal); sonst füllt sie nur Felder, die
+seitdem unverändert sind. Ungespeichert verlassen:
 Alert „Eingaben verwerfen?“ / „Das Essen wird nicht eingetragen.“ / „Verwerfen“ · „Weiter bearbeiten“. Nach „Eintragen“
 wird das Essen ein eigenes Lebensmittel (EIGENE in S3), mit Strichcode, falls einer hinterlegt war. Rückgängig
 „Käsebrötchen eingetragen“.
@@ -1173,11 +1184,33 @@ wird das Essen ein eigenes Lebensmittel (EIGENE in S3), mit Strichcode, falls ei
 | `cal_unit_portion` | Portion | serving |
 | `cal_discard_input_title` | Eingaben verwerfen? | Discard your input? |
 
+Schätzung fehlgeschlagen, je Fehlercode („Erneut versuchen“ = `common_try_again`):
+
+| Fall | Verhalten |
+|---|---|
+| `provider_error`, alles Unerwartete | „Die Schätzung hat nicht geklappt.“ + „Erneut versuchen“ (gleicher Text), Fehler-Haptik |
+| `timeout` oder 15 s ohne Antwort | „Die Schätzung hat zu lange gedauert.“ + „Erneut versuchen“; eine späte Antwort ändert nichts |
+| `network_error`, Gerät online | „Die Schätzung kam nicht durch. Prüf deine Verbindung.“ + „Erneut versuchen“ |
+| `rate_limited` | „Gerade ist viel los. Versuch es gleich noch einmal.“; Knopf und „Erneut versuchen“ erst nach der Wartezeit vom Server (ohne Angabe 10 s) |
+| `quota_exceeded` | Knopf weg, Fußnote „Für heute sind die Schätzungen aufgebraucht. Morgen geht es wieder.“ (`cal_estimate_limit`), kein „Erneut versuchen“ |
+| `ai_disabled` | Knopf weg, Fußnote „Schätzungen sind gerade nicht verfügbar. Gib die Kalorien selbst ein.“ |
+| `unauthorized`, `not_signed_in` | Knopf weg, Fußnote „Deine Anmeldung ist abgelaufen. Melde dich neu an, um schätzen zu lassen.“; kein Anmelde-Knopf |
+| `no_food_detected` | „Das klingt nicht nach Essen oder Trinken. Prüf den Namen oder gib die Kalorien selbst ein.“, Knopf bleibt |
+| `refused`, `bad_request` | „Das lässt sich nicht schätzen. Gib die Kalorien selbst ein.“ |
+
+| Schlüssel | Deutsch | English |
+|---|---|---|
+| `cal_estimate_off` | Schätzungen sind gerade nicht verfügbar. Gib die Kalorien selbst ein. | Estimates aren't available right now. Enter the calories yourself. |
+| `cal_estimate_refused` | Das lässt sich nicht schätzen. Gib die Kalorien selbst ein. | This can't be estimated. Enter the calories yourself. |
+| `cal_estimate_no_food` | Das klingt nicht nach Essen oder Trinken. Prüf den Namen oder gib die Kalorien selbst ein. | That doesn't sound like food or drink. Check the name or enter the calories yourself. |
+
+Die übrigen Texte (`cal_estimate_error`, `_timeout`, `_no_connection`, `_busy`, `_sign_in`) stehen bei S5.
+
 **Barrierefreiheit.** Jedes Feld hat eine sichtbare Beschriftung links (ab xxL darüber), kein Platzhalter als Label.
 Fehlertext ist mit dem Feld verknüpft und wird beim Verlassen des Felds angesagt. Keine Makrofelder nebeneinander.
 
-**Daten.** `UserFoodService` (neu, Tabelle `user_food`), Claude-Task `nutrition_estimate` (Haiku, Zeitlimit 6 s; Limit
-pro Tag nicht festgelegt, siehe 7), Eintrag mit `FoodLogSource.manual` bzw. `manual_estimated`.
+**Daten.** `UserFoodService` (neu, Tabelle `user_food`), Claude-Task `nutrition_estimate` (Haiku, Anfrage 10 s, der
+Bildschirm gibt nach 15 s auf; Limit pro Tag nicht festgelegt, siehe 7), Eintrag mit `FoodLogSource.manual` bzw. `manual_estimated`.
 
 **Avo.** Keine.
 
@@ -1261,7 +1294,8 @@ Nährwerte still ab; künftig öffnet er den Zustand „ohne Nährwerte“.
 
 | Zustand | Verhalten |
 |---|---|
-| Ohne Nährwerte | Satz „Für dieses Rezept sind keine Nährwerte hinterlegt.“; online Text-Knopf „Kalorien schätzen lassen“, sonst Feld „Kalorien pro Portion“ |
+| Ohne Nährwerte | Satz „Für dieses Rezept sind keine Nährwerte hinterlegt.“; online Text-Knopf „Kalorien schätzen lassen“. Das Feld „Kalorien pro Portion“ steht immer da, auch online und vor jeder Schätzung; eine Schätzung füllt es nur, wenn es seitdem unverändert ist |
+| Schätzung fehlgeschlagen | Texte und Regeln wie S8 (Frist 15 s, „Erneut versuchen“, Wartezeit bei `rate_limited`, Fußnote statt Knopf bei Limit, KI aus, abgemeldet); `no_food_detected` heißt hier „Das lässt sich nicht schätzen. Gib die Kalorien selbst ein.“, weil es keinen Namen zu prüfen gibt |
 | Plan-Tag in der Zukunft | Datum heute, Fußnote „Geplant für Mo., 9. Nov. Eintragen kannst du ab dem Tag selbst.“ |
 | Offline | voll nutzbar |
 | „Eintragen“ | zurück zum Rezept, Rückgängig „Ofengemüse mit Feta eingetragen“. Der Maskottchen-Meilenstein „proteinreiche Mahlzeit“ entfällt |
@@ -2179,6 +2213,7 @@ anderen Workflow auf Claude und den privaten Bucket umgebaut).
 | Berechtigungsstatus Kamera über nativen Kanal (`permission_handler` ohne Podfile-Makros meldet immer „abgelehnt“) | S4, S6 | nativ |
 | `photoQuotaProvider`: verbleibende Foto-Schätzungen aus `ai_usage_daily_b` (RLS select own) und `app_flags.ai_limits` | S3, S5 | Provider |
 | Tageslimit für `nutrition_estimate` (Text-Schätzung „Kalorien schätzen lassen“) ist nicht festgelegt | S8, S10 | Owner |
+| Frage: Soll die Fußnote zum Text-Limit (`cal_estimate_limit`) für Free einen Pro-Hinweis bekommen wie beim Foto-Limit (`cal_photo_limit_free` + „Pro ansehen“)? Heute steht nur „Morgen geht es wieder.“ | S8, S10 | Owner |
 | Allergie-Abgleich mit `AllergyType`-Stichwörtern und Komposita, gemeinsam für Foto und Ideen | S5, S21 | Logik |
 | Home-Schnappschuss Kalorien und Wasser für den ersten Frame | S0 | lokal |
 | `planTodayProvider` (Heute im Plan) | S3, S10 | B7 |

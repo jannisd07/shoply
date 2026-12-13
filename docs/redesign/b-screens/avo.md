@@ -146,7 +146,7 @@ Zustände eines Abschnitts:
 | widerrufen | Titel sekundär, Unterzeile ersetzt, nur noch „Ansehen“ | Rückgängig gemacht | Undone | `avo_row_undone` |
 | nicht mehr widerrufbar | „Widerrufen“ entfällt, Unterzeile ergänzt | Inzwischen geändert | Changed since | `avo_row_changed_since` |
 | Teilfehler | zusätzliche Zeile mit `exclamationmark.circle` in Text-Rot, Textknopf rechts | 2 Artikel nicht hinzugefügt · Erneut versuchen | 2 items not added · Try again | `avo_row_partial_items` (Plural) |
-| ausstehend offline | Sync-Symbol `arrow.triangle.2.circlepath` 13 pt vor der Unterzeile | Wird gesendet, sobald du online bist | Will be sent when you're back online | `avo_row_pending_offline` |
+| ausstehend offline | Sync-Symbol `arrow.triangle.2.circlepath` 13 pt vor der Unterzeile | Wird noch gesendet (G7: wahr online wie offline; ohne „Widerrufen“ bis gesendet) | Still sending | `avo_row_pending_offline` |
 | Leseergebnis älter als 10 min | Fußnote unter dem Abschnitt | Stand {Uhrzeit} | As of {time} | `avo_row_as_of` |
 
 Barrierefreiheit: Ein Abschnitt ist ein VoiceOver-Element mit vollem Satz, z. B. „Wocheneinkauf: 3 Artikel

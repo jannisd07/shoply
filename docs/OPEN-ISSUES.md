@@ -18,18 +18,25 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   (Apple-Pflicht vor dem App Store). Schritte in `docs/finish/OWNER.md` §8.
 - **`shoplyai.app` ist geparkt** (Werbeseite eines Domain-Parkers). Die App nutzt ab 1.2.0 `joinavo.app`; Domain
   zurückholen oder aufgeben, AASA von joinavo.app braucht später `/join/*` (OWNER.md §7).
-- **Avo antwortet nicht: Secret `ANTHROPIC_API_KEY` fehlt in Supabase (BS6, 09.11.2026).** `supabase secrets list`
-  zeigt es nicht; jede KI-Anfrage endet mit `502 provider_error` (Log `avo_chat … unexpected error`). Owner:
-  `supabase secrets set ANTHROPIC_API_KEY=<Schlüssel aus der Claude Console> --project-ref rtwzzerhgieyxsijemsd`.
-  Danach `ai` und `extract-shopping-list` neu deployen (Stand BA8 + BS6; der Log nennt ein fehlendes Secret dann
-  ausdrücklich): `supabase functions deploy ai` und `supabase functions deploy extract-shopping-list`, nur nach Ja.
+- **Avo antwortet nicht: Secret `ANTHROPIC_API_KEY` fehlt in Supabase (BS6, 09.11.2026; Stand G7 13.12.2026).**
+  Jede KI-Anfrage endet mit `502 provider_error` (Log nennt das fehlende Secret, kein Kontingent verbraucht). Die
+  App zeigt dafür klare Meldungen mit „Erneut versuchen“, Kategorien kommen lokal. Der Server-Code im Repo ist fertig
+  (BA8 + G7, 212 Deno-Tests grün), aber nicht deployt. **Fertige Befehlsliste: `docs/finish/OWNER.md` ganz oben**
+  (Schlüssel, Monatsgrenze, Secret, Sicherung, `supabase functions deploy ai` und `extract-shopping-list`, Rauchtest,
+  Logs), nur nach Ja des Owners.
+- **Nach dem Deploy einmal in die `ai`-Logs schauen (G7):** Nach einer Sicherheits-Ablehnung fällt Sonnet 5.5 auf
+  Sonnet 5 zurück, das keine System-Nachricht mitten im Gespräch kennt; `avo_chat` schickt den Kontext so. Mögliche
+  Folge: selten ein 400/`provider_error` statt der Ersatz-Antwort. Taucht es auf: Kontext in die Nutzer-Nachricht
+  verschieben (Spec `docs/superpowers/specs/2026-12-13-ki-fertig.md`).
+- **Wochenplan freischalten heißt auch Server ändern (G7):** `PLAN_NOT_YET` in `supabase/functions/_shared/avo_tools.ts`
+  und die Wochenplan-Zeile in `avo_system.ts` sagen dem Modell „kommt bald“, für alle App-Versionen. Mit
+  `AppModule.mealPlan.released = true` beide anpassen und `ai` deployen.
 - **Push scheitert an APNs (`BadEnvironmentKeyInToken`, Logs 08./09.11.).** FCM meldet „Invalid APNs credential“:
   der APNs-Schlüssel in Firebase (`shoply-92f28` → Cloud Messaging → Apple-App-Konfiguration) passt nicht zur
   Umgebung (Sandbox/Produktion) oder zum Team. Schlüssel (.p8) mit Key-ID und Team-ID neu hochladen.
 - **Claude ist live (S3, 08.11.2026):** alle sechs B-Migrationen angewendet, `ai` und
-  `extract-shopping-list` deployt (das Secret fehlt aber, siehe oben). Es bleiben zwei Schritte für den Owner:
-  1. Den alten Gemini-Key in Google AI Studio widerrufen; er steckt in ausgelieferten Builds.
-  2. In der Claude Console eine harte Monatsgrenze setzen.
+  `extract-shopping-list` deployt (das Secret fehlt aber, siehe oben). Gemini-Key widerrufen und Monatsgrenze
+  setzen stehen jetzt in der Befehlsliste in `docs/finish/OWNER.md`.
 - **Abo-RPCs: Sofortmaßnahme angewendet (08.11., `20261108003000_b_lock_subscription_rpcs`).** `anon` kann
   `activate_subscription`, `activate_trial`, `expire_subscriptions`, `get_recommended_items` und `is_premium_user`
   nicht mehr aufrufen; Abo und Testphase gehen nur noch fürs eigene Konto. **Offen bleibt:** Eine angemeldete Person
@@ -86,11 +93,6 @@ Stand: 2026-11-27. Die Reihenfolge bis TestFlight steht in `docs/finish/OWNER.md
   (Migration, Claude kann sie bauen). Offen bleibt nur die Frage, ob `restoreItem` Spalten schickt, die es im Schema
   nicht gibt (dann wird ein spätes „Widerrufen“ still zur neuen Zeile).
 
-- **Edge Function `ai` neu deployen (Teil B, BA8):** `supabase functions deploy ai`. Bringt Avos neues Werkzeug
-  `show_settings_link` (bei „Lösch mein Konto“ zeigt Avo nur eine Zeile zu Konto bzw. Konto löschen und handelt nie
-  selbst), die neuen `update_setting`-Schlüssel (Listen-Schalter, Mitteilungen und Uhrzeiten, Liste beim Start,
-  „Anderen zeigen, dass ich einkaufe“) und streicht `accent_color`. Bis dahin zeigt die App die Zeile nicht.
-  Danach einmal `npx deno test supabase/functions/ai/tasks/avo_chat_test.ts` (lokal fehlt Deno).
 - **Anmeldung mit Code (A7 Konto) im Supabase-Dashboard prüfen:** Mailvorlagen „Confirm signup“ und „Magic Link“
   enthalten `{{ .Token }}` (6 Ziffern); Mindestabstand zwischen zwei Codes 60 s; Gültigkeit 3600 s; Passwortregeln
   8 Zeichen, ein Großbuchstabe, eine Ziffer; Kontoverknüpfung bei bestätigter E-Mail (F-17-05). Die App nutzt dafür

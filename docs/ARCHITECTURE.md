@@ -30,7 +30,7 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
 ## Start (main.dart)
 
 1. Supabase wird vor `runApp` initialisiert, damit der Router die Session kennt.
-2. Danach startet `_initializeServicesInBackground()` alles **gleichzeitig**: Firebase → Analytics, Gemini,
+2. Danach startet `_initializeServicesInBackground()` alles **gleichzeitig**: Firebase → Analytics,
    Subscriptions, App-Review, Notifications → FCM. Ein Fehler in einem Teil stoppt die anderen nicht (`_guarded`).
 3. Der Auth-Listener wird zuerst registriert. Bei `signedOut` werden Offline-Cache, gelernte Kategorien und
    Widget-Daten geleert. Der FCM-Token wird nur bei `signedIn` gespeichert.
@@ -119,6 +119,9 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
   den neuen Artikel in die gleich gelöschte Zeile zusammen. „Einkauf abschließen“ sendet vorher, was wartet
   (`flushWrites`, höchstens 2 s, `checkout_flow.dart`); ein ausstehender Einkauf, der erneut gesendet wird, ebenso
   (`TripHistoryController.beforeResend` → `ItemWriteQueue.flush`, höchstens 3 s).
+- **Zettel lesen** (Listen-Menü Kamera/Foto/Datei, `attachment_sheet.dart` → `ListImportService` → Task `list_import`):
+  Scheitert das Lesen, behält `listImportRetryProvider` das Bild 15 min im Speicher (nie auf der Platte, nur fürs
+  angemeldete Konto, beim Abmelden sofort weg); das Menü bietet dann „Letzten Zettel erneut lesen“.
 - **Löschen mit Widerrufen** (Liste, Artikel-Vollbild): `deleteItemLater` blendet die Zeile sofort aus und hält das
   Löschen in der Queue, bis der Toast weg ist (`releaseDelete` über `onDismissed`, spätestens nach 1 min, auch nach
   einem Neustart). Es trifft genau die Zeile mit der gesehenen `id` und geht nach deren früheren Schreibvorgängen
@@ -128,8 +131,12 @@ Riverpod-Provider. `ItemRepository.instance` / `ListRepository.instance` sind au
 - Der Realtime-Kanal einer Liste ist nur offen, solange jemand `itemsNotifierProvider(listId)` beobachtet.
   Wer den Notifier nur liest (Avo, Scanner), prüft vorher `ref.exists`.
 - Push an Mitglieder läuft im Hintergrund (`unawaited`) und blockiert keine Eingabe mehr.
-- Neuer Artikel: Gemini parst nur, wenn der Text eine Ziffer enthält ("2 Liter Milch"). Kategorien kommen aus
-  Gemini (`gemini-2.0-flash-lite`, mind. 1100 ms Abstand, serialisiert) mit Fallback auf `ProductClassifierService`.
+- Neuer Artikel: Menge und Einheit liest `parseIngredient` auf dem Gerät, nur wenn der Text eine Ziffer enthält
+  ("2 Liter Milch"). Die Kategorie kommt sofort aus `AiCategorizationService.categorizeLocal` (gelernt, Claude-Cache,
+  Stichwörter); Claude (`categorize`) verfeinert danach im Hintergrund, das Hinzufügen wartet nie darauf. Nach einem
+  Fehler fragt der Dienst eine Weile nicht: Kontingent bis `retry_after_s` bzw. Mitternacht, `ai_disabled` 15 min,
+  `rate_limited` laut Server (sonst 1 min), `provider_error`/Netz/Zeitüberschreitung/Anmeldung 30 s, 1, 2, dann alle
+  5 min; ein Erfolg setzt zurück. Artikel aus einer Pause behalten die lokale Kategorie.
 - Zusammenführen gleicher Artikel nur bei gleicher Einheit.
 - Kategorien sind sprachneutrale IDs (`dairy`, `fruits_vegetables`); die UI liest `item.categoryId ?? item.category`.
   Eigene Kategorien und Kategorie-Reihenfolge sind derzeit **nur lokal pro Gerät** (siehe OPEN-ISSUES).
@@ -228,6 +235,10 @@ lokalen Providern: `/history` (V4, Monatsrückblick), `/history/:tripId` (V5), `
   nicht einkompiliert ist); Dialog 11.3 erklärt einmal pro Installation vor der ersten Systemabfrage. Erst „Eintragen“ lädt ein Essensfoto in den
   privaten Bucket `meal-photos` (`MealPhotoStorageService`, Pfad `<uid>/…`).
 - Die Sitzung setzt sich bei Account-Wechsel selbst zurück, der Verlauf wird auf die letzten 10 Nutzerzüge gekürzt.
+- Fehler (G7, Vertrag in `docs/superpowers/specs/2026-12-13-ki-fertig.md`): Die Frage bleibt stehen, eine gescheiterte
+  Runde fällt ganz aus dem Verlauf, „Erneut versuchen“ schickt sie genau einmal neu. Jedes Werkzeug hat 60 s, der
+  Kontext-Abruf je Liste 4 s; „Stopp“ wirkt auch dabei. Listen-Karten folgen der `ItemWriteQueue`: wartet ein Artikel
+  offline, zeigt die Karte „Wird gesendet“ ohne Widerrufen, danach erledigt oder „Nicht gespeichert“.
 - Schreibende Tools (Artikel hinzufügen, abhaken, Rezept auf Liste) gehen über `ItemRepository` und schicken
   **eine** Push-Nachricht statt einer pro Artikel.
 
