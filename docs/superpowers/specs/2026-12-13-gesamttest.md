@@ -86,3 +86,25 @@ Stehen in der Nachtdatei unter „Funde für die andere Familie“ (13.12. 04:20
 
 - `shopping_lists` in die Realtime-Publikation aufzunehmen (Umbenennen/Löschen durch Partner live) ist eine
   Owner-Entscheidung (OPEN-ISSUES).
+
+## Abnahme durch Dirigent B (13.12. 11:03)
+
+Review-Agent über `b5b0e93`, `6773709`, `3d43778`, `4fc06ca`: **mit Fixes, 0 kritisch; alle vier bleiben im
+Morgen-Build.** Offen, nach Gewicht:
+
+- **Wichtig – Übersicht nach eigenem Löschen und „Einkauf abschließen“:** `complete_shopping_trip` löscht die
+  abgehakten Artikel per DELETE (`20261109000000_b_trip_checkout.sql` ca. 220), ebenso `deleteItem`, `removeItems`,
+  `undoAddItems` (`item_repository.dart` ca. 671/721/452). Seit `4fc06ca` kommt dafür kein Ereignis an die Übersicht,
+  `shopping_lists` steht nicht in der Publikation, und kein Aufrufer lädt neu. Folge: Listen-Karte und „Weiter
+  einkaufen“ zeigen die alte Artikelzahl bis zum Herunterziehen oder dem nächsten Laden. Kein Rückschritt gegenüber dem
+  Build davor (dort war die Übersicht ganz stehen geblieben). Fix: lokales Signal aus diesen drei Methoden und nach
+  erfolgreichem Checkout an `ListsNotifier._onRemoteChange` (entprellt), mit Test. Nicht mehr gebaut: Platte 12 GB,
+  Last über 700 (Regel: kein neues Paket unter 15 GB / über Last 60).
+- Klein: `TZ: Europe/Berlin` im `flutter test`-Schritt von `.github/workflows/check.yml` setzen; die Server-Zeit-Tests
+  sind in UTC (CI) sonst auch mit dem alten `DateTime.parse` grün.
+- Klein: `.subscribe()` der Übersicht ohne Status-Callback; ein `channelError` fällt niemandem auf, nach einem Rejoin
+  wird nicht neu geladen (Vorbild `ItemRepository.reloadOnJoin`). Der Listen-Kanal `db_changes_lists` scheitert
+  harmlos bei jedem Aufbau (Tabelle nicht in der Publikation).
+- Klein: Realtime-Tests prüfen nur Config und Listener, nicht die Verdrahtung in `subscribeToItemChanges`/`unsubscribe`.
+- Klein, vorbestehend: `list_members.joined_at` (`timestamp`) wird 1 Std. zu früh angezeigt; `checked_at`/`updated_at`
+  schreibt die App als Ortszeit ohne Zone; optimistische Platzhalter zeigen bis zum nächsten Laden 1 Std. später.
