@@ -31,8 +31,20 @@ import UIKit
 ///   - `width`: the view's width,
 ///   - `barHeight`: the bar's own height,
 ///   - `platterLeft`, `platterTop`, `platterRight`, `platterBottom`: the
-///     visible glass capsule,
+///     visible glass capsule, or the bar's whole rect (`0`…`width`,
+///     `lensHeadroom`…`lensHeadroom + barHeight`) when `platterFallback`
+///     is set,
+///   - `platterFallback`: `1.0` when the platter values are the bar's rect
+///     instead of the capsule, else `0.0`,
 ///   - `safeBottom`: the view's bottom safe area inset (home indicator).
+///   The capsule is the largest visible subview of the bar (private UIKit
+///   hierarchy), so it is checked before use: at least 44 pt high, no
+///   higher than the bar, at least half as wide as the bar and inside the
+///   bar's bounds (0.5 pt tolerance each). Dart hit-tests only the platter
+///   rect, so when the capsule is implausible (the lens, a shadow, Reduce
+///   Transparency, another iOS version) or still missing after a few layout
+///   passes, the whole bar becomes the hit area and no tap on a tab falls
+///   through to Flutter.
 ///   The capsule is always the resting one, never the grown one during a
 ///   press, so padding derived from it does not jump. Measured again only
 ///   when the view's size, the bar's height, the safe area, the number of
@@ -124,11 +136,15 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
     /// once (seen on iOS 26.0), so they are (re)built once the bar is pinned
     /// at a known width.
     private var itemsWidth: CGFloat = 0
-    /// Inputs of the last successful measurement; nil until the capsule was
-    /// found once.
+    /// Inputs of the last finished measurement (capsule or the bar's rect as
+    /// fallback); nil until one finished.
     private var metricsInputs: MetricsInputs?
     private var lastMetrics: [String: Double] = [:]
     private var platterRetries = 0
+    #if DEBUG
+    /// The fallback is logged once per view, not on every new measurement.
+    private var loggedPlatterFallback = false
+    #endif
 
     init(
         frame: CGRect,
@@ -281,6 +297,11 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
             if (x["selectedSymbol"] as? String) != (y["selectedSymbol"] as? String) {
                 return false
             }
+            // Only set when the items are built, so a change of just the id
+            // must rebuild them too.
+            if (x["accessibilityId"] as? String) != (y["accessibilityId"] as? String) {
+                return false
+            }
         }
         return true
     }
@@ -303,7 +324,9 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
     }
 
     /// Measures the resting capsule if an input changed and sends the
-    /// metrics when they differ from the last ones sent.
+    /// metrics when they differ from the last ones sent. Without a plausible
+    /// capsule it retries a few layout passes, then reports the bar's own
+    /// rect instead.
     private func updateMetrics(fit: CGSize) {
         let traits = container.traitCollection
         let inputs = MetricsInputs(
@@ -319,19 +342,36 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
         guard inputs != metricsInputs else { return }
 
         bar.layoutIfNeeded()
-        guard let resting = Self.restingPlatterRect(in: bar) else {
-            // Not laid out yet: inputs stay uncached, the next pass retries.
-            scheduleRetry()
+        var resting = Self.restingPlatterRect(in: bar)
+        if let rect = resting, !Self.isPlausiblePlatter(rect, in: bar.bounds) {
+            resting = nil
+        }
+        if resting == nil && scheduleRetry() {
+            // Not laid out yet, or only part of it (an implausible rect can
+            // be a capsule still being built): inputs stay uncached, the next
+            // pass measures again.
             return
         }
+        // Found, or the retries are used up: cache the inputs either way, so
+        // the fallback is sent once and later passes with the same inputs
+        // stop here instead of measuring again.
         platterRetries = 0
         metricsInputs = inputs
+        let usedFallback = resting == nil
+        #if DEBUG
+        if usedFallback && !loggedPlatterFallback {
+            loggedPlatterFallback = true
+            NSLog("⚠️ [TabBar] capsule not plausible/not found, using the bar's rect")
+        }
+        #endif
 
         // In the view at its reported height (bar at the bottom, headroom
         // above), not in the container: on the first pass the container still
         // has the height Dart estimated, and Dart reads the capsule against
-        // `height`.
-        let platter = resting.offsetBy(
+        // `height`. The fallback is the bar's own bounds through the same
+        // conversion (x 0…width, y lensHeadroom…lensHeadroom + barHeight),
+        // so the whole bar is the hit area and every value comes from UIKit.
+        let platter = (resting ?? bar.bounds).offsetBy(
             dx: bar.frame.minX - bar.bounds.minX,
             dy: Self.lensHeadroom - bar.bounds.minY
         )
@@ -343,6 +383,7 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
             "platterTop": Double(platter.minY),
             "platterRight": Double(platter.maxX),
             "platterBottom": Double(platter.maxY),
+            "platterFallback": usedFallback ? 1.0 : 0.0,
             "safeBottom": Double(container.safeAreaInsets.bottom),
         ]
         guard metrics != lastMetrics else { return }
@@ -350,15 +391,31 @@ final class NativeTabBarView: NSObject, FlutterPlatformView, UITabBarDelegate {
         channel.invokeMethod("metrics", arguments: metrics)
     }
 
-    /// Asks for one more layout pass when the capsule was not found yet. A
-    /// few times at most, so a bar without a capsule cannot keep the run loop
-    /// busy.
-    private func scheduleRetry() {
-        guard platterRetries < 3 else { return }
+    /// Asks for one more layout pass when no plausible capsule was found yet.
+    /// A few times at most, so a bar without a capsule cannot keep the run
+    /// loop busy; returns false once they are used up (the caller then falls
+    /// back to the bar's rect).
+    private func scheduleRetry() -> Bool {
+        guard platterRetries < 3 else { return false }
         platterRetries += 1
         DispatchQueue.main.async { [weak self] in
             self?.container.setNeedsLayout()
         }
+        return true
+    }
+
+    /// Whether `rect` (in the bar's coordinates) can be the resting capsule.
+    /// It is found by size in a private hierarchy, so on another iOS version
+    /// or with Reduce Transparency the largest subview may be something else
+    /// (the lens, a shadow). The capsule holds every tab: at least a touch
+    /// target high, no higher than the bar, at least half as wide as the bar
+    /// and inside it. 0.5 pt tolerance for rounding to pixels.
+    private static func isPlausiblePlatter(_ rect: CGRect, in bounds: CGRect) -> Bool {
+        let tolerance: CGFloat = 0.5
+        return rect.height >= 44
+            && rect.height <= bounds.height + tolerance
+            && rect.width >= bounds.width / 2
+            && bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(rect)
     }
 
     /// The visible glass capsule at rest, in the bar's coordinates: the

@@ -15,7 +15,8 @@ import 'package:shoply/routes/app_branch.dart';
 
 /// The app shell (D2): tab content plus the floating glass tab bar with
 /// Home, Listen, Avo, Rezepte, Profil. On iOS 26 and newer that is the
-/// system tab bar ([NativeTabBar]), elsewhere the D2 [AppTabBar].
+/// system tab bar ([NativeTabBar]), elsewhere the D2 [AppTabBar]; the D2 bar
+/// also takes over when the system bar's platform view does not work.
 ///
 /// - Switching tabs is instant (no slide) and keeps each tab's state.
 /// - Tapping the active tab again returns to its root; at the root it
@@ -55,6 +56,18 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
 
   /// UIKit's measurement of the system tab bar, once it arrived.
   NativeTabBarMetrics? _systemBar;
+
+  /// The system tab bar's platform view did not work: the D2 bar shows.
+  bool _systemBarFailed = false;
+
+  void _onSystemBarUnavailable() {
+    if (!mounted || _systemBarFailed) return;
+    debugPrint('⚠️ [TabBar] system tab bar unavailable, using AppTabBar');
+    setState(() {
+      _systemBarFailed = true;
+      _systemBar = null;
+    });
+  }
 
   List<AppBranch> _visibleBranches(bool avoOn) => [
     AppBranch.home,
@@ -161,10 +174,13 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
 
     final mq = MediaQuery.of(context);
     final keyboardUp = mq.viewInsets.bottom > 0;
-    final system = MainScaffold.useSystemTabBar;
+    // The geometry wrapper follows the OS only, so the tabs' subtree keeps
+    // its place when the system bar fails and the D2 bar takes over.
+    final wrapGeometry = MainScaffold.useSystemTabBar;
+    final showNative = wrapGeometry && !_systemBarFailed;
     // This context sits above any TabBarGeometry, so these are the D2 values.
     final fallbackBottom = ShellInsets.tabBarBottom(context);
-    final measured = system ? _systemBar : null;
+    final measured = showNative ? _systemBar : null;
     final barBottom = measured?.capsuleBottom ?? fallbackBottom;
     final barHeight = measured?.capsuleHeight ?? AvoSizes.tabBarHeight;
     final barSide = measured?.capsuleSide ?? AvoSizes.tabBarSide;
@@ -182,9 +198,10 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
             ),
       child: widget.navigationShell,
     );
-    if (system) {
-      // Always present with the system bar (D2 values until UIKit measured),
-      // so the tabs' subtree keeps its place when the measurement arrives.
+    if (wrapGeometry) {
+      // Always present on iOS 26 (D2 values until UIKit measured, and after
+      // a fallback to the D2 bar), so the tabs' subtree keeps its place when
+      // the measurement arrives or the system bar fails.
       content = TabBarGeometry(
         capsuleBottom: barBottom,
         capsuleHeight: barHeight,
@@ -198,7 +215,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
       child: Stack(
         children: [
           Positioned.fill(child: content),
-          if (system)
+          if (showNative)
             // Full width at the very bottom: UIKit lays the capsule out above
             // the home indicator itself. Kept alive (offstage) while the
             // keyboard is up, so the platform view is not rebuilt.
@@ -221,6 +238,7 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
                       setState(() => _systemBar = m);
                     }
                   },
+                  onUnavailable: _onSystemBarUnavailable,
                 ),
               ),
             )

@@ -1,7 +1,10 @@
 // NativeTabBar: the Dart side of the real iOS 26 `UITabBar` platform view.
 // The engine and `NativeTabBar.swift` are faked on the message channels, so
 // these tests check the contract (creation params, `update`, `didSelect`,
-// `metrics`) and the hit region, not what UIKit draws.
+// `metrics`), the hit region and the unavailable report, not what UIKit
+// draws.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -57,12 +60,21 @@ final _iOS = TargetPlatformVariant.only(TargetPlatform.iOS);
 /// `NativeTabBarView`: records the `create` call and every call on the
 /// view's own channel, and sends native → Dart calls.
 class _FakeNative {
-  _FakeNative() {
+  _FakeNative({this.createAnswers = true, this.answer}) {
     _messenger.setMockMethodCallHandler(
       SystemChannels.platform_views,
       _onPlatformViews,
     );
   }
+
+  /// False: `create` never answers, as if UIKit never made the view.
+  final bool createAnswers;
+
+  /// Answers a call on the view's channel. May throw a [PlatformException],
+  /// a [MissingPluginException] (how the test messenger answers a channel
+  /// without a native side) or return a future that never completes.
+  /// Without it: `{}` for `metrics` (not measured yet), null otherwise.
+  final FutureOr<Object?> Function(MethodCall call)? answer;
 
   static TestDefaultBinaryMessenger get _messenger =>
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -92,9 +104,12 @@ class _FakeNative {
                     ByteData.sublistView(raw),
                   )
                   as Map<Object?, Object?>;
+        if (!createAnswers) return Completer<Object?>().future;
         _messenger.setMockMethodCallHandler(_view, (call) async {
           calls.add(call);
-          return null;
+          final answer = this.answer;
+          if (answer != null) return answer(call);
+          return call.method == 'metrics' ? <String, Object?>{} : null;
         });
       case 'acceptGesture':
         gesturesAccepted++;
@@ -120,31 +135,35 @@ class _FakeNative {
 }
 
 Widget _bar({
+  List<NativeTabItem> items = _items,
   int selectedIndex = 1,
   ValueChanged<int>? onSelect,
   ValueChanged<NativeTabBarMetrics>? onMetrics,
+  VoidCallback? onUnavailable,
 }) => NativeTabBar(
-  items: _items,
+  items: items,
   selectedIndex: selectedIndex,
   onSelect: onSelect ?? (_) {},
   estimatedHeight: _estimatedHeight,
   onMetrics: onMetrics,
+  onUnavailable: onUnavailable,
 );
 
 /// Pumps [bar] full width at the bottom of a 402 pt screen, like the shell
 /// does, with [behind] filling the screen underneath. Returns once the
-/// platform view exists.
+/// platform view was asked for ([native] answers, or a default fake).
 Future<_FakeNative> _pump(
   WidgetTester tester,
   Widget bar, {
   Brightness brightness = Brightness.light,
   Widget? behind,
+  _FakeNative? native,
 }) async {
   tester.view.physicalSize = const Size(402 * 3, kLayoutHeight * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
-  final native = _FakeNative();
-  addTearDown(native.dispose);
+  final fake = native ?? _FakeNative();
+  addTearDown(fake.dispose);
 
   await tester.pumpWidget(
     layoutHarness(
@@ -159,8 +178,8 @@ Future<_FakeNative> _pump(
   );
   // The view is created asynchronously; the next frame shows it.
   await tester.pump();
-  expect(native.id, isNotNull, reason: 'platform view created');
-  return native;
+  expect(fake.id, isNotNull, reason: 'platform view requested');
+  return fake;
 }
 
 double _barHeight(WidgetTester tester) =>
@@ -260,6 +279,7 @@ void main() {
       await native.send('metrics', {
         ..._metricsMap,
         'height': 101.0,
+        'barHeight': 87.0,
         'platterBottom': 80.0,
       });
       await tester.pump();
@@ -363,6 +383,233 @@ void main() {
       variant: _iOS,
     );
 
+    testWidgets('a theme change sends the new style and tint', (tester) async {
+      var brightness = Brightness.light;
+      late StateSetter setOuter;
+      final native = await _pump(
+        tester,
+        StatefulBuilder(
+          builder: (context, setState) {
+            setOuter = setState;
+            // How the app switches: a plain Theme above the shell (app.dart).
+            return Theme(
+              data: ThemeData(brightness: brightness),
+              child: _bar(),
+            );
+          },
+        ),
+      );
+      expect(native.creationParams!['style'], 'light');
+      native.calls.clear();
+
+      setOuter(() => brightness = Brightness.dark);
+      await tester.pump();
+
+      expect(native.updates, hasLength(1));
+      final update = native.updates.single.arguments as Map;
+      expect(update['style'], 'dark');
+      expect(update['tint'], AvoColors.dark.tint.toARGB32());
+      expect(update['selectedIndex'], 1);
+    }, variant: _iOS);
+
+    testWidgets('new titles (a language switch) are sent', (tester) async {
+      const english = [
+        NativeTabItem(
+          label: 'Home',
+          symbol: 'house',
+          selectedSymbol: 'house.fill',
+          id: 'tab.home',
+        ),
+        NativeTabItem(
+          label: 'Lists',
+          symbol: 'cart',
+          selectedSymbol: 'cart.fill',
+        ),
+        NativeTabItem(label: 'Avo', symbol: 'sparkles'),
+        NativeTabItem(label: 'Recipes', symbol: 'fork.knife'),
+        NativeTabItem(
+          label: 'Profile',
+          symbol: 'person.crop.circle',
+          selectedSymbol: 'person.crop.circle.fill',
+        ),
+      ];
+      var items = _items;
+      late StateSetter setOuter;
+      final native = await _pump(
+        tester,
+        StatefulBuilder(
+          builder: (context, setState) {
+            setOuter = setState;
+            return _bar(items: items);
+          },
+        ),
+      );
+      native.calls.clear();
+
+      setOuter(() => items = english);
+      await tester.pump();
+
+      expect(native.updates, hasLength(1));
+      final update = native.updates.single.arguments as Map;
+      expect(
+        [for (final item in update['items'] as List) (item as Map)['title']],
+        ['Home', 'Lists', 'Avo', 'Recipes', 'Profile'],
+      );
+      expect(update['selectedIndex'], 1);
+    }, variant: _iOS);
+
+    testWidgets('a failed update is sent again on the next rebuild', (
+      tester,
+    ) async {
+      var failures = 0;
+      var unavailable = 0;
+      late StateSetter setOuter;
+      final native = await _pump(
+        tester,
+        StatefulBuilder(
+          builder: (context, setState) {
+            setOuter = setState;
+            return _bar(onUnavailable: () => unavailable++);
+          },
+        ),
+        native: _FakeNative(
+          answer: (call) {
+            if (call.method == 'update' && failures == 0) {
+              failures++;
+              throw PlatformException(code: 'busy');
+            }
+            return call.method == 'metrics' ? <String, Object?>{} : null;
+          },
+        ),
+      );
+      await tester.pump();
+      // The update sent right after creation failed.
+      expect(failures, 1);
+      expect(native.updates, hasLength(1));
+
+      // Same params: sent again, because the last one never arrived.
+      setOuter(() {});
+      await tester.pump();
+      expect(native.updates, hasLength(2));
+      expect(native.updates.last.arguments, native.updates.first.arguments);
+
+      // Delivered now: an equal rebuild sends nothing.
+      setOuter(() {});
+      await tester.pump();
+      expect(native.updates, hasLength(2));
+      // A failing update is no reason to give up on the bar.
+      expect(unavailable, 0);
+    }, variant: _iOS);
+
+    testWidgets(
+      'didSelect: a tap Dart takes is confirmed once, one it discards snaps '
+      'native back to selectedIndex',
+      (tester) async {
+        var index = 1;
+        late StateSetter setOuter;
+        final native = await _pump(
+          tester,
+          StatefulBuilder(
+            builder: (context, setState) {
+              setOuter = setState;
+              return _bar(
+                selectedIndex: index,
+                onSelect: (i) {
+                  // Tab 3 is refused, as when its module was just turned off.
+                  if (i != 3) setOuter(() => index = i);
+                },
+              );
+            },
+          ),
+        );
+        Object? sentIndex() =>
+            (native.updates.single.arguments as Map)['selectedIndex'];
+
+        native.calls.clear();
+        await native.send('didSelect', 3);
+        await tester.pump();
+        expect(native.updates, hasLength(1));
+        expect(sentIndex(), 1);
+
+        // Past Dart's tabs (UIKit still showed more of them).
+        native.calls.clear();
+        await native.send('didSelect', 7);
+        await tester.pump();
+        expect(native.updates, hasLength(1));
+        expect(sentIndex(), 1);
+
+        // Taken: one update with the new tab.
+        native.calls.clear();
+        await native.send('didSelect', 4);
+        await tester.pump();
+        expect(native.updates, hasLength(1));
+        expect(sentIndex(), 4);
+      },
+      variant: _iOS,
+    );
+
+    testWidgets(
+      'implausible capsule: the whole bar takes touches, the headroom stays '
+      'with the content',
+      (tester) async {
+        var behind = 0;
+        final reported = <NativeTabBarMetrics>[];
+        final native = await _pump(
+          tester,
+          _bar(onMetrics: reported.add),
+          behind: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => behind++,
+          ),
+        );
+
+        // A 20 × 20 "capsule": the lens or a shadow, not the platter.
+        await native.send('metrics', {
+          ..._metricsMap,
+          'platterLeft': 191.0,
+          'platterTop': 40.0,
+          'platterRight': 211.0,
+          'platterBottom': 60.0,
+        });
+        await tester.pump();
+        expect(reported, hasLength(1));
+        expect(reported.single.isFallback, isTrue);
+        expect(
+          reported.single.capsuleRect,
+          const Rect.fromLTRB(0, 14, 402, 97),
+        );
+        final box = tester.getRect(find.byType(NativeTabBar));
+        expect(box.height, 97);
+
+        // The headroom (top 14 pt) is the content's.
+        await tester.tapAt(box.topLeft + const Offset(201, 7));
+        expect(behind, 1);
+
+        // Anywhere in the bar is UIKit's: edges and home indicator area too.
+        final accepted = native.gesturesAccepted;
+        await tester.tapAt(box.topLeft + const Offset(4, 20));
+        await tester.tapAt(box.topLeft + const Offset(398, 50));
+        await tester.tapAt(box.topLeft + const Offset(201, 92));
+        await tester.tapAt(box.topLeft + const Offset(201, 45));
+        expect(behind, 1);
+        expect(native.gesturesAccepted, accepted + 4);
+      },
+      variant: _iOS,
+    );
+
+    testWidgets('platterFallback from UIKit: the whole bar takes touches', (
+      tester,
+    ) async {
+      final reported = <NativeTabBarMetrics>[];
+      final native = await _pump(tester, _bar(onMetrics: reported.add));
+
+      await native.send('metrics', {..._metricsMap, 'platterFallback': 1.0});
+      await tester.pump();
+
+      expect(reported.single.isFallback, isTrue);
+      expect(reported.single.capsuleRect, const Rect.fromLTRB(0, 14, 402, 97));
+    }, variant: _iOS);
+
     testWidgets('after dispose native calls no longer reach the widget', (
       tester,
     ) async {
@@ -373,6 +620,123 @@ void main() {
       await native.send('didSelect', 2);
 
       expect(selected, isEmpty);
+    }, variant: _iOS);
+  });
+
+  group('NativeTabBar unavailable', () {
+    testWidgets('never created: onUnavailable once, after the timeout', (
+      tester,
+    ) async {
+      var unavailable = 0;
+      await _pump(
+        tester,
+        _bar(onUnavailable: () => unavailable++),
+        native: _FakeNative(createAnswers: false),
+      );
+
+      await tester.pump(const Duration(seconds: 3));
+      expect(unavailable, 0);
+      await tester.pump(const Duration(seconds: 2));
+      expect(unavailable, 1);
+      await tester.pump(const Duration(seconds: 30));
+      expect(unavailable, 1);
+    }, variant: _iOS);
+
+    testWidgets('metrics fails: onUnavailable once', (tester) async {
+      var unavailable = 0;
+      await _pump(
+        tester,
+        _bar(onUnavailable: () => unavailable++),
+        native: _FakeNative(
+          answer: (call) {
+            if (call.method == 'metrics') {
+              throw PlatformException(code: 'gone');
+            }
+            return null;
+          },
+        ),
+      );
+      await tester.pump();
+      expect(unavailable, 1);
+
+      await tester.pump(const Duration(seconds: 30));
+      expect(unavailable, 1);
+    }, variant: _iOS);
+
+    testWidgets('metrics never answers: onUnavailable after the timeout', (
+      tester,
+    ) async {
+      var unavailable = 0;
+      await _pump(
+        tester,
+        _bar(onUnavailable: () => unavailable++),
+        native: _FakeNative(
+          answer: (call) =>
+              call.method == 'metrics' ? Completer<Object?>().future : null,
+        ),
+      );
+
+      await tester.pump(const Duration(seconds: 3));
+      expect(unavailable, 0);
+      await tester.pump(const Duration(seconds: 2));
+      expect(unavailable, 1);
+      await tester.pump(const Duration(seconds: 30));
+      expect(unavailable, 1);
+    }, variant: _iOS);
+
+    testWidgets('no native side on the view channel (MissingPluginException): '
+        'onUnavailable once', (tester) async {
+      var unavailable = 0;
+      final native = await _pump(
+        tester,
+        _bar(onUnavailable: () => unavailable++),
+        native: _FakeNative(answer: (_) => throw MissingPluginException()),
+      );
+      await tester.pump();
+      // Both the first update and metrics failed; one report.
+      expect(
+        native.calls.map((c) => c.method),
+        containsAll(['update', 'metrics']),
+      );
+      expect(unavailable, 1);
+
+      await tester.pump(const Duration(seconds: 30));
+      expect(unavailable, 1);
+    }, variant: _iOS);
+
+    testWidgets(
+      'a working view is never reported, also while it answers {} and is '
+      'not measured yet',
+      (tester) async {
+        var unavailable = 0;
+        final native = await _pump(
+          tester,
+          _bar(onUnavailable: () => unavailable++),
+        );
+        await tester.pump(const Duration(seconds: 30));
+        expect(native.calls.map((c) => c.method), contains('metrics'));
+        expect(unavailable, 0);
+
+        await native.send('metrics', _metricsMap);
+        await tester.pump(const Duration(seconds: 30));
+        expect(unavailable, 0);
+      },
+      variant: _iOS,
+    );
+
+    testWidgets('unmounted before the timeout: no callback', (tester) async {
+      var unavailable = 0;
+      await _pump(
+        tester,
+        _bar(onUnavailable: () => unavailable++),
+        native: _FakeNative(createAnswers: false),
+      );
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 30));
+
+      expect(unavailable, 0);
     }, variant: _iOS);
   });
 
@@ -388,6 +752,12 @@ void main() {
       expect(metrics.capsuleRect, const Rect.fromLTRB(21, 14, 381, 76));
       // The capsule rests right below the headroom.
       expect(metrics.platterTop, NativeTabBar.lensHeadroom);
+      expect(metrics.isFallback, isFalse);
+      // UIKit saying it found the capsule changes nothing.
+      expect(
+        NativeTabBarMetrics.fromMap({..._metricsMap, 'platterFallback': 0.0}),
+        _metrics,
+      );
     });
 
     test('accepts ints and ignores extra keys', () {
@@ -440,6 +810,63 @@ void main() {
       expect(metrics, isNotNull);
       expect(metrics!.capsuleSide, 0);
       expect(metrics.capsuleBottom, 0);
+      // Taller than the bar, so not trusted: the whole bar below the
+      // headroom takes touches.
+      expect(metrics.isFallback, isTrue);
+      expect(metrics.capsuleRect, const Rect.fromLTRB(0, 14, 402, 97));
+    });
+
+    test('implausible capsules become the whole bar', () {
+      const wholeBar = NativeTabBarMetrics(
+        height: 97,
+        width: 402,
+        platterLeft: 0,
+        platterTop: 14,
+        platterRight: 402,
+        platterBottom: 97,
+        isFallback: true,
+      );
+      Map<String, Object?> capsule(double l, double t, double r, double b) => {
+        ..._metricsMap,
+        'platterLeft': l,
+        'platterTop': t,
+        'platterRight': r,
+        'platterBottom': b,
+      };
+
+      final cases = <String, Map<String, Object?>>{
+        '20 x 20 (the lens or a shadow)': capsule(191, 40, 211, 60),
+        'lower than a touch target': capsule(21, 40, 381, 76),
+        'taller than the bar': capsule(21, 0, 381, 97),
+        'narrower than half the view': capsule(100, 14, 300, 76),
+        'reaching into the headroom': capsule(21, 5, 381, 70),
+        'marked by UIKit': {..._metricsMap, 'platterFallback': 1.0},
+        // Without barHeight the bar is the view minus the headroom.
+        'no barHeight': Map<String, Object?>.of(capsule(191, 40, 211, 60))
+          ..remove('barHeight'),
+      };
+      for (final entry in cases.entries) {
+        expect(
+          NativeTabBarMetrics.fromMap(entry.value),
+          wholeBar,
+          reason: entry.key,
+        );
+      }
+
+      // What the shell hands to ShellInsets.
+      expect(wholeBar.capsuleBottom, 0);
+      expect(wholeBar.capsuleHeight, 83);
+      expect(wholeBar.capsuleSide, 0);
+    });
+
+    test('a malformed barHeight is rejected', () {
+      for (final value in <Object>['83', double.nan, -1.0, 0.0, 120.0]) {
+        expect(
+          NativeTabBarMetrics.fromMap({..._metricsMap, 'barHeight': value}),
+          isNull,
+          reason: '$value',
+        );
+      }
     });
 
     test('rejects incomplete, empty or impossible maps', () {
@@ -540,6 +967,15 @@ void main() {
           platterRight: 381,
           platterBottom: 77,
         ),
+        const NativeTabBarMetrics(
+          height: 97,
+          width: 402,
+          platterLeft: 21,
+          platterTop: 14,
+          platterRight: 381,
+          platterBottom: 76,
+          isFallback: true,
+        ),
       ];
       for (final other in variants) {
         expect(other, isNot(base));
@@ -559,9 +995,7 @@ void main() {
         width: double.infinity,
         height: 200,
         child: Stack(
-          children: [
-            Positioned(left: 0, right: 0, bottom: 0, child: _bar()),
-          ],
+          children: [Positioned(left: 0, right: 0, bottom: 0, child: _bar())],
         ),
       ),
     );

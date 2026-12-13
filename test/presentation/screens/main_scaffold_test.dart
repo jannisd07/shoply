@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -131,11 +133,24 @@ Future<GoRouter> _pump(WidgetTester tester, {bool avoOn = true}) async {
   return router;
 }
 
+/// How the faked native tab bar behaves.
+enum _Native {
+  /// Answers every call, like a working `UITabBar`.
+  works,
+
+  /// `create` never answers: the platform view never appears.
+  hangs,
+
+  /// The view is created, but its first `metrics` call fails.
+  fails,
+}
+
 /// A minimal stand-in for UIKit's platform views (like Flutter's own
 /// `FakeIosPlatformViewsController`): records `create` and answers every
-/// call on a created view's channel (`update`, `metrics`) with null.
+/// call on a created view's channel: `metrics` with `{}` (not measured yet),
+/// `update` with null.
 class _FakeUiKitViews {
-  _FakeUiKitViews() {
+  _FakeUiKitViews([this.native = _Native.works]) {
     _messenger.setMockMethodCallHandler(
       SystemChannels.platform_views,
       _onPlatformViews,
@@ -150,6 +165,8 @@ class _FakeUiKitViews {
 
   static TestDefaultBinaryMessenger get _messenger =>
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  final _Native native;
 
   /// View type per created view id.
   final Map<int, String> viewTypes = {};
@@ -179,11 +196,16 @@ class _FakeUiKitViews {
         const StandardMessageCodec().decodeMessage(ByteData.sublistView(bytes))
             as Map<Object?, Object?>,
     ];
+    if (native == _Native.hangs) return Completer<Object?>().future;
     final channel = MethodChannel('$viewType/$id');
     _channels.add(channel);
     _messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'update' && call.arguments is Map) {
         params[id]!.add(call.arguments as Map<Object?, Object?>);
+      }
+      if (call.method == 'metrics') {
+        if (native == _Native.fails) throw PlatformException(code: 'gone');
+        return <String, Object?>{};
       }
       return null;
     });
@@ -210,10 +232,11 @@ List<Object?> _itemValues(Map<Object?, Object?> params, String key) => [
 /// The shell with the system tab bar on an iOS host.
 void _systemBarTest(
   String description,
-  Future<void> Function(WidgetTester tester, _FakeUiKitViews views) body,
-) {
+  Future<void> Function(WidgetTester tester, _FakeUiKitViews views) body, {
+  _Native native = _Native.works,
+}) {
   testWidgets(description, (tester) async {
-    final views = _FakeUiKitViews();
+    final views = _FakeUiKitViews(native);
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {
       await body(tester, views);
@@ -479,6 +502,80 @@ void main() {
       expect(seen.paddingBottom, 21 + 62 + AvoSpacing.s);
       // The tab kept its state when the measurement arrived.
       expect(find.text('home 1'), findsOneWidget);
+    });
+
+    _systemBarTest('implausible capsule: tabs see the whole bar',
+        (tester, views) async {
+      await _pump(tester);
+      // A 20 x 20 "capsule" (the lens or a shadow, not the platter).
+      await views.fromNative('metrics', <String, Object?>{
+        'height': 97.0,
+        'width': 402.0,
+        'barHeight': 83.0,
+        'platterLeft': 191.0,
+        'platterTop': 40.0,
+        'platterRight': 211.0,
+        'platterBottom': 60.0,
+        'platterFallback': 0.0,
+        'safeBottom': 34.0,
+      });
+      await tester.pumpAndSettle();
+
+      final seen = _seen['home']!;
+      expect(seen.tabBarBottom, 0);
+      expect(seen.tabBarHeight, 83);
+      expect(seen.tabBarSide, 0);
+      expect(seen.paddingBottom, 83 + AvoSpacing.s);
+    });
+
+    for (final native in [_Native.hangs, _Native.fails]) {
+      _systemBarTest(
+          'native view ${native.name}: AppTabBar takes over, tabs keep their '
+          'state', (tester, views) async {
+        await _pump(tester);
+        await tester.tap(find.text('home 0'));
+        await tester.pump();
+        expect(find.text('home 1'), findsOneWidget);
+
+        // Past the time a platform view may take to appear.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AppTabBar), findsOneWidget);
+        expect(find.byType(NativeTabBar, skipOffstage: false), findsNothing);
+        expect(find.byType(UiKitView, skipOffstage: false), findsNothing);
+        // The geometry wrapper stays (D2 values), so the tabs kept their
+        // place in the tree and their state.
+        expect(find.byType(TabBarGeometry), findsOneWidget);
+        expect(find.text('home 1'), findsOneWidget);
+        expect(_seen['home']!.tabBarHeight, AvoSizes.tabBarHeight);
+        expect(_seen['home']!.tabBarSide, AvoSizes.tabBarSide);
+
+        // The D2 bar works like on the non-system path.
+        final bar = tester.widget<AppTabBar>(find.byType(AppTabBar));
+        expect(bar.items.map((i) => i.label),
+            ['Home', 'Lists', 'Avo', 'Recipes', 'Profile']);
+        expect(bar.selectedIndex, 0);
+        await tester.tap(find.text('Recipes'));
+        await tester.pumpAndSettle();
+        expect(find.text('recipes 0'), findsOneWidget);
+        expect(
+          tester.widget<AppTabBar>(find.byType(AppTabBar)).selectedIndex,
+          3,
+        );
+        await tester.tap(find.text('Home'));
+        await tester.pumpAndSettle();
+        expect(find.text('home 1'), findsOneWidget);
+      }, native: native);
+    }
+
+    _systemBarTest('a working native view stays after the timeout',
+        (tester, views) async {
+      await _pump(tester);
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppTabBar), findsNothing);
+      expect(find.byType(UiKitView), findsOneWidget);
     });
   });
 

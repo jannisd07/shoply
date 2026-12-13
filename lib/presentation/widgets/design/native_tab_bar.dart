@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -62,13 +63,21 @@ class NativeTabBarMetrics {
     required this.platterTop,
     required this.platterRight,
     required this.platterBottom,
+    this.isFallback = false,
   });
 
   /// Parses the `metrics` map from the native side.
   ///
-  /// Null unless the view has a size and the capsule is a non-empty
-  /// rectangle inside it (before its first layout the bar reports no
-  /// capsule). Other keys (`barHeight`, `safeBottom`) are ignored.
+  /// Null for a malformed map: a missing, non-numeric, non-finite or
+  /// negative value, an empty view or capsule, or a capsule outside the view
+  /// (before its first layout the bar reports no capsule).
+  ///
+  /// A well-formed but implausible capsule (lower than a touch target,
+  /// higher than the bar, narrower than half the view, or reaching into the
+  /// headroom), or one the native side marks with `platterFallback`, becomes
+  /// the whole bar ([isFallback]): every tab then stays tappable instead of
+  /// a tap falling through to the content underneath. `barHeight` defaults
+  /// to [height] minus [NativeTabBar.lensHeadroom]; `safeBottom` is ignored.
   static NativeTabBarMetrics? fromMap(Object? raw) {
     if (raw is! Map) return null;
     double? read(String key) {
@@ -99,17 +108,64 @@ class NativeTabBarMetrics {
         bottom > height + _slack) {
       return null;
     }
+    // Missing: the view is the bar plus the headroom. Present but not a
+    // usable number: malformed.
+    final double reportedBar;
+    if (raw['barHeight'] == null) {
+      reportedBar = height - NativeTabBar.lensHeadroom;
+    } else {
+      final value = read('barHeight');
+      if (value == null) return null;
+      reportedBar = value;
+    }
+    if (reportedBar <= 0 || reportedBar > height + _slack) return null;
+    final barHeight = math.min(reportedBar, height);
+
+    final String? implausible;
+    if (bottom - top < AvoSizes.hitTarget - _slack) {
+      implausible = 'lower than a touch target';
+    } else if (bottom - top > barHeight + _slack) {
+      implausible = 'higher than the bar';
+    } else if (right - left < width / 2 - _slack) {
+      implausible = 'narrower than half the view';
+    } else if (top < height - barHeight - _slack) {
+      implausible = 'reaches into the headroom';
+    } else {
+      implausible = null;
+    }
+    final nativeFallback = (read('platterFallback') ?? 0) >= 0.5;
+    if (implausible == null && !nativeFallback) {
+      return NativeTabBarMetrics(
+        height: height,
+        width: width,
+        platterLeft: left,
+        platterTop: top,
+        platterRight: right,
+        platterBottom: bottom,
+      );
+    }
+    if (!_loggedFallback) {
+      _loggedFallback = true;
+      debugPrint(
+        '⚠️ [TabBar] capsule ${implausible ?? 'not found by UIKit'}, '
+        'the whole bar takes touches',
+      );
+    }
     return NativeTabBarMetrics(
       height: height,
       width: width,
-      platterLeft: left,
-      platterTop: top,
-      platterRight: right,
-      platterBottom: bottom,
+      platterLeft: 0,
+      platterTop: height - barHeight,
+      platterRight: width,
+      platterBottom: height,
+      isFallback: true,
     );
   }
 
   static const double _slack = 0.5;
+
+  /// Logs the first fallback only: metrics arrive on every layout change.
+  static bool _loggedFallback = false;
 
   /// Height of the whole view: headroom, bar and home indicator area.
   final double height;
@@ -122,6 +178,10 @@ class NativeTabBarMetrics {
   final double platterTop;
   final double platterRight;
   final double platterBottom;
+
+  /// The capsule could not be trusted, so the platter is the whole bar:
+  /// full width, from the top of the bar to the bottom of the view.
+  final bool isFallback;
 
   /// Distance from the view's bottom (the screen bottom) to the capsule's
   /// bottom edge.
@@ -145,7 +205,8 @@ class NativeTabBarMetrics {
       other.platterLeft == platterLeft &&
       other.platterTop == platterTop &&
       other.platterRight == platterRight &&
-      other.platterBottom == platterBottom;
+      other.platterBottom == platterBottom &&
+      other.isFallback == isFallback;
 
   @override
   int get hashCode => Object.hash(
@@ -155,11 +216,13 @@ class NativeTabBarMetrics {
     platterTop,
     platterRight,
     platterBottom,
+    isFallback,
   );
 
   @override
   String toString() =>
-      'NativeTabBarMetrics(${width}x$height, capsule $capsuleRect)';
+      'NativeTabBarMetrics(${width}x$height, capsule $capsuleRect'
+      '${isFallback ? ', fallback' : ''})';
 }
 
 /// The real iOS 26 system tab bar (`UITabBar`, platform view
@@ -185,7 +248,13 @@ class NativeTabBarMetrics {
 /// ([NativeTabBarMetrics.capsuleRect]). The headroom, the side margins and
 /// the home indicator area stay with the Flutter content underneath (list
 /// rows scroll under the glass). Before the first metrics the whole box
-/// takes touches.
+/// takes touches; with implausible metrics the whole bar below the headroom
+/// does ([NativeTabBarMetrics.isFallback]).
+///
+/// **Unavailable.** [onUnavailable] reports, at most once, a platform view
+/// that does not work: never created, no answer to its first `metrics` call
+/// (an empty answer is fine) or no native side on its channel. The caller
+/// then shows a Flutter tab bar instead.
 class NativeTabBar extends StatefulWidget {
   const NativeTabBar({
     super.key,
@@ -194,6 +263,7 @@ class NativeTabBar extends StatefulWidget {
     required this.onSelect,
     required this.estimatedHeight,
     this.onMetrics,
+    this.onUnavailable,
   });
 
   final List<NativeTabItem> items;
@@ -209,6 +279,10 @@ class NativeTabBar extends StatefulWidget {
   /// Called whenever UIKit reports different metrics.
   final ValueChanged<NativeTabBarMetrics>? onMetrics;
 
+  /// Called at most once when the platform view does not work, never after
+  /// the widget is unmounted.
+  final VoidCallback? onUnavailable;
+
   static const String viewType = 'shoply/tab_bar';
 
   /// Room above the resting capsule for the lifted lens, in points. Part of
@@ -220,14 +294,33 @@ class NativeTabBar extends StatefulWidget {
   State<NativeTabBar> createState() => _NativeTabBarState();
 }
 
+// Not a motion value: how long a platform view may take to appear and to
+// answer its first call before the bar counts as unavailable.
+const Duration _unavailableTimeout = Duration(seconds: 4);
+
 class _NativeTabBarState extends State<NativeTabBar> {
   MethodChannel? _channel;
   NativeTabBarMetrics? _metrics;
+
+  /// What the native side was last sent; null sends on the next build.
   Map<String, Object?>? _sent;
+
+  /// Runs until the view is created, then until it answers `metrics`.
+  Timer? _watchdog;
+  bool _reportedUnavailable = false;
 
   static final Set<Factory<OneSequenceGestureRecognizer>> _gestures = {
     Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
   };
+
+  @override
+  void initState() {
+    super.initState();
+    _watchdog = Timer(
+      _unavailableTimeout,
+      () => _reportUnavailable('the platform view was not created'),
+    );
+  }
 
   Map<String, Object?> _params(BuildContext context) => {
     'items': [for (final item in widget.items) item.toMap()],
@@ -237,26 +330,55 @@ class _NativeTabBarState extends State<NativeTabBar> {
   };
 
   void _onCreated(int id) {
+    _watchdog?.cancel();
+    if (!mounted) return;
     final channel = MethodChannel('${NativeTabBar.viewType}/$id');
     channel.setMethodCallHandler(_handle);
     _channel = channel;
-    if (!mounted) return;
     // Whatever changed between build and creation.
     _sync(_params(context));
-    // In case UIKit measured before the handler was set.
-    _call('metrics').then(_applyMetrics);
+    _checkAlive();
+  }
+
+  /// Asks for the metrics once, in case UIKit measured before the handler
+  /// was set. Any answer, `{}` included (not measured yet, for example while
+  /// the bar is offstage under the keyboard), shows the view is alive; an
+  /// error or no answer in time reports it unavailable.
+  Future<void> _checkAlive() async {
+    _watchdog = Timer(
+      _unavailableTimeout,
+      () => _reportUnavailable('no answer to metrics'),
+    );
+    try {
+      final raw = await _invoke('metrics');
+      _watchdog?.cancel();
+      _applyMetrics(raw);
+    } on Exception catch (error) {
+      _reportUnavailable('metrics failed ($error)');
+    }
+  }
+
+  void _reportUnavailable(String reason) {
+    _watchdog?.cancel();
+    if (_reportedUnavailable || !mounted) return;
+    _reportedUnavailable = true;
+    debugPrint('⚠️ [TabBar] native tab bar unavailable: $reason');
+    widget.onUnavailable?.call();
   }
 
   Future<Object?> _handle(MethodCall call) async {
+    if (!mounted) return null;
     switch (call.method) {
       case 'didSelect':
         final index = call.arguments;
-        if (mounted &&
-            index is int &&
-            index >= 0 &&
-            index < widget.items.length) {
+        if (index is int && index >= 0 && index < widget.items.length) {
           widget.onSelect(index);
         }
+        // UIKit has already moved its selection. Send Dart's state again
+        // after the next frame: a tap Dart took is confirmed, one it
+        // discarded (Avo just switched off, an index out of range) snaps
+        // back to [NativeTabBar.selectedIndex].
+        if (mounted) setState(() => _sent = null);
       case 'metrics':
         _applyMetrics(call.arguments);
     }
@@ -273,25 +395,37 @@ class _NativeTabBarState extends State<NativeTabBar> {
   void _sync(Map<String, Object?> params) {
     if (_channel == null || _paramsEqual(_sent, params)) return;
     _sent = params;
-    _call('update', params);
+    _send(params);
   }
 
-  /// Calls the native view; a missing or failing view only logs.
-  Future<Object?> _call(String method, [Object? arguments]) async {
+  Future<void> _send(Map<String, Object?> params) async {
+    try {
+      await _invoke('update', params);
+    } on Exception {
+      // Not delivered: the next build sends it again.
+      if (identical(_sent, params)) _sent = null;
+    }
+  }
+
+  /// Calls the native view. A failure is logged and rethrown; a channel
+  /// without a native side also reports the bar unavailable.
+  Future<Object?> _invoke(String method, [Object? arguments]) async {
     final channel = _channel;
     if (channel == null) return null;
     try {
       return await channel.invokeMethod<Object?>(method, arguments);
     } on PlatformException catch (error) {
       debugPrint('⚠️ [TabBar] $method failed: ${error.code} ${error.message}');
+      rethrow;
     } on MissingPluginException {
-      debugPrint('⚠️ [TabBar] $method: no native tab bar');
+      _reportUnavailable('$method: no native tab bar');
+      rethrow;
     }
-    return null;
   }
 
   @override
   void dispose() {
+    _watchdog?.cancel();
     _channel?.setMethodCallHandler(null);
     super.dispose();
   }
