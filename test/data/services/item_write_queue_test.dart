@@ -63,18 +63,25 @@ ShoppingItemModel _item(String id, String name) => ShoppingItemModel(
   updatedAt: _at,
 );
 
+/// The test clock of the running test (set in `setUp`). The helpers below
+/// stamp their writes with it: with the real clock a write would be younger
+/// than the seven-day cutoff once the real date passes the test date.
+late _Clock _testClock;
+
 ItemWrite _check(String id, {bool checked = true, String? user}) =>
     ItemWrite.update(
       listId: 'l1',
       itemId: id,
       columns: {'is_checked': checked},
       userId: user,
+      now: _testClock.now,
     );
 
 ItemWrite _add(String id, String name, {String? user}) => ItemWrite.add(
   placeholder: _item(id, name),
   request: {'name': name, 'quantity': 1.0},
   userId: user,
+  now: _testClock.now,
 );
 
 const _offline = SocketException('Failed host lookup');
@@ -91,7 +98,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
-    clock = _Clock();
+    clock = _testClock = _Clock();
     timers = _Timers();
   });
 
@@ -755,19 +762,11 @@ void main() {
     });
   });
 
-  // The writes carry the test clock's time: with the real clock they would
-  // be younger than the cutoff once the real date passes the test date.
+  // `_check` stamps the write with the test clock (see [_testClock]).
   test('writes older than seven days are dropped when loading', () async {
     final offline = _Server([_offline]);
     final first = queue(offline);
-    await first.enqueueAndWait(
-      ItemWrite.update(
-        listId: 'l1',
-        itemId: 'a',
-        columns: {'is_checked': true},
-        now: clock.now,
-      ),
-    );
+    await first.enqueueAndWait(_check('a'));
     first.dispose();
 
     clock.advance(const Duration(days: 8));
@@ -779,14 +778,7 @@ void main() {
   test('writes younger than seven days survive loading', () async {
     final offline = _Server([_offline]);
     final first = queue(offline);
-    await first.enqueueAndWait(
-      ItemWrite.update(
-        listId: 'l1',
-        itemId: 'a',
-        columns: {'is_checked': true},
-        now: clock.now,
-      ),
-    );
+    await first.enqueueAndWait(_check('a'));
     first.dispose();
 
     clock.advance(const Duration(days: 6));
